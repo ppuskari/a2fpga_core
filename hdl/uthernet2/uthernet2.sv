@@ -26,7 +26,8 @@
 
 module Uthernet2 #(
     parameter bit [7:0] ID = 5,
-    parameter bit ENABLE = 1'b1
+    parameter bit ENABLE = 1'b1,
+    parameter bit EXPLICIT_GOWIN_DPB = 1'b0
 ) (
     a2bus_if.slave a2bus_if,
     slot_if.card slot_if,
@@ -114,41 +115,109 @@ module Uthernet2 #(
     // mode (read output holds during a write) -- the supported Gowin DPB mode; a
     // data-port access is read XOR write, so holding the read output is fine.
     // -------------------------------------------------------
-    (* syn_ramstyle="block_ram" *) reg [7:0] reg_mem [0:2047];    // 0x0000-0x07FF
-    (* syn_ramstyle="block_ram" *) reg [7:0] buf_mem [0:16383];   // 0x4000-0x7FFF
+    wire [7:0] a_q;
+    generate if (EXPLICIT_GOWIN_DPB) begin : gen_dpb
+        // P3C: enforce nine physical 2048x8 dual-port BSRAM blocks.
+        // Both ports remain independent, single-clock, synchronous read.
+        // A concurrent write/read or write/write to the SAME byte is not
+        // guaranteed by the physical RAM; software must retain ownership.
+        wire a_reg = (data_addr_r[15:11] == 5'd0);
+        wire a_buf = (data_addr_r[15:14] == 2'b01);
+        wire b_reg = (w5100_host_addr[15:11] == 5'd0);
+        wire b_buf = (w5100_host_addr[15:14] == 2'b01);
+        wire a_we = data_access && !a2bus_if.rw_n;
+        reg a_reg_sel_q, a_buf_sel_q, b_reg_sel_q, b_buf_sel_q;
+        reg [2:0] a_bank_q, b_bank_q;
+        wire [7:0] a_reg_q, b_reg_q;
+        wire [7:0] a_buf_q [0:7];
+        wire [7:0] b_buf_q [0:7];
+        always @(posedge a2bus_if.clk_logic) begin
+            a_reg_sel_q <= a_reg;
+            a_buf_sel_q <= a_buf;
+            b_reg_sel_q <= b_reg;
+            b_buf_sel_q <= b_buf;
+            if (!(a_we && a_buf)) a_bank_q <= data_addr_r[13:11];
+            if (!(w5100_host_wr && b_buf)) b_bank_q <= w5100_host_addr[13:11];
+        end
+        for (genvar bank = 0; bank < 9; bank = bank + 1) begin : gen_bank
+            wire a_sel, b_sel;
+            wire [15:0] a_do, b_do;
+            if (bank == 8) begin : gen_regs
+                assign a_sel = a_reg;
+                assign b_sel = b_reg;
+                assign a_reg_q = a_do[7:0];
+                assign b_reg_q = b_do[7:0];
+            end else begin : gen_packet
+                assign a_sel = a_buf && (data_addr_r[13:11] == bank[2:0]);
+                assign b_sel = b_buf && (w5100_host_addr[13:11] == bank[2:0]);
+                assign a_buf_q[bank] = a_do[7:0];
+                assign b_buf_q[bank] = b_do[7:0];
+            end
+            DPB ram (
+                .DOA(a_do), .DOB(b_do),
+                .CLKA(a2bus_if.clk_logic), .CLKB(a2bus_if.clk_logic),
+                .CEA(a_sel), .CEB(b_sel),
+                .OCEA(1'b1), .OCEB(1'b1),
+                .RESETA(1'b0), .RESETB(1'b0),
+                .WREA(a_we && a_sel), .WREB(w5100_host_wr && b_sel),
+                .BLKSELA(3'b000), .BLKSELB(3'b000),
+                .ADA({data_addr_r[10:0],3'b000}),
+                .ADB({w5100_host_addr[10:0],3'b000}),
+                .DIA({8'b0,a2bus_if.data}),
+                .DIB({8'b0,w5100_host_wdata})
+            );
+            defparam ram.READ_MODE0 = 1'b0;
+            defparam ram.READ_MODE1 = 1'b0;
+            defparam ram.WRITE_MODE0 = 2'b00;
+            defparam ram.WRITE_MODE1 = 2'b00;
+            defparam ram.BIT_WIDTH_0 = 8;
+            defparam ram.BIT_WIDTH_1 = 8;
+            defparam ram.BLK_SEL_0 = 3'b000;
+            defparam ram.BLK_SEL_1 = 3'b000;
+            defparam ram.RESET_MODE = "SYNC";
+        end
+        assign a_q = a_reg_sel_q ? a_reg_q :
+                     a_buf_sel_q ? a_buf_q[a_bank_q] : 8'h00;
+        assign w5100_host_rdata = b_reg_sel_q ? b_reg_q :
+                     b_buf_sel_q ? b_buf_q[b_bank_q] : 8'h00;
+    end else begin : gen_inferred
+        (* syn_ramstyle="block_ram" *) reg [7:0] reg_mem [0:2047];    // 0x0000-0x07FF
+        (* syn_ramstyle="block_ram" *) reg [7:0] buf_mem [0:16383];   // 0x4000-0x7FFF
 
-    // Port A (Apple II) region decode
-    wire        a_reg  = (data_addr_r[15:11] == 5'd0);     // 0x0000-0x07FF
-    wire        a_buf  = (data_addr_r[15:14] == 2'b01);    // 0x4000-0x7FFF
-    wire [10:0] a_reg_i = data_addr_r[10:0];
-    wire [13:0] a_buf_i = data_addr_r[13:0];
-    wire        a_we   = data_access && !a2bus_if.rw_n;
+        // Port A (Apple II) region decode
+        wire        a_reg  = (data_addr_r[15:11] == 5'd0);     // 0x0000-0x07FF
+        wire        a_buf  = (data_addr_r[15:14] == 2'b01);    // 0x4000-0x7FFF
+        wire [10:0] a_reg_i = data_addr_r[10:0];
+        wire [13:0] a_buf_i = data_addr_r[13:0];
+        wire        a_we   = data_access && !a2bus_if.rw_n;
 
-    reg [7:0] a_reg_q, a_buf_q;
-    reg       a_reg_sel_q, a_buf_sel_q;
-    always @(posedge a2bus_if.clk_logic) begin
-        if (a_we && a_reg) reg_mem[a_reg_i] <= a2bus_if.data; else a_reg_q <= reg_mem[a_reg_i];
-        if (a_we && a_buf) buf_mem[a_buf_i] <= a2bus_if.data; else a_buf_q <= buf_mem[a_buf_i];
-        a_reg_sel_q <= a_reg;
-        a_buf_sel_q <= a_buf;
-    end
-    wire [7:0] a_q = a_reg_sel_q ? a_reg_q : a_buf_sel_q ? a_buf_q : 8'h00;
+        reg [7:0] a_reg_q, a_buf_q;
+        reg       a_reg_sel_q, a_buf_sel_q;
+        always @(posedge a2bus_if.clk_logic) begin
+            if (a_we && a_reg) reg_mem[a_reg_i] <= a2bus_if.data; else a_reg_q <= reg_mem[a_reg_i];
+            if (a_we && a_buf) buf_mem[a_buf_i] <= a2bus_if.data; else a_buf_q <= buf_mem[a_buf_i];
+            a_reg_sel_q <= a_reg;
+            a_buf_sel_q <= a_buf;
+        end
+        assign a_q = a_reg_sel_q ? a_reg_q : a_buf_sel_q ? a_buf_q : 8'h00;
 
-    // Port B (BL616 host, SPI SPACE 3) region decode -- W5100 addresses
-    wire        b_reg  = (w5100_host_addr[15:11] == 5'd0);
-    wire        b_buf  = (w5100_host_addr[15:14] == 2'b01);
-    wire [10:0] b_reg_i = w5100_host_addr[10:0];
-    wire [13:0] b_buf_i = w5100_host_addr[13:0];
+        // Port B (BL616 host, SPI SPACE 3) region decode -- W5100 addresses
+        wire        b_reg  = (w5100_host_addr[15:11] == 5'd0);
+        wire        b_buf  = (w5100_host_addr[15:14] == 2'b01);
+        wire [10:0] b_reg_i = w5100_host_addr[10:0];
+        wire [13:0] b_buf_i = w5100_host_addr[13:0];
 
-    reg [7:0] b_reg_q, b_buf_q;
-    reg       b_reg_sel_q, b_buf_sel_q;
-    always @(posedge a2bus_if.clk_logic) begin
-        if (w5100_host_wr && b_reg) reg_mem[b_reg_i] <= w5100_host_wdata; else b_reg_q <= reg_mem[b_reg_i];
-        if (w5100_host_wr && b_buf) buf_mem[b_buf_i] <= w5100_host_wdata; else b_buf_q <= buf_mem[b_buf_i];
-        b_reg_sel_q <= b_reg;
-        b_buf_sel_q <= b_buf;
-    end
-    assign w5100_host_rdata = b_reg_sel_q ? b_reg_q : b_buf_sel_q ? b_buf_q : 8'h00;
+        reg [7:0] b_reg_q, b_buf_q;
+        reg       b_reg_sel_q, b_buf_sel_q;
+        always @(posedge a2bus_if.clk_logic) begin
+            if (w5100_host_wr && b_reg) reg_mem[b_reg_i] <= w5100_host_wdata; else b_reg_q <= reg_mem[b_reg_i];
+            if (w5100_host_wr && b_buf) buf_mem[b_buf_i] <= w5100_host_wdata; else b_buf_q <= buf_mem[b_buf_i];
+            b_reg_sel_q <= b_reg;
+            b_buf_sel_q <= b_buf;
+        end
+        assign w5100_host_rdata = b_reg_sel_q ? b_reg_q : b_buf_sel_q ? b_buf_q : 8'h00;
+
+    end endgenerate
 
     // DEBUG: count port-B writes and latch the last addr/data the card actually
     // received, independent of whether they land where expected.
