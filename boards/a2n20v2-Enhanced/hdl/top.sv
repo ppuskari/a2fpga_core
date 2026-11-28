@@ -2257,7 +2257,8 @@ wire [7:0] doc_128k_status_w;
     generate if (UTHERNET2_ENABLE) begin : gen_uthernet2
         Uthernet2 #(
             .ENABLE(UTHERNET2_ENABLE),
-            .ID(UTHERNET2_ID)
+            .ID(UTHERNET2_ID),
+            .EXPLICIT_GOWIN_DPB(1'b1)
         ) uthernet2 (
             .a2bus_if(a2bus_if),
             .slot_if(slot_if),
