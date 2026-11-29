@@ -33,7 +33,7 @@ if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M4 branch; current '$branch'."
 }
 $board=Join-Path $root 'boards\a2n20v2-Enhanced'
-$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2'){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
+$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2')){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
 $project="$base.gprj"
 $assetTool=Join-Path $root 'tools\prepare_enhanced_assets.py'
 if(-not (Test-Path -LiteralPath $assetTool -PathType Leaf)) {
