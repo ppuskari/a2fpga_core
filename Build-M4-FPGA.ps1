@@ -28,12 +28,13 @@ $root=$PSScriptRoot
 # All other branches fail closed. This exception exists ONLY on the
 # experimental branch; the production M3 helper is not modified.
 $branch=(& git -C $root branch --show-current | Out-String).Trim()
-$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2')
+$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2','petar/m4-framebuffer-alpha1')
 if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M4 branch; current '$branch'."
 }
 $board=Join-Path $root 'boards\a2n20v2-Enhanced'
-$project='a2n20v2_enhanced.gprj'
+$base=if($branch -eq 'petar/m4-framebuffer-alpha1'){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
+$project="$base.gprj"
 $assetTool=Join-Path $root 'tools\prepare_enhanced_assets.py'
 if(-not (Test-Path -LiteralPath $assetTool -PathType Leaf)) {
     throw "Missing Enhanced FPGA asset preparation script: $assetTool"
@@ -98,8 +99,8 @@ if(-not $GowinCli -or -not (Test-Path -LiteralPath $GowinCli -PathType Leaf)) {
 # Never allow a prior M2/M3 GUI artifact to impersonate a new headless build.
 # Archive rather than destroy the previous bitstream/timing report.
 $pnrDir=Join-Path $board 'impl\pnr'
-$bitstream=Join-Path $pnrDir 'a2n20v2_enhanced.fs'
-$report=Join-Path $pnrDir 'a2n20v2_enhanced_tr_content.html'
+$bitstream=Join-Path $pnrDir "$base.fs"
+$report=Join-Path $pnrDir "${base}_tr_content.html"
 $backupDir=Join-Path $board ('impl\m4-previous-artifacts\'+
                              (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $archived=0
