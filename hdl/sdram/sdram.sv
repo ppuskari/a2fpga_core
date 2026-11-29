@@ -207,8 +207,55 @@ module sdram #(
 
     state_fsm state;
 
-    // TODO: Could use fewer bits
-    reg [31:0] delay_counter = 0;
+    // Initialization counts upward for ~100 us; transaction delays count
+    // downward for only a few SDRAM clocks. Keep their datapaths separate.
+    // Include the final INIT increment in the range.
+    localparam integer INIT_LAST_CYCLE =
+        CYCLES_UNTIL_REFRESH2_END + SETTING_T_MRD_MIN_LOAD_MODE_CLOCK_CYCLES;
+    localparam integer INIT_COUNTER_WIDTH =
+        (INIT_LAST_CYCLE < 1) ? 1 : $clog2(INIT_LAST_CYCLE + 2);
+    localparam logic [31:0] ACTIVE_DELAY_LOAD =
+        CYCLES_FOR_ACTIVE_ROW > 32'h2 ? CYCLES_FOR_ACTIVE_ROW - 32'h2 : 32'h0;
+    localparam logic [31:0] REFRESH_DELAY_LOAD = CYCLES_FOR_AUTOREFRESH - 32'h2;
+    localparam logic [31:0] WRITE_DELAY_LOAD = CYCLES_AFTER_WRITE_FOR_NEXT_COMMAND;
+    localparam logic [31:0] READ_DELAY_LOAD =
+        (CAS_LATENCY == 1 && ~SETTING_USE_FAST_INPUT_REGISTER) ? 32'd0 :
+        CAS_LATENCY - 32'h2 + SETTING_USE_FAST_INPUT_REGISTER;
+    localparam logic [31:0] MAX_DELAY_A =
+        ACTIVE_DELAY_LOAD > REFRESH_DELAY_LOAD ? ACTIVE_DELAY_LOAD : REFRESH_DELAY_LOAD;
+    localparam logic [31:0] MAX_DELAY_B =
+        WRITE_DELAY_LOAD > READ_DELAY_LOAD ? WRITE_DELAY_LOAD : READ_DELAY_LOAD;
+    localparam logic [31:0] MAX_DELAY_LOAD =
+        MAX_DELAY_A > MAX_DELAY_B ? MAX_DELAY_A : MAX_DELAY_B;
+    localparam integer DELAY_COUNTER_WIDTH =
+        MAX_DELAY_LOAD == 0 ? 1 : $clog2({1'b0, MAX_DELAY_LOAD} + 33'd1);
+
+    reg [INIT_COUNTER_WIDTH-1:0] init_counter = 0;
+    reg [DELAY_COUNTER_WIDTH-1:0] delay_counter = 0;
+
+    // Predecode INIT events one cycle before use. At every INIT clock,
+    // each registered event corresponds to the current init_counter,
+    // so SDRAM command issue cycles remain identical to the old FSM.
+    reg init_cke_r, init_precharge_r, init_refresh_r, init_mode_r, init_done_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            init_counter <= '0;
+            init_cke_r <= (CYCLES_UNTIL_START_INHIBIT == 0);
+            init_precharge_r <= (CYCLES_UNTIL_CLEAR_INHIBIT == 0);
+            init_refresh_r <= (CYCLES_UNTIL_INIT_PRECHARGE_END == 0 ||
+                               CYCLES_UNTIL_REFRESH1_END == 0);
+            init_mode_r <= (CYCLES_UNTIL_REFRESH2_END == 0);
+            init_done_r <= (INIT_LAST_CYCLE == 0);
+        end else if (state == INIT) begin
+            init_counter <= init_counter + 1'b1;
+            init_cke_r <= (init_counter == CYCLES_UNTIL_START_INHIBIT - 1);
+            init_precharge_r <= (init_counter == CYCLES_UNTIL_CLEAR_INHIBIT - 1);
+            init_refresh_r <= (init_counter == CYCLES_UNTIL_INIT_PRECHARGE_END - 1 ||
+                               init_counter == CYCLES_UNTIL_REFRESH1_END - 1);
+            init_mode_r <= (init_counter == CYCLES_UNTIL_REFRESH2_END - 1);
+            init_done_r <= (init_counter == INIT_LAST_CYCLE - 1);
+        end
+    end
     // The number of words we're reading
     reg [3:0] read_counter = 0;
 
@@ -292,7 +339,7 @@ module sdram #(
 
         active_port <= port;
         // Current construction takes two cycles to write next data
-        delay_counter <= CYCLES_FOR_ACTIVE_ROW > 32'h2 ? CYCLES_FOR_ACTIVE_ROW - 32'h2 : 32'h0;
+        delay_counter <= ACTIVE_DELAY_LOAD[DELAY_COUNTER_WIDTH-1:0];
 
         port_wr_queue[port] <= 0;
     endtask
@@ -385,34 +432,32 @@ module sdram #(
 
             case (state)
                 INIT: begin
-                    delay_counter <= delay_counter + 32'h1;
-
-                    if (delay_counter == CYCLES_UNTIL_START_INHIBIT) begin
+                    if (init_cke_r) begin
                         // Start setting inhibit
                         // 5. Starting at some point during this 100us period, bring CKE high
                         SDRAM_CKE <= 1;
 
                         // We're already asserting NOP above
-                    end else if (delay_counter == CYCLES_UNTIL_CLEAR_INHIBIT) begin
+                    end else if (init_precharge_r) begin
                         // Clear inhibit, start precharge
                         sdram_command <= COMMAND_PRECHARGE;
 
                         // Mark all banks for refresh
                         SDRAM_A[PRECHARGE_BIT] <= 1;
-                    end else if (delay_counter == CYCLES_UNTIL_INIT_PRECHARGE_END || delay_counter == CYCLES_UNTIL_REFRESH1_END) begin
+                    end else if (init_refresh_r) begin
                         // Precharge done (or first auto refresh), auto refresh
                         // CKE high specifies auto refresh
                         SDRAM_CKE <= 1;
 
                         sdram_command <= COMMAND_AUTO_REFRESH;
-                    end else if (delay_counter == CYCLES_UNTIL_REFRESH2_END) begin
+                    end else if (init_mode_r) begin
                         // Second auto refresh done, load mode register
                         sdram_command <= COMMAND_LOAD_MODE_REG;
 
                         SDRAM_BA <= '0;
 
                         SDRAM_A <= configured_mode;
-                    end else if (delay_counter == CYCLES_UNTIL_REFRESH2_END + SETTING_T_MRD_MIN_LOAD_MODE_CLOCK_CYCLES) begin
+                    end else if (init_done_r) begin
                         // We can now execute commands
                         state <= IDLE;
                     end
@@ -427,7 +472,7 @@ module sdram #(
                         // Trigger refresh
                         state <= DELAY;
                         delay_state <= IDLE;
-                        delay_counter <= CYCLES_FOR_AUTOREFRESH - 32'h2;
+                        delay_counter <= REFRESH_DELAY_LOAD[DELAY_COUNTER_WIDTH-1:0];
 
                         refresh_counter <= 0;
 
@@ -453,8 +498,8 @@ module sdram #(
                     end
                 end
                 DELAY: begin
-                    if (delay_counter > 0) begin
-                        delay_counter <= delay_counter - 32'h1;
+                    if (delay_counter != '0) begin
+                        delay_counter <= delay_counter - 1'b1;
                     end else begin
                         state <= delay_state;
                         delay_state <= IDLE;
@@ -471,7 +516,7 @@ module sdram #(
                     state <= DELAY;
                     // A write must wait for auto precharge (tWR) and precharge command period (tRP)
                     // Takes one cycle to get back to IDLE, and another to read command
-                    delay_counter <= CYCLES_AFTER_WRITE_FOR_NEXT_COMMAND;
+                    delay_counter <= WRITE_DELAY_LOAD[DELAY_COUNTER_WIDTH-1:0];
 
                     active_port_entries = get_active_port();
 
@@ -507,7 +552,7 @@ module sdram #(
 
                         // Takes one cycle to go to read data, and one to actually read the data
                         // Fast input register delays operation by a cycle
-                        delay_counter <= CAS_LATENCY - 32'h2 + SETTING_USE_FAST_INPUT_REGISTER;
+                        delay_counter <= READ_DELAY_LOAD[DELAY_COUNTER_WIDTH-1:0];
                     end
 
                     active_port_entries = get_active_port();
