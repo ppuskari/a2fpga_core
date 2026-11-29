@@ -721,6 +721,10 @@ module top #(
 
     drive_volume_if volumes[2]();
 
+    // Declare cross-module signals before their first use; avoid implicit scalar nets.
+    wire [7:0] ssc_ctl_w;
+    wire clk_audio_w;
+
     wire [7:0] diskii_d_w;
     wire diskii_rd;
 
@@ -2240,7 +2244,6 @@ wire [7:0] doc_128k_status_w;
 
     wire ssc_uart_rx;
     wire ssc_uart_tx;
-    wire [7:0] ssc_ctl_w;
     assign uart_tx = ssc_uart_tx;
     assign ssc_uart_rx = uart_rx;
 
@@ -2556,7 +2559,6 @@ wire [7:0] doc_128k_status_w;
 
     localparam AUDIO_RATE = 44100;
     localparam AUDIO_BIT_WIDTH = 16;
-    wire clk_audio_w;
     audio_timing #(
         .CLK_RATE(CLOCK_SPEED_HZ / 2),
         .AUDIO_RATE(AUDIO_RATE)
