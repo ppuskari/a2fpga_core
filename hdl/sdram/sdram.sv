@@ -456,7 +456,7 @@ module sdram #(
 
                         SDRAM_BA <= '0;
 
-                        SDRAM_A <= configured_mode;
+                        SDRAM_A <= ROW_WIDTH'(configured_mode); // Explicitly size to physical address bus.
                     end else if (init_done_r) begin
                         // We can now execute commands
                         state <= IDLE;
