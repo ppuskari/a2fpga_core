@@ -376,7 +376,7 @@ module top #(
     localparam [PORT_ADDR_WIDTH-1:0] HDD_WORD_BASE     = 21'h081000;  // byte 0x204000
     // Framebuffer pixel storage (VIDEO_FRAMEBUFFER config): 1.5MB in, well
     // above every other region.
-    localparam [PORT_ADDR_WIDTH-1:0] FB_WORD_BASE      = 21'h180000;  // byte 0x600000
+    localparam [PORT_ADDR_WIDTH-1:0] FB_WORD_BASE      = 21'h1C0000;  // byte 0x700000
 
     // Signals for the multiple ports (client side, 54 MHz logic domain)
     mem_port_if #(
