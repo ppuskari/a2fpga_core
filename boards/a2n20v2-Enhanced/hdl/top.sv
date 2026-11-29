@@ -2922,6 +2922,23 @@ wire [15:0] audio_sample_word[1:0];
     wire [7:0] debug_g_w;
     wire [7:0] debug_b_w;
 
+`ifdef VIDEO_FRAMEBUFFER
+    // FB A1: physically bypass the old two-row DOC debug overlay.
+    // Match DebugOverlay's two clk_pixel pipeline registers exactly so
+    // HDMI alignment and startup blanking remain unchanged.
+    reg [23:0] fb_rgb_pass_s1_r, fb_rgb_pass_s2_r;
+    always @(posedge clk_pixel_w) begin
+        if (!device_reset_n_w) begin
+            fb_rgb_pass_s1_r <= 24'd0;
+            fb_rgb_pass_s2_r <= 24'd0;
+        end else begin
+            fb_rgb_pass_s1_r <= fb_seen_frame_pix_r ?
+                {fb_r_w, fb_g_w, fb_b_w} : 24'd0;
+            fb_rgb_pass_s2_r <= fb_rgb_pass_s1_r;
+        end
+    end
+    assign {debug_r_w, debug_g_w, debug_b_w} = fb_rgb_pass_s2_r;
+`else
     DebugOverlay #(
         .VERSION(`BUILD_DATETIME),  // 14-digit timestamp version
         .ENABLE(1'b0),  // M6.3: remove critical-path debug overlay from synthesis
@@ -3058,6 +3075,8 @@ wire [15:0] audio_sample_word[1:0];
         .g_o            (debug_g_w),
         .b_o            (debug_b_w)
     );  
+
+`endif  // VIDEO_FRAMEBUFFER debug bypass
 
     logic [2:0] tmds;
     wire tmdsClk;
