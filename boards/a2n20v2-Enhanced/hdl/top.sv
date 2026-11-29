@@ -90,7 +90,7 @@ module top #(
     parameter integer MB_SPEECH_GAIN_NUM = 1,
     parameter bit [7:0] MOCKINGBOARD_ID = 2,
 
-    parameter bit SUPERSERIAL_ENABLE = 0,
+    parameter bit SUPERSERIAL_ENABLE = 1,
     parameter bit SUPERSERIAL_IRQ_ENABLE = 1,
     parameter bit [7:0] SUPERSERIAL_ID = 3,
 
