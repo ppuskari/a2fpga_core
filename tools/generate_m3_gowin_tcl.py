@@ -53,7 +53,7 @@ def generate(project_path: Path, output_path: Path, flow: str) -> dict:
         raise RuntimeError(f"Missing GUI process configuration: {cfg_path}")
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     top = cfg.get("TopModule", "top")
-    out_base = cfg.get("OUTPUT_BASE_NAME", project_path.stem)
+    out_base = project_path.stem if project_path.stem.endswith("_fb") else cfg.get("OUTPUT_BASE_NAME", project_path.stem)
     if cfg.get("Synthesize_tool") not in ("GowinSyn", "gowinsynthesis"):
         raise RuntimeError("Unexpected GUI synthesis tool, refusing silent change")
 
@@ -120,7 +120,8 @@ def generate(project_path: Path, output_path: Path, flow: str) -> dict:
         raise RuntimeError(f"Suspiciously few design files: {enabled_count}")
     if not any("fpga_sd_burst.sv" in line for line in tcl):
         raise RuntimeError("M3 FPGA burst RTL missing from generated HDL list")
-    if not any("a2n20v2_enhanced.sdc" in line for line in tcl):
+    expected_sdc = "a2n20v2_enhanced_dualrate.sdc" if project_path.stem.endswith("_fb") else "a2n20v2_enhanced.sdc"
+    if not any(expected_sdc in line for line in tcl):
         raise RuntimeError("Critical timing constraints missing from generated HDL list")
     if not any("a2n20v2_enhanced.cst" in line for line in tcl):
         raise RuntimeError("Critical pin constraints missing from generated HDL list")
