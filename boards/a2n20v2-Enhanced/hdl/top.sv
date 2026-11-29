@@ -97,7 +97,7 @@ module top #(
     parameter bit DISK_II_ENABLE = 0,
     parameter bit [7:0] DISK_II_ID = 4,
 
-    parameter bit UTHERNET2_ENABLE = 0,
+    parameter bit UTHERNET2_ENABLE = 1,
     parameter bit [7:0] UTHERNET2_ID = 5,
 
     parameter bit HDD_ENABLE = 0,
@@ -1831,6 +1831,23 @@ wire [7:0] doc_128k_status_w;
         .hdmi_diag_valid_i(hdmi_meter_valid_w)
     );
 
+    `ifdef DUAL_RATE_SDRAM
+    // Follow the upstream staged audio clock crossing for the MOD PCM pair.
+    reg [31:0] pcm_pair_logic_r, pcm_pair_sdram_r, pcm_pair_pixel_r;
+    always @(posedge clk_logic_w) begin
+        if (!device_reset_n_w) pcm_pair_logic_r <= 32'd0;
+        else pcm_pair_logic_r <= {pcm_audio_l_w, pcm_audio_r_w};
+    end
+    always @(posedge clk_sdram_w) begin
+        if (!device_reset_n_w) pcm_pair_sdram_r <= 32'd0;
+        else pcm_pair_sdram_r <= pcm_pair_logic_r;
+    end
+    always @(posedge clk_pixel_w) begin
+        if (!device_reset_n_w) pcm_pair_pixel_r <= 32'd0;
+        else pcm_pair_pixel_r <= pcm_pair_sdram_r;
+    end
+    assign {pcm_audio_l_pixel_w, pcm_audio_r_pixel_w} = pcm_pair_pixel_r;
+    `else
     cdc_sampling #(.WIDTH(16)) pcm_to_hdmi_l (
         .rst_n(device_reset_n_w), .clk_fast(clk_logic_w),
         .clk_slow(clk_pixel_w), .data_in(pcm_audio_l_w),
@@ -1841,6 +1858,7 @@ wire [7:0] doc_128k_status_w;
         .clk_slow(clk_pixel_w), .data_in(pcm_audio_r_w),
         .data_out(pcm_audio_r_pixel_w)
     );
+    `endif
 
     sound_glu #(
         .ENABLE(ENSONIQ_ENABLE),
