@@ -105,8 +105,11 @@ module top #(
 
     // Videx VideoTerm 80-column card: framebuffer (_fb) builds only, and
     // only ever in slot 3 of an Apple ][+ (enforced in videx_card).
-    parameter bit VIDEX_ENABLE = 0, // M4: defer until slot-3 ownership is explicit
+    parameter bit VIDEX_ENABLE = 1, // Experimental: Apple ][+ only, selected in slot map
     parameter bit [7:0] VIDEX_ID = 7,
+    // Alternate ROMless media window when Videx owns slot 3.
+    // Must be a physically vacant (or a2fpga-only) slot, mapped EMPTY.
+    parameter logic [2:0] MEDIA_VIDEX_ALT_SLOT = 3'd1,
 
     parameter bit ENSONIQ_ENABLE = 1,
     parameter bit ENSONIQ_MONO_MIX = 0, // If true, mono mix is used instead of stereo
@@ -1786,15 +1789,48 @@ wire [7:0] doc_128k_status_w;
         !a2bus_if.sw_gs && !slot_if.dev_select_n &&
         (slot_if.card_id == MOCKINGBOARD_ID) && a2bus_if.phi0;
 
-    // M1 ROMless Apple slot-3 service, $C0B0-$C0BF on IIe and IIgs.
-    // No C300 ROM, no C800 expansion ROM, no IRQ, no slot-4 mouse claim.
-    // m2sel_n is a real bus-selection qualifier on the IIgs, and the
-    // existing apple_bus forces it active on the IIe (as slotmaker does).
-    // Unlike the IIe-only native DOC port, this is enabled in both modes
-    // and across every A3 audio personality.
-    wire media_slot3_sel_w =
+    // M4 Videx coexistence experiment. Observe the same configuration
+    // scan as the virtual cards. No Apple mailbox accesses until the map
+    // is known; do not claim the I/O window of another configured card.
+    // Keep the entire 16-register ABI and SPI SPACE 7 unchanged.
+    reg media_map_valid_r = 1'b0;
+    reg media_videx_slot3_r = 1'b0;
+    reg media_slot3_empty_r = 1'b0;
+    reg media_alt_empty_r = 1'b0;
+    always @(posedge clk_logic_w) begin
+        if (!system_reset_n_w) begin
+            media_map_valid_r <= 1'b0;
+            media_videx_slot3_r <= 1'b0;
+            media_slot3_empty_r <= 1'b0;
+            media_alt_empty_r <= 1'b0;
+        end else if (!slot_if.config_select_n) begin
+            if (slot_if.slot == 3'd0) begin
+                media_map_valid_r <= 1'b0;
+                media_videx_slot3_r <= 1'b0;
+                media_slot3_empty_r <= 1'b0;
+                media_alt_empty_r <= 1'b0;
+            end
+            if (slot_if.slot == 3'd3) begin
+                media_slot3_empty_r <= (slot_if.card_id == 8'd0);
+                media_videx_slot3_r <= VIDEX_ENABLE &&
+                    slot_if.card_enable && (slot_if.card_id == VIDEX_ID);
+            end
+            if (slot_if.slot == MEDIA_VIDEX_ALT_SLOT)
+                media_alt_empty_r <= (slot_if.card_id == 8'd0);
+            if (slot_if.slot == 3'd7)
+                media_map_valid_r <= 1'b1;
+        end
+    end
+    wire media_alt_valid_w = (MEDIA_VIDEX_ALT_SLOT != 3'd0) &&
+                             (MEDIA_VIDEX_ALT_SLOT != 3'd3);
+    wire media_legacy_sel_w = !media_videx_slot3_r &&
+        media_slot3_empty_r && (a2bus_if.addr[15:4] == 12'hC0B);
+    wire media_alt_sel_w = media_videx_slot3_r && media_alt_valid_w &&
+        media_alt_empty_r && (a2bus_if.addr[15:7] == 9'b110000001) &&
+        (a2bus_if.addr[6:4] == MEDIA_VIDEX_ALT_SLOT);
+    wire media_slot3_sel_w = media_map_valid_r && slot_if.config_select_n &&
         !a2bus_if.m2sel_n && a2bus_if.phi0 &&
-        (a2bus_if.addr[15:4] == 12'hC0B);
+        (media_legacy_sel_w || media_alt_sel_w);
     media_mailbox_slot3 media_mailbox (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w), // Apple /RESET must not clear audio/transfer
