@@ -94,13 +94,13 @@ module top #(
     parameter bit SUPERSERIAL_IRQ_ENABLE = 1,
     parameter bit [7:0] SUPERSERIAL_ID = 3,
 
-    parameter bit DISK_II_ENABLE = 0,
+    parameter bit DISK_II_ENABLE = 1,
     parameter bit [7:0] DISK_II_ID = 4,
 
     parameter bit UTHERNET2_ENABLE = 1,
     parameter bit [7:0] UTHERNET2_ID = 5,
 
-    parameter bit HDD_ENABLE = 0,
+    parameter bit HDD_ENABLE = 1,
     parameter bit [7:0] HDD_ID = 6,
 
     // Videx VideoTerm 80-column card: framebuffer (_fb) builds only, and
