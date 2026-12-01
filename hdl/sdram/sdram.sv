@@ -317,7 +317,7 @@ module sdram #(
     // ACTIVE address datapath. Lowest numbered pending port wins, with
     // writes taking precedence over reads within that port.
     wire [NUM_PORTS-1:0] pending_w, grant_w;
-    wire [NUM_PORTS-1:0] grant_write_w, grant_read_w;
+    wire [NUM_PORTS-1:0] grant_write_w;
     for (genvar p = 0; p < NUM_PORTS; p++) begin : gen_grant
         assign pending_w[p] = port_queue[p];
         if (p == 0) begin
@@ -326,7 +326,6 @@ module sdram #(
             assign grant_w[p] = pending_w[p] && !(|pending_w[p-1:0]);
         end
         assign grant_write_w[p] = grant_w[p] && port_wr_queue[p];
-        assign grant_read_w[p] = grant_w[p] && !port_wr_queue[p] && port_rd_queue[p];
     end
 
     logic [PORT_ADDR_WIDTH-1:0] selected_addr_w;
@@ -486,21 +485,19 @@ module sdram #(
                         refresh_counter <= 0;
 
                         sdram_command <= COMMAND_AUTO_REFRESH;
-                    end else begin
+                    end else if (|pending_w) begin
+                        // ACTIVE issuance depends only on request presence,
+                        // not on priority-encoded read/write classification.
+                        // Keep refresh above this branch and issue on the
+                        // same edge as Opt 1.
+                        state <= DELAY;
+                        set_active_command();
                         if (|grant_write_w) begin
-                            state <= DELAY;
                             delay_state <= WRITE;
-
                             current_io_operation <= IO_WRITE;
-
-                            set_active_command();
-                        end else if (|grant_read_w) begin
-                            state <= DELAY;
+                        end else begin
                             delay_state <= READ;
-
                             current_io_operation <= IO_READ;
-
-                            set_active_command();
                         end
                     end
                 end
