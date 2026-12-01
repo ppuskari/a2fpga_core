@@ -313,35 +313,44 @@ module sdram #(
     ////////////////////////////////////////////////////////////////////////////////////////
     // Helpers
 
-    function automatic [PORT_BITS:0] get_priority_port();
-        logic [PORT_BITS:0] result = 0;
-        for (int i = 0; i < NUM_PORTS; i++) begin
-            if (port_queue[i]) begin
-                result = i;
-                break;
-            end
+    // Fixed-priority, one-hot request selection. No encoded index in the
+    // ACTIVE address datapath. Lowest numbered pending port wins, with
+    // writes taking precedence over reads within that port.
+    wire [NUM_PORTS-1:0] pending_w, grant_w;
+    wire [NUM_PORTS-1:0] grant_write_w, grant_read_w;
+    for (genvar p = 0; p < NUM_PORTS; p++) begin : gen_grant
+        assign pending_w[p] = port_queue[p];
+        if (p == 0) begin
+            assign grant_w[p] = pending_w[p];
+        end else begin
+            assign grant_w[p] = pending_w[p] && !(|pending_w[p-1:0]);
         end
-        //$display("Priority port identified as %b", result);
-        return result;
-    endfunction
+        assign grant_write_w[p] = grant_w[p] && port_wr_queue[p];
+        assign grant_read_w[p] = grant_w[p] && !port_wr_queue[p] && port_rd_queue[p];
+    end
 
-    // Activates a row
-    task set_active_command(input [PORT_BITS:0] port);
-        //$display("Priority port: %d", port);
+    logic [PORT_ADDR_WIDTH-1:0] selected_addr_w;
+    logic [PORT_BITS:0] selected_port_w;
+    always_comb begin
+        selected_addr_w = '0;
+        selected_port_w = '0;
+        for (int p = 0; p < NUM_PORTS; p++) begin
+            selected_addr_w = selected_addr_w |
+                (port_addr_queue[p] & {PORT_ADDR_WIDTH{grant_w[p]}});
+            selected_port_w = selected_port_w |
+                ((PORT_BITS+1)'(p) & {(PORT_BITS+1){grant_w[p]}});
+        end
+    end
 
+    task set_active_command();
         sdram_command <= COMMAND_ACTIVE;
-
-        // Upper two bits choose the bank
-        SDRAM_BA <= port_addr_queue[port][PORT_ADDR_WIDTH-1:PORT_ADDR_WIDTH-2];
-
-        // Row address
-        SDRAM_A <= port_addr_queue[port][PORT_ADDR_WIDTH-3:COL_WIDTH];
-
-        active_port <= port;
-        // Current construction takes two cycles to write next data
+        SDRAM_BA <= selected_addr_w[PORT_ADDR_WIDTH-1:PORT_ADDR_WIDTH-2];
+        SDRAM_A <= selected_addr_w[PORT_ADDR_WIDTH-3:COL_WIDTH];
+        active_port <= selected_port_w;
         delay_counter <= ACTIVE_DELAY_LOAD[DELAY_COUNTER_WIDTH-1:0];
-
-        port_wr_queue[port] <= 0;
+        for (int p = 0; p < NUM_PORTS; p++) begin
+            if (grant_w[p]) port_wr_queue[p] <= 0;
+        end
     endtask
 
     function port_selection get_active_port();
@@ -478,22 +487,20 @@ module sdram #(
 
                         sdram_command <= COMMAND_AUTO_REFRESH;
                     end else begin
-                        automatic logic [PORT_BITS:0] priority_port = get_priority_port();
-
-                        if (port_wr_queue[priority_port]) begin
+                        if (|grant_write_w) begin
                             state <= DELAY;
                             delay_state <= WRITE;
 
                             current_io_operation <= IO_WRITE;
 
-                            set_active_command(priority_port);
-                        end else if (port_rd_queue[priority_port]) begin
+                            set_active_command();
+                        end else if (|grant_read_w) begin
                             state <= DELAY;
                             delay_state <= READ;
 
                             current_io_operation <= IO_READ;
 
-                            set_active_command(priority_port);
+                            set_active_command();
                         end
                     end
                 end
