@@ -63,6 +63,9 @@ module top #(
     parameter logic [2:0] MB_DOC_SUSTAIN_RES = 3'd0,
     // P4: seven real SynthLAB sustain zones and AY-specific articulation.
     parameter bit MB_DOC_MULTISAMPLE_ENABLE = 1'b1,
+    // Gain calibration A1: attenuate only Enhanced DOC music ahead of
+    // speech summation and the legacy 8x HDMI gain. 0 restores prior gain.
+    parameter integer MB_DOC_MUSIC_ATTENUATION_SHIFT = 2,
     parameter bit MB_DOC_PIANO_ARTICULATION_ENABLE = 1'b1,
     parameter bit MB_DOC_REST_MUTE_ENABLE = 1'b1,
     // M6.3 physical stable baseline: no whole-chip native AY FX mux.
@@ -2438,12 +2441,16 @@ wire [7:0] doc_128k_status_w;
     // downstream 8x HDMI gain (-2 dBFS ceiling). Mix speech upstream of
     // audio_out at 1/8 amplitude in MB_DOC mode to compensate for that gain.
     // This avoids applying an unintended second 8x boost to P5 speech.
+    wire signed [15:0] enhanced_doc_l_w =
+        $signed(p2d2_doc_l_r) >>> MB_DOC_MUSIC_ATTENUATION_SHIFT;
+    wire signed [15:0] enhanced_doc_r_w =
+        $signed(p2d2_doc_r_r) >>> MB_DOC_MUSIC_ATTENUATION_SHIFT;
     wire signed [15:0] mb_music_base_l_w =
-        p2d2_enhanced_r ? (p2d2_fx_sel_l_r ? p2d2_fx_l_r : p2d2_doc_l_r) :
+        p2d2_enhanced_r ? (p2d2_fx_sel_l_r ? p2d2_fx_l_r : enhanced_doc_l_w) :
         p2d2_original_r ? mb_original_ay_music_gain(p2d2_fx_l_r) :
         p2d2_shared_r ? shared_mix_l_w : p2d2_doc_l_r;
     wire signed [15:0] mb_music_base_r_w =
-        p2d2_enhanced_r ? (p2d2_fx_sel_r_r ? p2d2_fx_r_r : p2d2_doc_r_r) :
+        p2d2_enhanced_r ? (p2d2_fx_sel_r_r ? p2d2_fx_r_r : enhanced_doc_r_w) :
         p2d2_original_r ? mb_original_ay_music_gain(p2d2_fx_r_r) :
         p2d2_shared_r ? shared_mix_r_w : p2d2_doc_r_r;
     always @(posedge clk_logic_w) begin
