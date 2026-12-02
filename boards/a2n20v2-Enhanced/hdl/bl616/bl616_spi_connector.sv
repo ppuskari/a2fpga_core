@@ -49,6 +49,7 @@ module bl616_spi_connector #(
     output wire        standalone_o,   // high once standalone fallback engages (no BL616)
     output wire        mcu_access_stb_o, // pulses on any MCU register transaction (liveness watchdog feed)
     output wire [39:0] scratch_o,      // 5 MCU scratch regs packed {s4,s3,s2,s1,s0} (0x07,0x0C-0x0F)
+    output wire [1:0]  instrument_bank_o, // 0=ROM, 1/2=external slots
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -454,8 +455,24 @@ module bl616_spi_connector #(
     // M3 SD receive buffer. All legacy low 256-byte accesses stay intact.
     wire sd_burst_aperture_wr = (mem_wr_addr[23:9] == 15'h4000);
     wire sd_burst_aperture_rd = (mem_rd_addr[23:9] == 15'h4000);
+    // Exact eight-byte aperture, not an alias of the 256-byte local RAM.
+    wire inst_aperture_wr = mem_wr_addr[23:3] == 21'h100040;
+    wire inst_aperture_rd = mem_rd_addr[23:3] == 21'h100040;
+    reg [1:0] instrument_bank_r;
+    assign instrument_bank_o = instrument_bank_r;
+    // Only Original mode can commit a bank; Enhanced cannot change the
+    // fetch mapping in the middle of a note. Slots are staged and checked
+    // in MCU firmware before this command. Reset restores embedded ROM.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) instrument_bank_r <= 2'd0;
+        else if (mem_wr_en && mem_space == 3'd0 && inst_aperture_wr &&
+                 mem_wr_addr[2:0] == 3'd4 && audio_mode_r == 2'd1 &&
+                 !sdram_wr_pending_r && mem_wr_data[7:2] == 6'b101000 &&
+                 mem_wr_data[1:0] != 2'd3)
+            instrument_bank_r <= mem_wr_data[1:0];
+    end
     always @(posedge clk) begin
-        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr)
+        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr)
             local_mem[mem_wr_addr[7:0]] <= mem_wr_data;
     end
 
@@ -467,7 +484,16 @@ module bl616_spi_connector #(
             local_rd_valid_q <= 1'b0;
             if (mem_rd_req && (mem_rd_space == 3'd0) &&
                 !sd_burst_aperture_rd) begin
-                local_rd_data_q  <= local_mem[mem_rd_addr[7:0]];
+                if (inst_aperture_rd) begin
+                    case (mem_rd_addr[2:0])
+                        3'd0: local_rd_data_q <= 8'h49; // I
+                        3'd1: local_rd_data_q <= 8'h4E; // N
+                        3'd2: local_rd_data_q <= 8'h53; // S
+                        3'd3: local_rd_data_q <= 8'h31; // 1
+                        3'd4: local_rd_data_q <= {6'b101000,instrument_bank_r};
+                        default: local_rd_data_q <= 8'h00;
+                    endcase
+                end else local_rd_data_q <= local_mem[mem_rd_addr[7:0]];
                 local_rd_valid_q <= 1'b1;
             end
         end
