@@ -18,6 +18,9 @@
 #define INST_BASE_B 0x070000u
 #define INST_BYTES 5632u
 #define INST_LAYOUT 1u
+#define INST_META_ADDR 0x800300u
+#define INST_META_BYTES 128u
+#define INST_MAX_BYTES 65536u
 #define INST_CHUNK 128u
 #define REG_AUDIO 0x6fu
 #define REG_ROUTE 0x6bu
@@ -26,9 +29,9 @@ static int bank_read(void)
 {
     uint8_t s[5];
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL, INST_CTRL, s, sizeof(s));
-    if (memcmp(s, "INS1", 4) || (s[4] & 0xfcu) != 0xa0u ||
-        (s[4] & 3u) == 3u) return -1;
-    return s[4] & 3u;
+    if (memcmp(s, "INS1", 4) || (s[4] & 0xf8u) != 0xa0u ||
+        (s[4] & 3u) == 3u || ((s[4] & 7u) == 4u)) return -1;
+    return s[4] & 7u;
 }
 bool instrument_bank_supported(void) { return bank_read() >= 0; }
 
@@ -90,7 +93,8 @@ static uint32_t crc_update(uint32_t c, const uint8_t *p, unsigned n)
  * No waiting for the broker, no new task/heap allocation, no stack lifetime
  * hazards. The staged bank is never committed on an error or timeout. */
 typedef enum {
-    I_IDLE, I_PROBE, I_OPEN, I_HEADER, I_READ, I_WRITE, I_DRAIN,
+    I_IDLE, I_PROBE, I_OPEN, I_HEADER, I_META_READ, I_META_WRITE,
+    I_META_VERIFY, I_READ, I_WRITE, I_DRAIN,
     I_VERIFY, I_CLOSE, I_COMMIT
 } inst_state_t;
 static inst_state_t state;
@@ -100,6 +104,9 @@ static TickType_t deadline_start;
 static char path_copy[SETTINGS_NAME_LEN];
 static char status[41]="INSTRUMENT: READY";
 static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
+static uint8_t meta[INST_META_BYTES];
+static bool a2_format;
+static uint32_t file_size, sample_bytes;
 static int old_bank;
 static unsigned next_bank;
 static uint32_t base, off, crc;
@@ -140,6 +147,8 @@ bool instrument_bank_load(const char *path)
     memcpy(path_copy,path,strlen(path)+1u);
     failed=opened=pending=false;
     off=0;
+    a2_format=false;
+    sample_bytes=INST_BYTES;
     crc=0xffffffffu;
     memset(h,0,sizeof(h));
     snprintf(status,sizeof(status),"INST: CHECKING FPGA");
@@ -175,6 +184,30 @@ static void close_or_finish(void)
     else finish();
 }
 
+/* All 16 descriptors are present; unused entries repeat the final one.
+ * Bounds are ascending in AY period, last 4095. Validate every DOC
+ * address/size/resolution, and guard the bank's entire sample extent. */
+static bool validate_meta(void)
+{
+    unsigned previous=0;
+    for(unsigned i=0;i<16;++i) {
+        const uint8_t *d=meta+i*8u;
+        unsigned limit=(unsigned)d[0]|((unsigned)d[1]<<8);
+        uint32_t start=(uint32_t)d[2]<<8;
+        uint32_t size=256u<<((d[3]>>3)&7u);
+        uint32_t k=(uint32_t)d[4]|((uint32_t)d[5]<<8)|((uint32_t)d[6]<<16);
+        unsigned low=previous?previous+1u:2u;
+        if(limit<previous || limit>4095u || limit<2u ||
+            (d[3]&0xc0u) || (start&(size-1u)) || start+size>sample_bytes ||
+            d[7]>1u || !k || k/limit==0u) return false;
+        if (i && limit==previous) {
+            if (memcmp(d,d-8,8)) return false;
+        } else if (k/low>65535u) return false;
+        previous=limit;
+    }
+    return previous==4095u;
+}
+
 void instrument_bank_poll(void)
 {
     int fr=FR_OK, done;
@@ -188,7 +221,7 @@ void instrument_bank_poll(void)
             finish();
             return;
         }
-        next_bank=old_bank==1 ? 2u : 1u;
+        next_bank=(old_bank & 3)==1 ? 2u : 1u;
         base=next_bank==1 ? INST_BASE_A : INST_BASE_B;
         snprintf(status,sizeof(status),"INST: OPENING FILE");
         phase(I_OPEN);
@@ -197,7 +230,9 @@ void instrument_bank_poll(void)
         done=fs_step(FSOP_INST_OPEN,NULL,0,&fr);
         if (!done) return;
         opened=done>0 && fr==FR_OK;
-        if (!opened || fs.size!=INST_BYTES+sizeof(h)) inst_fail("OPEN OR FILE SIZE");
+        file_size=fs.size;
+        if (!opened || file_size<sizeof(h) ||
+            file_size>sizeof(h)+INST_META_BYTES+INST_MAX_BYTES) inst_fail("OPEN OR FILE SIZE");
         if (failed) { close_or_finish(); return; }
         snprintf(status,sizeof(status),"INST: CHECKING HEADER");
         phase(I_HEADER);
@@ -205,10 +240,46 @@ void instrument_bank_poll(void)
     case I_HEADER:
         done=fs_step(FSOP_INST_READ,h,sizeof(h),&fr);
         if (!done) return;
-        if (done<0 || fr!=FR_OK || fs.out!=sizeof(h) ||
-            memcmp(h,"A2I1",4) || le32(h+4)!=INST_BYTES ||
-            le32(h+12)!=INST_LAYOUT) inst_fail("INVALID A2I1 HEADER");
+        if (done<0 || fr!=FR_OK || fs.out!=sizeof(h)) inst_fail("HEADER READ");
+        if (!failed) {
+            uint32_t bytes=le32(h+4);
+            if (file_size != sizeof(h)+bytes) inst_fail("FILE LENGTH");
+            else if (!memcmp(h,"A2I1",4) && bytes==INST_BYTES &&
+                     le32(h+12)==INST_LAYOUT) {
+                sample_bytes=INST_BYTES;
+            } else if (!memcmp(h,"A2I2",4) && le32(h+12)==2u &&
+                       bytes>INST_META_BYTES && bytes<=INST_META_BYTES+INST_MAX_BYTES &&
+                       (bytes%256u)==INST_META_BYTES) {
+                uint8_t capability=0;
+                fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_CTRL+5u,&capability,1);
+                if(capability!=2u) inst_fail("A2 FPGA REQUIRED");
+                a2_format=true;
+                sample_bytes=bytes-INST_META_BYTES;
+            } else inst_fail("INVALID A2I HEADER");
+        }
         if (failed) { close_or_finish(); return; }
+        phase(a2_format?I_META_READ:I_READ);
+        return;
+    case I_META_READ:
+        done=fs_step(FSOP_INST_READ,meta,sizeof(meta),&fr);
+        if (!done) return;
+        if (done<0 || fr!=FR_OK || fs.out!=sizeof(meta)) inst_fail("ZONE TABLE READ");
+        if (!failed && !validate_meta()) inst_fail("INVALID ZONE TABLE");
+        if (failed) { close_or_finish(); return; }
+        crc=crc_update(crc,meta,sizeof(meta));
+        phase(I_META_WRITE);
+        return;
+    case I_META_WRITE:
+        if (bank_read()!=old_bank ||
+            fpga_spi_reg_read(REG_ROUTE)!=original_route) {
+            inst_fail("AUDIO OR BANK CHANGED"); close_or_finish(); return;
+        }
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL,INST_META_ADDR+(next_bank-1u)*128u,meta,sizeof(meta));
+        phase(I_META_VERIFY);
+        return;
+    case I_META_VERIFY:
+        fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_META_ADDR+(next_bank-1u)*128u,got,sizeof(meta));
+        if(memcmp(meta,got,sizeof(meta))) { inst_fail("ZONE TABLE READBACK"); close_or_finish(); return; }
         phase(I_READ);
         return;
     case I_READ:
@@ -246,9 +317,9 @@ void instrument_bank_poll(void)
             close_or_finish(); return;
         }
         off+=INST_CHUNK;
-        if ((off % 512u)==0u || off==INST_BYTES)
-            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%u",(unsigned long)off,INST_BYTES);
-        if(off==INST_BYTES) {
+        if ((off % (a2_format?2048u:512u))==0u || off==sample_bytes)
+            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%lu",(unsigned long)off,(unsigned long)sample_bytes);
+        if(off==sample_bytes) {
             if ((crc^0xffffffffu)!=le32(h+8)) inst_fail("PAYLOAD CRC");
             close_or_finish();
         } else phase(I_READ);
@@ -271,7 +342,7 @@ void instrument_bank_poll(void)
             return;
         }
         if (fpga_spi_reg_read(REG_ROUTE)!=original_route ||
-            !bank_commit(next_bank,old_bank)) inst_fail("BANK COMMIT OR ROUTE");
+            !bank_commit(next_bank | (a2_format?4u:0u),old_bank)) inst_fail("BANK COMMIT OR ROUTE");
         finish();
         return;
     }
