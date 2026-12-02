@@ -510,6 +510,29 @@ module mb_doc_bridge #(
         endcase
     endfunction
 
+    // Built-in piano: +9 dB across the MCS 8..10 operating range,
+    // compress higher velocities into the existing 208 ceiling.
+    function automatic logic [7:0] builtin_fixed_level(input logic [3:0] amp);
+        case (amp)
+            4'd0: builtin_fixed_level=8'd0;
+            4'd1: builtin_fixed_level=8'd3;
+            4'd2: builtin_fixed_level=8'd6;
+            4'd3: builtin_fixed_level=8'd7;
+            4'd4: builtin_fixed_level=8'd14;
+            4'd5: builtin_fixed_level=8'd20;
+            4'd6: builtin_fixed_level=8'd28;
+            4'd7: builtin_fixed_level=8'd39;
+            4'd8: builtin_fixed_level=8'd62;
+            4'd9: builtin_fixed_level=8'd85;
+            4'd10: builtin_fixed_level=8'd121;
+            4'd11: builtin_fixed_level=8'd140;
+            4'd12: builtin_fixed_level=8'd158;
+            4'd13: builtin_fixed_level=8'd175;
+            4'd14: builtin_fixed_level=8'd192;
+            default: builtin_fixed_level=8'd208;
+        endcase
+    endfunction
+
     // Byte zero of the patch corresponds to DOC address $0000.
     // The SDRAM GLU port takes a 32-bit word address and byte lanes.
     assign ram_addr_o = {10'b0, wave_word_r};
@@ -839,6 +862,9 @@ module mb_doc_bridge #(
                             (a2_bank_w && voice_one_shot_r && !voice_ind_w &&
                              !voice_amp_r[4] && !voice_fx_r) ?
                             sampled_fixed_level(voice_amp_r[3:0]) :
+                            (!external_instrument_i && !voice_ind_w &&
+                             !voice_amp_r[4] && !voice_fx_r) ?
+                            builtin_fixed_level(voice_amp_r[3:0]) :
                             ym_level(
                                 voice_ind_w ? (note_restart_r ? 5'd31 : voice_ind_level_r) :
                                 (voice_amp_r[4] ? voice_env_level_r :
