@@ -637,7 +637,7 @@ static void picker_choose(int id)
         if (s_pick_inst) {
             bool ok = instrument_bank_load(full);
             screen_pop();
-            set_status(ok ? "INSTRUMENT VERIFIED + LOADED" : "LOAD FAILED - CHECK AUDIO/FILE");
+            set_status(ok ? "INSTRUMENT LOAD QUEUED" : "BUSY OR INVALID INSTRUMENT PATH");
             return;
         }
         if (s_pick_mod) {
@@ -1381,6 +1381,7 @@ static const char *const k_inst_exts[] = {"a2i", NULL};
 static void instrument_pick(int id)
 {
     (void)id;
+    if (instrument_bank_busy()) { set_status("INSTRUMENT LOAD IN PROGRESS"); return; }
     if (!instrument_bank_supported()) {
         set_status("NEW FPGA REQUIRED FOR INSTRUMENTS");
         screen_refresh();
@@ -1833,6 +1834,12 @@ static void handle_button(uint16_t btn)
     case BTN_BIGDOWN:       if (chg) m->on_change(m->id, -16); break;
     case BTN_BIGUP:         if (chg) m->on_change(m->id, 16);  break;
     case BTN_OK:
+        // Avoid a second menu action (including restart/remount/audio
+        // changes) during an instrument transaction. Navigation still works.
+        if (instrument_bank_busy()) {
+            set_status(instrument_bank_status());
+            break;
+        }
         if (!m)
             break;
         if (chg)
@@ -1877,6 +1884,18 @@ void menu_input(uint16_t buttons)
 {
     if (s_fw_installing)
         return;   /* install page owns the screen until the MCU stops */
+
+    // Bounded instrument work in the existing 50Hz menu tick; no new task.
+    instrument_bank_poll();
+    if (s_view == VIEW_MENU && s_stack[s_depth] == &SCR_AUDIO) {
+        static char last_inst_status[41];
+        const char *now = instrument_bank_status();
+        if (strcmp(last_inst_status, now)) {
+            snprintf(last_inst_status, sizeof(last_inst_status), "%s", now);
+            set_status(now);
+            paint();
+        }
+    }
 
     /* J2R10: run OSD refresh only from menu/HID service, never from
      * audio/SSI/network logging producers. Buffered logs remain available. */
