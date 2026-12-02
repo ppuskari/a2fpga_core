@@ -29,6 +29,7 @@ module mb_doc_bridge #(
     parameter bit REST_MUTE_ENABLE = 1'b1,
     parameter bit FX_AY_BYPASS_ENABLE = 1'b1,
     parameter bit HYBRID_VOICE_ENABLE = 1'b0,
+    parameter bit EXTERNAL_INSTRUMENT_ENABLE = 1'b0,
     // Optional build-time native override (L A/B/C, R A/B/C).
     parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -594,7 +595,7 @@ module mb_doc_bridge #(
                     ready_o <= 1'b0;
                     if (sdram_ready_i) begin
                         wave_word_r <= 11'd0;
-                        state_r <= external_instrument_i ? ENABLE_DOC : RAM_FETCH;
+                        state_r <= (EXTERNAL_INSTRUMENT_ENABLE && external_instrument_i) ? ENABLE_DOC : RAM_FETCH;
                     end
                 end
 
