@@ -192,6 +192,7 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument("--salamander",type=pathlib.Path)
     group.add_argument("--manifest",type=pathlib.Path)
+    group.add_argument("--diagnostic",action="store_true",help="synthetic decaying sine test bank; no downloads or audio libraries")
     p.add_argument("--download",action="store_true",help="fetch only the selected original FLACs")
     p.add_argument("--layer",type=int,default=8,choices=range(1,17))
     p.add_argument("--gain",type=float,default=.8)
@@ -200,10 +201,18 @@ def main():
     p.add_argument("--self-test",action="store_true")
     a=p.parse_args()
     if a.self_test: self_test(); return
-    if not a.output or not (a.salamander or a.manifest):
-        p.error("output and --salamander or --manifest required")
+    if not a.output or not (a.salamander or a.manifest or a.diagnostic):
+        p.error("output and --salamander, --manifest or --diagnostic required")
     zones=[]
-    if a.salamander:
+    if a.diagnostic:
+        if not 0<a.gain<=1: p.error("gain must be >0 and <=1")
+        for name,midi,size,rate in PRESET:
+            root=hz(midi)
+            pcm=bytes(128+round(127*a.gain*math.sin(2*math.pi*root*i/rate)*
+                math.exp(-3*i/rate)*min(1,(size-1-i)/max(1,rate*.025)))
+                for i in range(size))
+            zones.append(dict(midi=midi,size=size,rate=rate,one_shot=True,pcm=pcm))
+    elif a.salamander:
         for name,midi,size,rate in PRESET:
             zones.append(dict(file=locate(a.salamander,name,a.layer,a.download),midi=midi,size=size,rate=rate,one_shot=True,gain=a.gain))
     else:
@@ -213,8 +222,9 @@ def main():
             z.setdefault("one_shot",True)
             z.setdefault("gain",a.gain)
             zones.append(z)
-    for z in zones:
-        z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
+    if not a.diagnostic:
+        for z in zones:
+            z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
     result=encode(zones,a.ay_hz,a.doc_frame)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_bytes(result)
