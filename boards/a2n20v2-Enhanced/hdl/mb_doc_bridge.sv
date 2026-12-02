@@ -23,6 +23,9 @@ module mb_doc_bridge #(
     parameter logic [2:0] SUSTAIN_RES = 3'd0,
     parameter bit MULTISAMPLE_ENABLE = 1'b1,
     parameter bit PIANO_ENVELOPE_ENABLE = 1'b1,
+    // Experimental explicit per-voice piano protocol: AY R8..10 $90/$B0.
+    // Native AY uses only bits 4:0; bit 5 toggles on every new note.
+    parameter bit PIANO_PER_VOICE_ENABLE = 1'b0,
     parameter bit REST_MUTE_ENABLE = 1'b1,
     parameter bit FX_AY_BYPASS_ENABLE = 1'b1,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -44,6 +47,7 @@ module mb_doc_bridge #(
     input  logic        clk_i,
     input  logic        reset_n_i,
     input  logic        sdram_ready_i,
+    input  logic        phi_tick_i, // same Apple PHI1 falling-edge tick as YM2149
 
     input  logic        ay_l_wr_i,
     input  logic [3:0]  ay_l_reg_i,
@@ -130,6 +134,32 @@ module mb_doc_bridge #(
     logic [4:0] voice_env_level_r;
     logic [2:0] voice_zone_r;
     logic note_restart_raw_r;
+
+    // One shared elapsed-time clock, not six 15-bit envelope counters.
+    // SEL=0: YM advances every 8 PHI ticks; period $1000 gives 32768
+    // ticks per envelope step. Timestamp resolution=512 ticks, wrap=2^21.
+    logic [20:0] piano_time_r;
+    logic [11:0] voice_now_r;
+    logic [11:0] ind_start_r [0:5];
+    logic ind_done_r [0:5];
+    logic prev_ind_r [0:5];
+    logic [4:0] voice_ind_level_r;
+    logic voice_ind_done_r;
+    always_ff @(posedge clk_i) begin
+        if (!reset_n_i) piano_time_r <= '0;
+        else if (PIANO_PER_VOICE_ENABLE && phi_tick_i)
+            piano_time_r <= piano_time_r + 1'b1;
+    end
+
+    function automatic logic independent_amp(input logic [7:0] a);
+        independent_amp = PIANO_PER_VOICE_ENABLE &&
+            ((a == 8'h90) || (a == 8'hB0));
+    endfunction
+    wire voice_ind_w = independent_amp(voice_amp_r);
+    wire [11:0] ind_elapsed_w = voice_now_r - ind_start_r[voice_r];
+    wire ind_finished_w = ind_done_r[voice_r] || (ind_elapsed_w >= 12'd1984);
+    wire [4:0] ind_level_w = ind_finished_w ? 5'd0 :
+        (5'd31 - ind_elapsed_w[10:6]);
 
     // One shared, 17-clock non-restoring? No: standard restoring
     // unsigned divider, constant dividend 93623 / AY period.
@@ -224,8 +254,10 @@ module mb_doc_bridge #(
         ({1'b0,voice_amp_r[3:0]} >=
          ({1'b0,prev_amp_r[voice_r]} + 5'd3));
     wire note_restart_w = selected_note_active_w &&
-        (!prev_active_r[voice_r] || note_step_w || amp_attack_w ||
-         selected_zone_w != prev_zone_r[voice_r]);
+        (!prev_active_r[voice_r] || (voice_ind_w != prev_ind_r[voice_r]) ||
+         selected_zone_w != prev_zone_r[voice_r] ||
+         (voice_ind_w ? (voice_amp_r[5] != prev_amp_r[voice_r][0]) :
+                        (note_step_w || amp_attack_w)));
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
@@ -341,7 +373,8 @@ module mb_doc_bridge #(
              (!mixer[4] && |b[4:0]) ||
              (!mixer[5] && |c[4:0])) ||
             (mixer==8'h1C && |a[3:0] && |b[3:0] && glide_confirmed) ||
-            (mixer==8'h38 && a[4] && b[4] && c[4]);
+            (mixer==8'h38 && a[4] && b[4] && c[4] &&
+             !(independent_amp(a) || independent_amp(b) || independent_amp(c)));
     endfunction
     assign fx_ay_l_o = FX_AY_BYPASS_ENABLE && ay_l_reset_n_i &&
         uses_ay_fx(ay_regs[0][7],ay_regs[0][8],ay_regs[0][9],ay_regs[0][10],
@@ -513,6 +546,9 @@ module mb_doc_bridge #(
             voice_env_level_r <= 5'd0;
             voice_zone_r <= 3'd3;
             note_restart_raw_r <= 1'b0;
+            voice_now_r <= 12'd0;
+            voice_ind_level_r <= 5'd0;
+            voice_ind_done_r <= 1'b1;
             for (vi=0;vi<6;vi=vi+1) begin
                 prev_period_r[vi] <= 12'd0;
                 prev_amp_r[vi]    <= 4'd0;
@@ -520,6 +556,9 @@ module mb_doc_bridge #(
                 prev_active_r[vi] <= 1'b0;
                 piano_env_r[vi]   <= 8'd0;
                 piano_tick_r[vi]  <= 4'd0;
+                ind_start_r[vi]   <= 12'd0;
+                ind_done_r[vi]    <= 1'b1;
+                prev_ind_r[vi]    <= 1'b0;
                 declick_volume_r[vi] <= 8'd0;
                 declick_pending_r[vi] <= 1'b0;
             end
@@ -580,6 +619,7 @@ module mb_doc_bridge #(
                     voice_period_r <= selected_period_w;
                     voice_amp_r <= selected_amp_w;
                     voice_env_level_r <= selected_env_level_w;
+                    voice_now_r <= piano_time_r[20:9];
                     divisor_r <= (selected_period_w == 12'd0) ?
                                   12'd1 : selected_period_w;
                     dividend_r <= 17'd93623;
@@ -595,6 +635,8 @@ module mb_doc_bridge #(
                     if (division_count_r == 5'd17) begin
                         voice_zone_r <= selected_zone_w;
                         note_restart_raw_r <= note_restart_w;
+                        voice_ind_level_r <= ind_level_w;
+                        voice_ind_done_r <= ind_finished_w;
                     end
                     if (division_count_r == 5'd16) begin
                         voice_declick_hold_r <= declick_hold_w;
@@ -607,7 +649,18 @@ module mb_doc_bridge #(
                         if (!voice_declick_hold_r) begin
                             prev_active_r[voice_r] <= selected_note_active_w;
                             prev_period_r[voice_r] <= voice_period_r;
-                            prev_amp_r[voice_r] <= voice_amp_r[4] ? 4'd0 : voice_amp_r[3:0];
+                            prev_amp_r[voice_r] <= voice_ind_w ? {3'b000,voice_amp_r[5]} :
+                                (voice_amp_r[4] ? 4'd0 : voice_amp_r[3:0]);
+                            prev_ind_r[voice_r] <= voice_ind_w;
+                            // Only the addressed note gets a fresh timestamp.
+                            // Latch completion to prevent resurrection on wrap.
+                            if (!voice_ind_w || !selected_note_active_w)
+                                ind_done_r[voice_r] <= 1'b1;
+                            else if (note_restart_r) begin
+                                ind_start_r[voice_r] <= voice_now_r;
+                                ind_done_r[voice_r] <= 1'b0;
+                            end else if (voice_ind_done_r)
+                                ind_done_r[voice_r] <= 1'b1;
                             prev_zone_r[voice_r] <= voice_zone_r;
                             if (!selected_note_active_w) begin
                                 piano_env_r[voice_r] <= 8'd0;
@@ -630,8 +683,9 @@ module mb_doc_bridge #(
                         // Fixed-volume MCS notes get a mild one-shot piano decay.
                         // Use the original VOICE_BEGIN snapshot and pre-update history.
                         voice_level_base_r <= ym_level(
-                            voice_amp_r[4] ? voice_env_level_r :
-                            {voice_amp_r[3:0],voice_amp_r[3]});
+                            voice_ind_w ? (note_restart_r ? 5'd31 : voice_ind_level_r) :
+                            (voice_amp_r[4] ? voice_env_level_r :
+                             {voice_amp_r[3:0],voice_amp_r[3]}));
                         voice_level_decay_r <= note_restart_r ? 8'hFF :
                                                piano_env_r[voice_r];
                         voice_level_direct_r <= voice_amp_r[4] ||
