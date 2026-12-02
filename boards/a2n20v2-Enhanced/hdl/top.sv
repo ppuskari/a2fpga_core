@@ -2186,6 +2186,7 @@ wire [7:0] doc_128k_status_w;
                 .SUSTAIN_RES(MB_DOC_SUSTAIN_RES),
                 .MULTISAMPLE_ENABLE(MB_DOC_MULTISAMPLE_ENABLE),
                 .PIANO_ENVELOPE_ENABLE(MB_DOC_PIANO_ARTICULATION_ENABLE),
+                .PIANO_PER_VOICE_ENABLE(1'b1),
                 .REST_MUTE_ENABLE(MB_DOC_REST_MUTE_ENABLE),
                 .FX_AY_BYPASS_ENABLE(MB_DOC_FX_AY_BYPASS_ENABLE),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
@@ -2194,6 +2195,7 @@ wire [7:0] doc_128k_status_w;
                 .clk_i(clk_logic_w),
                 .reset_n_i(system_reset_n_w && audio_enhanced_w),
                 .sdram_ready_i(sdram_init_complete),
+                .phi_tick_i(a2bus_if.phi1_negedge),
 
                 .ay_l_wr_i(mb_ay_l_wr_w),
                 .ay_l_reg_i(mb_ay_l_reg_w),
