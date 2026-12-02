@@ -22,6 +22,7 @@
 #define INST_META_BYTES 128u
 #define INST_MAX_BYTES 65536u
 #define INST_CHUNK 128u
+#define INST_RETRIES 2u
 #define REG_AUDIO 0x6fu
 #define REG_ROUTE 0x6bu
 
@@ -111,6 +112,7 @@ static int old_bank;
 static unsigned next_bank;
 static uint32_t base, off, crc;
 static uint8_t original_route;
+static unsigned chunk_retries, total_retries;
 
 static void phase(inst_state_t next)
 {
@@ -134,6 +136,7 @@ static void finish(void)
     if (!failed) {
         snprintf(status,sizeof(status),"INSTRUMENT VERIFIED + LOADED");
         osd_log("INST: BANK %u CRC %08lX OK",next_bank,(unsigned long)(crc^0xffffffffu));
+        if (total_retries) osd_log("INST: RECOVERED RETRIES %u",total_retries);
     }
     phase(I_IDLE);
 }
@@ -147,6 +150,7 @@ bool instrument_bank_load(const char *path)
     memcpy(path_copy,path,strlen(path)+1u);
     failed=opened=pending=false;
     off=0;
+    chunk_retries=total_retries=0;
     a2_format=false;
     sample_bytes=INST_BYTES;
     crc=0xffffffffu;
@@ -292,6 +296,7 @@ void instrument_bank_poll(void)
         }
         if (failed) { close_or_finish(); return; }
         crc=crc_update(crc,buf,INST_CHUNK);
+        chunk_retries=0;
         phase(I_WRITE);
         return;
     case I_WRITE:
@@ -299,6 +304,11 @@ void instrument_bank_poll(void)
             fpga_spi_reg_read(REG_ROUTE)!=original_route) {
             inst_fail("AUDIO OR BANK CHANGED");
             close_or_finish(); return;
+        }
+        // Do not begin a new upload while a previous SDRAM write is pending.
+        if (!writes_idle()) {
+            if (expired(2000)) { inst_fail("SDRAM BUSY"); close_or_finish(); }
+            return;
         }
         fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf,INST_CHUNK);
         phase(I_DRAIN);
@@ -313,6 +323,17 @@ void instrument_bank_poll(void)
     case I_VERIFY:
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,INST_CHUNK);
         if (memcmp(buf,got,INST_CHUNK)) {
+            // Keep the same immutable file buffer, offset and CRC. Retry
+            // at a later poll; I_WRITE rechecks bank, route and pending.
+            if (chunk_retries < INST_RETRIES) {
+                ++chunk_retries;
+                ++total_retries;
+                snprintf(status,sizeof(status),"INST: RETRY %u @%lu",chunk_retries,(unsigned long)off);
+                osd_log("INST: RETRY %u OFFSET %lu",chunk_retries,(unsigned long)off);
+                phase(I_WRITE);
+                return;
+            }
+            osd_log("INST: VERIFY FAILED OFFSET %lu",(unsigned long)off);
             inst_fail("SDRAM READBACK");
             close_or_finish(); return;
         }
