@@ -200,12 +200,14 @@ module doc5503 #(
  // Diagnostic invariant:
     // An oscillator whose DOC volume register is zero
     // must contribute exactly zero to every mixer.
-    parameter bit FORCE_ZERO_VOLUME_MUTE = 1'b1
+    parameter bit FORCE_ZERO_VOLUME_MUTE = 1'b1,
+    parameter bit ENABLE_MB_HALF_LOOP = 1'b0
 
 ) (
     input clk_i,
     input reset_n_i,
     input clk_en_i,
+    input mb_half_loop_enable_i,
 
     input cs_n_i,
     input we_n_i,
@@ -2327,6 +2329,15 @@ task automatic osc_acc();
     overflow =
         temp_acc >= curr_acc_limit_w;
 
+    // Private Enhanced-only RTS[7] extension. On the first overflow
+    // preserve the fractional overshoot and return to the second half
+    // of the same wavetable, never replaying its hammer attack.
+    if (ENABLE_MB_HALF_LOOP && mb_half_loop_enable_i &&
+        curr_osc_r < 5'd6 && curr_rts_r[7] &&
+        curr_mode_w == MODE_FREE && overflow) begin
+        masked_acc_w = masked_acc_w | curr_acc_limit_w[24:1];
+        overflow = 1'b0;
+    end
     halt_overflow_r <= overflow;
 
     ram_acc_we_r <= 1'b1;
