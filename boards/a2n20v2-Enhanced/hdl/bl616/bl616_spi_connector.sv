@@ -50,6 +50,9 @@ module bl616_spi_connector #(
     output wire        mcu_access_stb_o, // pulses on any MCU register transaction (liveness watchdog feed)
     output wire [39:0] scratch_o,      // 5 MCU scratch regs packed {s4,s3,s2,s1,s0} (0x07,0x0C-0x0F)
     output wire [1:0]  instrument_bank_o, // 0=ROM, 1/2=external slots
+    output wire        instrument_a2_o,
+    input wire [3:0]   instrument_zone_i,
+    output wire [63:0] instrument_desc_o,
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -459,20 +462,46 @@ module bl616_spi_connector #(
     wire inst_aperture_wr = mem_wr_addr[23:3] == 21'h100040;
     wire inst_aperture_rd = mem_rd_addr[23:3] == 21'h100040;
     reg [1:0] instrument_bank_r;
+    reg instrument_a2_r;
     assign instrument_bank_o = instrument_bank_r;
+    assign instrument_a2_o = instrument_a2_r;
+    // 2 x 16 x 8-byte descriptors, byte-lane RAMs. No reset of RAM:
+    // A2 mapping is enabled only after a verified upload and commit.
+    wire inst_meta_wr = mem_wr_addr[23:8] == 16'h8003;
+    wire inst_meta_rd = mem_rd_addr[23:8] == 16'h8003;
+    wire [63:0] inst_meta_readback_w;
+    wire inst_meta_inactive_w = instrument_bank_r == 0 ||
+        (mem_wr_addr[7] != (instrument_bank_r == 2'd2));
+    genvar inst_lane;
+    generate for (inst_lane=0;inst_lane<8;inst_lane=inst_lane+1) begin : gen_inst_meta
+        reg [7:0] entry [0:31];
+        always @(posedge clk)
+            if (mem_wr_en && mem_space == 3'd0 && inst_meta_wr &&
+                inst_meta_inactive_w && mem_wr_addr[2:0] == 3'(inst_lane))
+                entry[mem_wr_addr[7:3]] <= mem_wr_data;
+        assign instrument_desc_o[8*inst_lane+:8] =
+            entry[{(instrument_bank_r == 2'd2),instrument_zone_i}];
+        assign inst_meta_readback_w[8*inst_lane+:8] = entry[mem_rd_addr[7:3]];
+    end endgenerate
     // Only Original mode can commit a bank; Enhanced cannot change the
     // fetch mapping in the middle of a note. Slots are staged and checked
     // in MCU firmware before this command. Reset restores embedded ROM.
     always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) instrument_bank_r <= 2'd0;
+        if (!rst_n) begin
+            instrument_bank_r <= 2'd0;
+            instrument_a2_r <= 1'b0;
+        end
         else if (mem_wr_en && mem_space == 3'd0 && inst_aperture_wr &&
                  mem_wr_addr[2:0] == 3'd4 && audio_mode_r == 2'd1 &&
-                 !sdram_wr_pending_r && mem_wr_data[7:2] == 6'b101000 &&
-                 mem_wr_data[1:0] != 2'd3)
+                 !sdram_wr_pending_r && mem_wr_data[7:3] == 5'b10100 &&
+                 mem_wr_data[1:0] != 2'd3 &&
+                 (!mem_wr_data[2] || mem_wr_data[1:0] != 2'd0)) begin
             instrument_bank_r <= mem_wr_data[1:0];
+            instrument_a2_r <= mem_wr_data[2];
+        end
     end
     always @(posedge clk) begin
-        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr)
+        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr)
             local_mem[mem_wr_addr[7:0]] <= mem_wr_data;
     end
 
@@ -490,10 +519,13 @@ module bl616_spi_connector #(
                         3'd1: local_rd_data_q <= 8'h4E; // N
                         3'd2: local_rd_data_q <= 8'h53; // S
                         3'd3: local_rd_data_q <= 8'h31; // 1
-                        3'd4: local_rd_data_q <= {6'b101000,instrument_bank_r};
+                        3'd4: local_rd_data_q <= {5'b10100,instrument_a2_r,instrument_bank_r};
+                        3'd5: local_rd_data_q <= 8'd2; // A2I2 capability
                         default: local_rd_data_q <= 8'h00;
                     endcase
-                end else local_rd_data_q <= local_mem[mem_rd_addr[7:0]];
+                end else if (inst_meta_rd)
+                    local_rd_data_q <= inst_meta_readback_w[8*mem_rd_addr[2:0]+:8];
+                else local_rd_data_q <= local_mem[mem_rd_addr[7:0]];
                 local_rd_valid_q <= 1'b1;
             end
         end
