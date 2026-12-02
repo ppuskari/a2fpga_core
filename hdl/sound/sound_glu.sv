@@ -30,12 +30,14 @@ module sound_glu #(
 
     // Enables the explicit A2FPGA 128K extension protocol. Even when this
     // parameter is true, reset enters native IIgs-compatible locked mode.
-    parameter bit ENABLE_128K_EXTENSION = 1'b0
+    parameter bit ENABLE_128K_EXTENSION = 1'b0,
+    parameter bit ENABLE_MB_EXTERNAL_BANK = 1'b0
 ) (
     a2bus_if.slave a2bus_if,
     // Enhanced-board-only boot personality. Older native GS builds compile
     // MB_DOC_MODE=0 and retain their original Sound GLU behavior.
     input logic [1:0] audio_mode_i,
+    input logic [1:0] mb_instrument_bank_i, // 0=embedded, 1/2=external
     input logic       native_slot_sel_i,
 
     // Mockingboard bridge host commands. Synchronous to clk_logic.
@@ -623,11 +625,13 @@ wire doc_mem_rd_w;
             assign doc_mem_if.wr = '0;
             assign doc_mem_if.data = '0;
             assign doc_mem_if.byte_en = 4'b1111;
-assign doc_mem_if.addr = {
-    6'b000000,
-    wave_bank_active_w,
-    wave_addr_w[15:2]
-};
+            // Relative to physical DOC base $040000. External A/B
+            // occupy $060000/$070000; native bank 0/1 stay unchanged.
+            wire external_bank_w = ENABLE_MB_EXTERNAL_BANK && mb_owner_w &&
+                (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2);
+            assign doc_mem_if.addr = {5'b00000, external_bank_w,
+                external_bank_w ? (mb_instrument_bank_i == 2'd2) : wave_bank_active_w,
+                wave_addr_w[15:2]};
             assign doc_mem_if.rd = ENABLE && doc_mem_rd_w;
             assign doc_mem_if.burst = 1'b0;
             assign doc_mem_response_event_w =
