@@ -270,10 +270,17 @@ module mb_doc_bridge #(
         ({5'b0,period_delta_w} << 5) >= {5'b0,old_period_w};
     // Music Construction Set can articulate successive SAME-PITCH notes by
     // stepping its software volume upward, without ever writing AY R13.
-    // Re-strike only on a material upward amplitude step (>=3/15).
+    // Keep generic >=3 threshold, but recognize original MCS default
+    // fixed-volume recovery (8/9 -> 10) for expanded instrument banks.
+    function automatic logic mcs_recovery(input logic [3:0] before_amp,
+                                         input logic [3:0] after_amp);
+        mcs_recovery = (before_amp == 4'd8 || before_amp == 4'd9) &&
+                       after_amp == 4'd10;
+    endfunction
     wire amp_attack_w = !voice_amp_r[4] &&
-        ({1'b0,voice_amp_r[3:0]} >=
-         ({1'b0,prev_amp_r[voice_r]} + 5'd3));
+        (({1'b0,voice_amp_r[3:0]} >=
+         ({1'b0,prev_amp_r[voice_r]} + 5'd3)) ||
+         (a2_bank_w && mcs_recovery(prev_amp_r[voice_r],voice_amp_r[3:0])));
     // Explicit independent-envelope tokens supplement normal pitch-step
     // detection. MCS can change a note without toggling the token.
     // Preserve the existing glide threshold and non-tagged AY behavior.
@@ -519,7 +526,8 @@ module mb_doc_bridge #(
             wire amp_rise_w = amp_write_w && !independent_amp(chip_data_w) &&
                 ((old_amp_w[4:0] == 5'd0 && |chip_data_w[4:0]) ||
                  (!chip_data_w[4] && !old_amp_w[4] &&
-                  {1'b0,chip_data_w[3:0]} >= ({1'b0,old_amp_w[3:0]} + 5'd3)));
+                  (({1'b0,chip_data_w[3:0]} >= ({1'b0,old_amp_w[3:0]} + 5'd3)) ||
+                   mcs_recovery(old_amp_w[3:0],chip_data_w[3:0]))));
             wire tone_open_w = chip_reg_w == 4'd7 &&
                 ay_regs[pub_chip][7][nv] && !chip_data_w[nv] &&
                 |old_amp_w[4:0] && !independent_amp(old_amp_w);
