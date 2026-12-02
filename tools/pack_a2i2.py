@@ -62,7 +62,7 @@ def validate(payload):
         size=256<<((rts>>3)&7)
         addr=wtp<<8
         low=prev+1 if prev else 2
-        if not max(2,prev)<=limit<=4095 or rts&0xc0 or addr%size or addr+size>len(waves) or d[7]>1 or not k or k//limit==0:
+        if not max(2,prev)<=limit<=4095 or rts&0xc0 or addr%size or addr+size>len(waves) or d[7]>2 or not k or k//limit==0:
             raise ValueError(f"invalid descriptor {i}")
         if limit==prev:
             if d!=last: raise ValueError("duplicate bound must repeat descriptor")
@@ -146,6 +146,42 @@ def convert(path, rate, size, one_shot, gain=0.80, start_sec=None):
     pcm=np.clip(np.rint(x*(127*gain/peak)),-127,127).astype(np.int16)+128
     return pcm.astype(np.uint8).tobytes()
 
+def convert_sustain(path, rate, size, root, gain=0.80):
+    """Attack once, repeat the second half. Match nominal root phase over
+    the loop length, then crossfade into the samples preceding the loop
+    start. Preserve a single gain normalization over attack and sustain."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    if not 0 < gain <= 1:
+        raise ValueError("gain must be >0 and <=1")
+    half = size // 2
+    cycles = max(1, round(half * root / rate))
+    rate = round(half * root / cycles)
+    x, sr = sf.read(str(path), dtype="float64", always_2d=True)
+    x = x.mean(axis=1)
+    if not len(x) or not np.all(np.isfinite(x)) or not np.max(np.abs(x)):
+        raise ValueError(f"empty/silent/invalid sample: {path}")
+    hits = np.flatnonzero(np.abs(x) >= np.max(np.abs(x)) * 0.003)
+    if len(hits):
+        x = x[max(0, int(hits[0]) - round(sr * 0.002)):]
+    g = math.gcd(rate, sr)
+    x = resample_poly(x, rate // g, sr // g)
+    if len(x) < size:
+        raise ValueError(f"recording too short for sustained table: {path}")
+    x = x[:size].copy()
+    # Blend into the waveform immediately preceding the loop entrance.
+    # Nominal fundamental phase matches over the half-table duration.
+    # A raised-cosine crossfade reduces discontinuities in other partials.
+    fade = min(half // 4, max(8, round(rate * .025)))
+    w = .5 - .5 * np.cos(np.linspace(0, np.pi, fade))
+    x[-fade:] = x[-fade:] * (1-w) + x[half-fade:half] * w
+    peak = float(np.max(np.abs(x)))
+    if not peak:
+        raise ValueError(f"silent converted sample: {path}")
+    pcm = np.clip(np.rint(x * (127 * gain / peak)), -127, 127).astype(np.int16) + 128
+    return pcm.astype(np.uint8).tobytes(), rate
+
 def locate(root, name, layer, download):
     # Original libraries may spell sharps either '#' or 's'.
     names=[name+f"v{layer}",name.replace("#","s")+f"v{layer}"]
@@ -184,6 +220,11 @@ def self_test():
         try: validate(bad)
         except ValueError: pass
         else: raise AssertionError(f"invalid payload accepted at {pos}")
+    for z in zs: z["one_shot"] = 2
+    loop_result = encode(zs)
+    assert len(loop_result) == len(result)
+    assert all(loop_result[16 + 8*i + 7] == 2 for i in range(16))
+    validate(loop_result[16:])
     print("A2I2 structural self-test passed (synthetic PCM, not audio or RTL simulation)")
 
 def main():
@@ -193,6 +234,7 @@ def main():
     group.add_argument("--salamander",type=pathlib.Path)
     group.add_argument("--manifest",type=pathlib.Path)
     group.add_argument("--diagnostic",action="store_true",help="synthetic decaying sine test bank; no downloads or audio libraries")
+    p.add_argument("--sustain",action="store_true",help="Salamander attack + private half-table sustain loop; requires capability 3 FPGA/MCU")
     p.add_argument("--download",action="store_true",help="fetch only the selected original FLACs")
     p.add_argument("--layer",type=int,default=8,choices=range(1,17))
     p.add_argument("--gain",type=float,default=.8)
@@ -203,6 +245,8 @@ def main():
     if a.self_test: self_test(); return
     if not a.output or not (a.salamander or a.manifest or a.diagnostic):
         p.error("output and --salamander, --manifest or --diagnostic required")
+    if a.sustain and not a.salamander:
+        p.error('--sustain requires --salamander')
     zones=[]
     if a.diagnostic:
         if not 0<a.gain<=1: p.error("gain must be >0 and <=1")
@@ -224,12 +268,18 @@ def main():
             zones.append(z)
     if not a.diagnostic:
         for z in zones:
-            z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
+            if a.sustain:
+                z["pcm"], z["rate"] = convert_sustain(z["file"],int(z["rate"]),int(z["size"]),hz(z["midi"]),z["gain"])
+                z["one_shot"] = 2  # descriptor flag: attack then second-half loop
+            else:
+                z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
     result=encode(zones,a.ay_hz,a.doc_frame)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_bytes(result)
     if a.salamander:
-        a.output.with_suffix(".license.txt").write_text(CREDITS.replace("layer 8",f"layer {a.layer}"),encoding="utf-8")
+        credits = CREDITS.replace("layer 8",f"layer {a.layer}")
+        if a.sustain: credits += "Sustain edition: phase-targeted resampling and half-table crossfade.\n"
+        a.output.with_suffix(".license.txt").write_text(credits,encoding="utf-8")
     print(f"{a.output}: {len(result)} bytes, CRC32={zlib.crc32(result[16:]):08X}")
 
 if __name__=="__main__":
