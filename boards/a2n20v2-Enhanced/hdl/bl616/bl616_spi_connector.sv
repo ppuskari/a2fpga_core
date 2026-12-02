@@ -521,7 +521,7 @@ module bl616_spi_connector #(
                         3'd2: local_rd_data_q <= 8'h53; // S
                         3'd3: local_rd_data_q <= 8'h31; // 1
                         3'd4: local_rd_data_q <= {5'b10100,instrument_a2_r,instrument_bank_r};
-                        3'd5: local_rd_data_q <= 8'd2; // A2I2 capability
+                        3'd5: local_rd_data_q <= 8'd3; // A2I2 + private half-loop capability
                         default: local_rd_data_q <= 8'h00;
                     endcase
                 end else if (inst_meta_rd)
