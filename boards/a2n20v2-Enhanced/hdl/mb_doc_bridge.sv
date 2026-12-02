@@ -28,6 +28,9 @@ module mb_doc_bridge #(
     parameter bit PIANO_PER_VOICE_ENABLE = 1'b0,
     parameter bit REST_MUTE_ENABLE = 1'b1,
     parameter bit FX_AY_BYPASS_ENABLE = 1'b1,
+    parameter bit HYBRID_VOICE_ENABLE = 1'b0,
+    // Optional build-time native override (L A/B/C, R A/B/C).
+    parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
     // preserve the M6 RTL test baseline; Enhanced top enables explicitly.
     parameter bit DECLICK_ENABLE = 1'b0,
@@ -76,7 +79,8 @@ module mb_doc_bridge #(
     // Select native AY rendering for noise/multitone sound effects.
     // The FPGA still keeps the YM cores running in parallel.
     output logic        fx_ay_l_o,
-    output logic        fx_ay_r_o
+    output logic        fx_ay_r_o,
+    output logic [5:0]  fx_voice_mask_o
 );
     typedef enum logic [3:0] {
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
@@ -115,6 +119,7 @@ module mb_doc_bridge #(
     logic [7:0] voice_level_base_r, voice_level_decay_r;
     logic voice_level_direct_r, voice_level_active_r;
     logic voice_tone_r;
+    logic voice_fx_r;
     logic [11:0] prev_period_r [0:5];
     logic [3:0] prev_amp_r [0:5];
     logic [2:0] prev_zone_r [0:5];
@@ -379,6 +384,15 @@ module mb_doc_bridge #(
             (mixer==8'h38 && a[4] && b[4] && c[4] &&
              !(independent_amp(a) || independent_amp(b) || independent_amp(c)));
     endfunction
+    // Explicit piano note tokens take priority over automatic FX detection.
+    // Use the coherent mixer snapshot for classification, and retain the
+    // verified title-sweep detector only for its two tone channels.
+    wire selected_fx_w = HYBRID_VOICE_ENABLE && selected_reset_n_w &&
+        (HYBRID_FORCE_AY_MASK[voice_r] ||
+         (!independent_amp(selected_amp_w) &&
+          (!selected_mixer_w[3 + selected_channel_w] ||
+           (selected_channel_w < 2'd2 && selected_mixer_w == 8'h1C &&
+            fx_glide_hold_r[selected_chip_w] != '0))));
     assign fx_ay_l_o = FX_AY_BYPASS_ENABLE && ay_l_reset_n_i &&
         uses_ay_fx(ay_regs[0][7],ay_regs[0][8],ay_regs[0][9],ay_regs[0][10],
                    (fx_glide_hold_r[0] != '0));
@@ -541,6 +555,8 @@ module mb_doc_bridge #(
             voice_level_direct_r <= 1'b0;
             voice_level_active_r <= 1'b0;
             voice_tone_r     <= 1'b0;
+            voice_fx_r       <= 1'b0;
+            fx_voice_mask_o  <= 6'b0;
             note_restart_r    <= 1'b0;
             voice_declick_hold_r <= 1'b0;
             voice_reset_n_r <= 1'b0;
@@ -617,8 +633,13 @@ module mb_doc_bridge #(
                 VOICE_BEGIN: begin
                     // Live AY shadow captures take effect at the next
                     // voice scan, not asynchronously in the DOC.
-                    voice_tone_r <= tone_allowed_w;
-                    voice_reset_n_r <= selected_reset_n_w;
+                    voice_fx_r <= selected_fx_w;
+                    voice_tone_r <= tone_allowed_w && !selected_fx_w;
+                    // Native handoff immediately silences this DOC voice;
+                    // do not wait through the piano's slow release ramp.
+                    voice_reset_n_r <= selected_reset_n_w && !selected_fx_w;
+                    // Break before make: remove AY before restarting DOC.
+                    if (!selected_fx_w) fx_voice_mask_o[voice_r] <= 1'b0;
                     voice_period_r <= selected_period_w;
                     voice_amp_r <= selected_amp_w;
                     voice_env_level_r <= selected_env_level_w;
@@ -778,6 +799,9 @@ module mb_doc_bridge #(
 
                 VOICE_NEXT: begin
                     if (command_step_r == 3'd6) begin
+                        // DOC VOL=0/HALT commands have completed their
+                        // existing host-spacing interval before AY is enabled.
+                        fx_voice_mask_o[voice_r] <= voice_fx_r;
                         if (voice_r == 3'd5) begin
                             voice_r <= 3'd0;
                             first_scan_r <= 1'b0;
