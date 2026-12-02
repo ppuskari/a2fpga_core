@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranch='petar/m4-upstream-enhanced-integration-20261125'
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
@@ -91,8 +91,8 @@ function Assert-M4-Checkout {
         Fail "Cannot locate BL616 programmer: $programmer"
     }
     $current=(& git -C $root branch --show-current | Out-String).Trim()
-    if($LASTEXITCODE -ne 0 -or $current -ne $requiredBranch) {
-        Fail "Wrong repository branch '$current'. Only the isolated M4 integration branch may build."
+    if($LASTEXITCODE -ne 0 -or $current -notin $requiredBranches) {
+        Fail "Wrong repository branch '$current'. Only approved isolated M4 branches may build."
     }
 }
 
