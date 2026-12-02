@@ -97,6 +97,7 @@ target_sources(app PRIVATE
     osd_console.c
     settings.c
     menu.c
+    instrument_bank.c
     fwupdate.c
     fpga_jtag.c
     fpgaupdate.c
