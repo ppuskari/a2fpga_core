@@ -28,12 +28,12 @@ $root=$PSScriptRoot
 # All other branches fail closed. This exception exists ONLY on the
 # experimental branch; the production M3 helper is not modified.
 $branch=(& git -C $root branch --show-current | Out-String).Trim()
-$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2','petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1')
+$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2','petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2')
 if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M4 branch; current '$branch'."
 }
 $board=Join-Path $root 'boards\a2n20v2-Enhanced'
-$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1')){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
+$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2')){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
 $project="$base.gprj"
 $assetTool=Join-Path $root 'tools\prepare_enhanced_assets.py'
 if(-not (Test-Path -LiteralPath $assetTool -PathType Leaf)) {
