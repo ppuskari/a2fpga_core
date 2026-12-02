@@ -43,13 +43,9 @@ static bool mode_set(uint8_t mode)
     }
     return false;
 }
-static bool wait_writes(void)
+static bool writes_idle(void)
 {
-    for (unsigned i=0; i<1000; ++i) {
-        if (!(fpga_spi_read_status() & FPGA_STATUS_WR_PENDING)) return true;
-        vTaskDelay(1);
-    }
-    return false;
+    return !(fpga_spi_read_status() & FPGA_STATUS_WR_PENDING);
 }
 /* Switch only after all bytes are verified; briefly use Original mode.
  * Do not persist a temporary audio personality in flash. */
@@ -60,7 +56,7 @@ static bool bank_commit(unsigned bank, int expected)
         return false;
     uint8_t previous = route & 3u;
     bool ok = false;
-    if (wait_writes() && mode_set(1)) {
+    if (writes_idle() && mode_set(1)) {
         uint8_t command = (uint8_t)(0xa0u | bank);
         fpga_spi_xfer_write(FPGA_SPACE_LOCAL, INST_CTRL+4u, &command, 1);
         ok = bank_read() == (int)bank;
@@ -118,7 +114,7 @@ static bool expired(unsigned ms)
 {
     return (TickType_t)(xTaskGetTickCount()-deadline_start) >= pdMS_TO_TICKS(ms);
 }
-static void error(const char *why)
+static void inst_fail(const char *why)
 {
     if (!failed) {
         snprintf(status,sizeof(status),"INST ERR: %s",why);
@@ -157,7 +153,7 @@ bool instrument_bank_load(const char *path)
 static int fs_step(fs_op_t op, void *data, unsigned len, int *fr)
 {
     if (!pending) {
-        if (expired(10000)) { error("FS BROKER BUSY"); return -1; }
+        if (expired(10000)) { inst_fail("FS BROKER BUSY"); return -1; }
         memset(&fs,0,sizeof(fs));
         fs.op=op;
         fs.path=path_copy;
@@ -168,7 +164,7 @@ static int fs_step(fs_op_t op, void *data, unsigned len, int *fr)
         deadline_start=xTaskGetTickCount();
         return 0;
     }
-    if (expired(10000)) error("FS TIMEOUT - DRAINING");
+    if (expired(10000)) inst_fail("FS TIMEOUT - DRAINING");
     if (!disk_fs_try_complete(&fs,fr)) return 0;
     pending=false;
     return 1;
@@ -188,7 +184,7 @@ void instrument_bank_poll(void)
         old_bank=bank_read();
         original_route=fpga_spi_reg_read(REG_ROUTE);
         if (old_bank<0 || (original_route!=0xd0u && original_route!=0xd1u)) {
-            error("FPGA OR AUDIO MODE");
+            inst_fail("FPGA OR AUDIO MODE");
             finish();
             return;
         }
@@ -201,7 +197,7 @@ void instrument_bank_poll(void)
         done=fs_step(FSOP_INST_OPEN,NULL,0,&fr);
         if (!done) return;
         opened=done>0 && fr==FR_OK;
-        if (!opened || fs.size!=INST_BYTES+sizeof(h)) error("OPEN OR FILE SIZE");
+        if (!opened || fs.size!=INST_BYTES+sizeof(h)) inst_fail("OPEN OR FILE SIZE");
         if (failed) { close_or_finish(); return; }
         snprintf(status,sizeof(status),"INST: CHECKING HEADER");
         phase(I_HEADER);
@@ -211,17 +207,17 @@ void instrument_bank_poll(void)
         if (!done) return;
         if (done<0 || fr!=FR_OK || fs.out!=sizeof(h) ||
             memcmp(h,"A2I1",4) || le32(h+4)!=INST_BYTES ||
-            le32(h+12)!=INST_LAYOUT) error("INVALID A2I1 HEADER");
+            le32(h+12)!=INST_LAYOUT) inst_fail("INVALID A2I1 HEADER");
         if (failed) { close_or_finish(); return; }
         phase(I_READ);
         return;
     case I_READ:
         done=fs_step(FSOP_INST_READ,buf,INST_CHUNK,&fr);
         if (!done) return;
-        if (done<0 || fr!=FR_OK || fs.out!=INST_CHUNK) error("FILE READ");
+        if (done<0 || fr!=FR_OK || fs.out!=INST_CHUNK) inst_fail("FILE READ");
         if (!failed) {
             for(unsigned j=0;j<INST_CHUNK;++j)
-                if(!buf[j]) { error("ZERO SAMPLE BYTE"); break; }
+                if(!buf[j]) { inst_fail("ZERO SAMPLE BYTE"); break; }
         }
         if (failed) { close_or_finish(); return; }
         crc=crc_update(crc,buf,INST_CHUNK);
@@ -230,7 +226,7 @@ void instrument_bank_poll(void)
     case I_WRITE:
         if (bank_read()!=old_bank ||
             fpga_spi_reg_read(REG_ROUTE)!=original_route) {
-            error("AUDIO OR BANK CHANGED");
+            inst_fail("AUDIO OR BANK CHANGED");
             close_or_finish(); return;
         }
         fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf,INST_CHUNK);
@@ -238,7 +234,7 @@ void instrument_bank_poll(void)
         return;
     case I_DRAIN:
         if (fpga_spi_read_status() & FPGA_STATUS_WR_PENDING) {
-            if(expired(2000)) { error("SDRAM WRITE TIMEOUT"); close_or_finish(); }
+            if(expired(2000)) { inst_fail("SDRAM WRITE TIMEOUT"); close_or_finish(); }
             return;
         }
         phase(I_VERIFY);
@@ -246,28 +242,36 @@ void instrument_bank_poll(void)
     case I_VERIFY:
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,INST_CHUNK);
         if (memcmp(buf,got,INST_CHUNK)) {
-            error("SDRAM READBACK");
+            inst_fail("SDRAM READBACK");
             close_or_finish(); return;
         }
         off+=INST_CHUNK;
-        snprintf(status,sizeof(status),"INST: VERIFIED %lu/%u",(unsigned long)off,INST_BYTES);
+        if ((off % 512u)==0u || off==INST_BYTES)
+            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%u",(unsigned long)off,INST_BYTES);
         if(off==INST_BYTES) {
-            if ((crc^0xffffffffu)!=le32(h+8)) error("PAYLOAD CRC");
+            if ((crc^0xffffffffu)!=le32(h+8)) inst_fail("PAYLOAD CRC");
             close_or_finish();
         } else phase(I_READ);
         return;
     case I_CLOSE:
         done=fs_step(FSOP_INST_CLOSE,NULL,0,&fr);
         if (!done) return;
-        if (done<0 || fr!=FR_OK) error("FILE CLOSE");
+        // If the broker never accepted CLOSE, retain ownership and retry.
+        // Never let a new load reuse the file/request until CLOSE is serviced.
+        if (done<0) { phase(I_CLOSE); return; }
+        if (fr!=FR_OK) inst_fail("FILE CLOSE");
         opened=false;
         if(failed) { finish(); return; }
         snprintf(status,sizeof(status),"INST: COMMITTING BANK");
         phase(I_COMMIT);
         return;
     case I_COMMIT:
+        if (!writes_idle()) {
+            if (expired(2000)) { inst_fail("COMMIT WRITE TIMEOUT"); finish(); }
+            return;
+        }
         if (fpga_spi_reg_read(REG_ROUTE)!=original_route ||
-            !bank_commit(next_bank,old_bank)) error("BANK COMMIT OR ROUTE");
+            !bank_commit(next_bank,old_bank)) inst_fail("BANK COMMIT OR ROUTE");
         finish();
         return;
     }
