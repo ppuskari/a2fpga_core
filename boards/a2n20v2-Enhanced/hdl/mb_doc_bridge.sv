@@ -30,6 +30,7 @@ module mb_doc_bridge #(
     parameter bit FX_AY_BYPASS_ENABLE = 1'b1,
     parameter bit HYBRID_VOICE_ENABLE = 1'b0,
     parameter bit EXTERNAL_INSTRUMENT_ENABLE = 1'b0,
+    parameter bit A2_INSTRUMENT_ENABLE = 1'b0,
     // Optional build-time native override (L A/B/C, R A/B/C).
     parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -52,6 +53,9 @@ module mb_doc_bridge #(
     input  logic        reset_n_i,
     input  logic        sdram_ready_i,
     input  logic        external_instrument_i, // verified bank, skip ROM preload
+    input  logic        instrument_a2_i,
+    output logic [3:0]  instrument_zone_o,
+    input  logic [63:0] instrument_desc_i,
     input  logic        phi_tick_i, // same Apple PHI1 falling-edge tick as YM2149
 
     input  logic        ay_l_wr_i,
@@ -87,7 +91,8 @@ module mb_doc_bridge #(
     typedef enum logic [3:0] {
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
         ENABLE_DOC, VOICE_BEGIN, DIVIDE, VOICE_COMMAND,
-        DOC_SEND, DOC_GAP, VOICE_NEXT, SCAN_PAUSE
+        DOC_SEND, DOC_GAP, VOICE_NEXT, SCAN_PAUSE,
+        ZONE_FETCH, ZONE_CHECK
     } state_t;
 
     state_t state_r, return_state_r;
@@ -124,7 +129,11 @@ module mb_doc_bridge #(
     logic voice_fx_r;
     logic [11:0] prev_period_r [0:5];
     logic [3:0] prev_amp_r [0:5];
-    logic [2:0] prev_zone_r [0:5];
+    logic [3:0] prev_zone_r [0:5];
+    logic prev_one_shot_r [0:5];
+    logic voice_one_shot_r;
+    logic [7:0] voice_wtp_r, voice_rts_r;
+    wire a2_bank_w = A2_INSTRUMENT_ENABLE && external_instrument_i && instrument_a2_i;
     logic prev_active_r [0:5];
     logic [7:0] piano_env_r [0:5];
     logic [3:0] piano_tick_r [0:5];
@@ -139,7 +148,7 @@ module mb_doc_bridge #(
     logic [11:0] voice_period_r;
     logic [7:0] voice_amp_r;
     logic [4:0] voice_env_level_r;
-    logic [2:0] voice_zone_r;
+    logic [3:0] voice_zone_r;
     logic note_restart_raw_r;
 
     // One shared elapsed-time clock, not six 15-bit envelope counters.
@@ -180,11 +189,12 @@ module mb_doc_bridge #(
     // tuning experiment rather than assuming that the 4th spectral
     // partial is necessarily the perceptual fundamental.
     // FC stays 93623/P; RTS/SUSTAIN_RES determines the octave shift.
-    logic [16:0] dividend_r, quotient_r, remainder_r;
+    logic [23:0] dividend_r, quotient_r;
+    logic [16:0] remainder_r;
     logic [16:0] subtract_w, shifted_remainder_w;
     logic [4:0] division_count_r;
     logic [11:0] divisor_r;
-    logic [16:0] next_quotient_w;
+    logic [23:0] next_quotient_w;
     logic        subtract_valid_w;
 
     wire selected_chip_w = voice_r >= 3'd3;
@@ -240,7 +250,7 @@ module mb_doc_bridge #(
     wire [2:0] voice_wts_w =
         (prev_zone_r[voice_r] >= 3'd4) ? 3'd1 : 3'd2;
 
-    wire [2:0] selected_zone_w = sample_zone(voice_period_r);
+    wire [3:0] selected_zone_w = a2_bank_w ? voice_zone_r : {1'b0,sample_zone(voice_period_r)};
     wire selected_note_active_w = voice_reset_n_r && voice_tone_r &&
         (!REST_MUTE_ENABLE || voice_period_r > 12'd1) &&
         (voice_amp_r[4] || |voice_amp_r[3:0]);
@@ -405,13 +415,13 @@ module mb_doc_bridge #(
     // 5-bit upper range can occur when dividend=93623 and P=1.
     // Saturate to DOC's maximum 16-bit frequency.
     assign shifted_remainder_w =
-        {remainder_r[15:0], dividend_r[16]};
+        {remainder_r[15:0], dividend_r[23]};
     assign subtract_valid_w =
         shifted_remainder_w >= {5'b0, divisor_r};
     assign subtract_w =
         shifted_remainder_w - {5'b0, divisor_r};
     assign next_quotient_w =
-        {quotient_r[15:0], subtract_valid_w};
+        {quotient_r[22:0], subtract_valid_w};
 
     // The source '~Piano C3' is 1024 nonzero offset-binary samples.
     // Generated locally from the authentic synthLAB.po disk, not committed.
@@ -565,7 +575,11 @@ module mb_doc_bridge #(
             voice_period_r <= 12'd0;
             voice_amp_r <= 8'd0;
             voice_env_level_r <= 5'd0;
-            voice_zone_r <= 3'd3;
+            voice_zone_r <= 4'd3;
+            instrument_zone_o <= 4'd0;
+            voice_wtp_r <= 8'd0;
+            voice_rts_r <= 8'd0;
+            voice_one_shot_r <= 1'b0;
             note_restart_raw_r <= 1'b0;
             voice_now_r <= 12'd0;
             voice_ind_level_r <= 5'd0;
@@ -573,7 +587,8 @@ module mb_doc_bridge #(
             for (vi=0;vi<6;vi=vi+1) begin
                 prev_period_r[vi] <= 12'd0;
                 prev_amp_r[vi]    <= 4'd0;
-                prev_zone_r[vi]   <= 3'd3;
+                prev_zone_r[vi]   <= 4'd3;
+                prev_one_shot_r[vi] <= 1'b0;
                 prev_active_r[vi] <= 1'b0;
                 piano_env_r[vi]   <= 8'd0;
                 piano_tick_r[vi]  <= 4'd0;
@@ -583,8 +598,8 @@ module mb_doc_bridge #(
                 declick_volume_r[vi] <= 8'd0;
                 declick_pending_r[vi] <= 1'b0;
             end
-            dividend_r       <= 17'd0;
-            quotient_r       <= 17'd0;
+            dividend_r       <= 24'd0;
+            quotient_r       <= 24'd0;
             remainder_r      <= 17'd0;
             divisor_r        <= 12'd1;
             division_count_r <= 5'd0;
@@ -648,11 +663,33 @@ module mb_doc_bridge #(
                     voice_now_r <= piano_time_r[20:9];
                     divisor_r <= (selected_period_w == 12'd0) ?
                                   12'd1 : selected_period_w;
-                    dividend_r <= 17'd93623;
-                    quotient_r <= 17'd0;
+                    // Left-align legacy 17-bit numerator; keep its scan length.
+                    dividend_r <= {17'd93623,7'b0};
+                    quotient_r <= 24'd0;
                     remainder_r <= 17'd0;
                     division_count_r <= 5'd17;
-                    state_r <= DIVIDE;
+                    instrument_zone_o <= 4'd0;
+                    voice_one_shot_r <= 1'b0;
+                    state_r <= a2_bank_w ? ZONE_FETCH : DIVIDE;
+                end
+
+                // Sequential ascending period bounds; no sixteen-way
+                // comparator/priority encoder on the 54 MHz critical path.
+                ZONE_FETCH: state_r <= ZONE_CHECK;
+                ZONE_CHECK: begin
+                    if (voice_period_r <= instrument_desc_i[11:0] ||
+                        instrument_zone_o == 4'd15) begin
+                        voice_zone_r <= instrument_zone_o;
+                        voice_wtp_r <= instrument_desc_i[23:16];
+                        voice_rts_r <= instrument_desc_i[31:24];
+                        dividend_r <= instrument_desc_i[55:32];
+                        voice_one_shot_r <= instrument_desc_i[56];
+                        division_count_r <= 5'd24;
+                        state_r <= DIVIDE;
+                    end else begin
+                        instrument_zone_o <= instrument_zone_o + 1'b1;
+                        state_r <= ZONE_FETCH;
+                    end
                 end
 
                 DIVIDE: begin
@@ -688,6 +725,7 @@ module mb_doc_bridge #(
                             end else if (voice_ind_done_r)
                                 ind_done_r[voice_r] <= 1'b1;
                             prev_zone_r[voice_r] <= voice_zone_r;
+                            prev_one_shot_r[voice_r] <= a2_bank_w && voice_one_shot_r;
                             if (!selected_note_active_w) begin
                                 piano_env_r[voice_r] <= 8'd0;
                                 piano_tick_r[voice_r] <= 4'd0;
@@ -726,12 +764,12 @@ module mb_doc_bridge #(
                     end
                     remainder_r <= subtract_valid_w ?
                                    subtract_w : shifted_remainder_w;
-                    dividend_r <= {dividend_r[15:0], 1'b0};
+                    dividend_r <= {dividend_r[22:0], 1'b0};
                     quotient_r <= next_quotient_w;
                     division_count_r <= division_count_r - 1'b1;
                     if (division_count_r == 5'd1) begin
                         // Keep FC unchanged; vary only the DOC resolution in RTS.
-                        voice_freq_r <= next_quotient_w[16] ?
+                        voice_freq_r <= (|next_quotient_w[23:16]) ?
                                         16'hFFFF :
                                         next_quotient_w[15:0];
                         // Fade-only scans must not touch FC/WTP/RTS.
@@ -753,11 +791,11 @@ module mb_doc_bridge #(
                         end
                         3'd1: begin
                             cmd_addr_r <= 8'h80 + {5'b0, voice_r};
-                            cmd_data_r <= zone_wtp(prev_zone_r[voice_r]);
+                            cmd_data_r <= a2_bank_w ? voice_wtp_r : zone_wtp(prev_zone_r[voice_r][2:0]);
                         end
                         3'd2: begin
                             cmd_addr_r <= 8'hC0 + {5'b0, voice_r};
-                            cmd_data_r <= {2'b00, voice_wts_w, SUSTAIN_RES};
+                            cmd_data_r <= a2_bank_w ? voice_rts_r : {2'b00, voice_wts_w, SUSTAIN_RES};
                         end
                         3'd3: begin
                             cmd_addr_r <= 8'h00 + {5'b0, voice_r};
@@ -773,15 +811,19 @@ module mb_doc_bridge #(
                         end
                         default: begin
                             cmd_addr_r <= 8'hA0 + {5'b0, voice_r};
-                            cmd_data_r <= (voice_r < 3'd3) ?
-                                         (voice_should_run_w ?
-                                          8'h10 : 8'h11) :
-                                         (voice_should_run_w ?
-                                          8'h00 : 8'h01);
+                            cmd_data_r <= {3'b000,(voice_r < 3'd3),1'b0,
+                                1'b0, (a2_bank_w && prev_one_shot_r[voice_r]),
+                                !voice_should_run_w};
                         end
                     endcase
                     return_state_r <= VOICE_NEXT;
-                    state_r <= DOC_SEND;
+                    // A naturally completed one-shot must stay halted until a
+                    // genuine new attack. Do not issue another RUN on a scan.
+                    if (command_step_r == 3'd6 && a2_bank_w &&
+                        prev_one_shot_r[voice_r] && voice_should_run_w &&
+                        (voice_declick_hold_r || (!first_scan_r && !note_restart_r)))
+                        state_r <= VOICE_NEXT;
+                    else state_r <= DOC_SEND;
                 end
 
                 DOC_SEND: begin
