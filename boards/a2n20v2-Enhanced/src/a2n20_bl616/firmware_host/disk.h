@@ -100,6 +100,7 @@ typedef enum {
     FSOP_MEDIA_LIST_OPEN,
     FSOP_MEDIA_LIST_NEXT,
     FSOP_MEDIA_LIST_CLOSE,
+    FSOP_INST_OPEN, FSOP_INST_READ, FSOP_INST_CLOSE,
 } fs_op_t;
 
 typedef struct {
