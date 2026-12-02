@@ -123,6 +123,13 @@ module mb_doc_bridge #(
     logic [7:0] declick_volume_r [0:5];
     logic declick_pending_r [0:5];
     logic voice_declick_hold_r, voice_reset_n_r;
+    // Snapshot live AY inputs on the original VOICE_BEGIN edge.
+    // Run articulation stages during the existing 17 divider clocks.
+    logic [11:0] voice_period_r;
+    logic [7:0] voice_amp_r;
+    logic [4:0] voice_env_level_r;
+    logic [2:0] voice_zone_r;
+    logic note_restart_raw_r;
 
     // One shared, 17-clock non-restoring? No: standard restoring
     // unsigned divider, constant dividend 93623 / AY period.
@@ -196,16 +203,16 @@ module mb_doc_bridge #(
     wire [2:0] voice_wts_w =
         (prev_zone_r[voice_r] >= 3'd4) ? 3'd1 : 3'd2;
 
-    wire [2:0] selected_zone_w = sample_zone(selected_period_w);
-    wire selected_note_active_w = selected_reset_n_w && tone_allowed_w &&
-        (!REST_MUTE_ENABLE || selected_period_w > 12'd1) &&
-        (selected_amp_w[4] || |selected_amp_w[3:0]);
+    wire [2:0] selected_zone_w = sample_zone(voice_period_r);
+    wire selected_note_active_w = voice_reset_n_r && voice_tone_r &&
+        (!REST_MUTE_ENABLE || voice_period_r > 12'd1) &&
+        (voice_amp_r[4] || |voice_amp_r[3:0]);
 
     wire [11:0] old_period_w = prev_period_r[voice_r];
     wire [11:0] period_delta_w =
-        (selected_period_w >= old_period_w)
-        ? (selected_period_w - old_period_w)
-        : (old_period_w - selected_period_w);
+        (voice_period_r >= old_period_w)
+        ? (voice_period_r - old_period_w)
+        : (old_period_w - voice_period_r);
     // >3.125% change distinguishes MCS melody steps from the introductory
     // 1-count-per-IRQ pitch glides, whose sound must NOT be retriggered.
     wire note_step_w = old_period_w >= 12'd2 &&
@@ -213,8 +220,8 @@ module mb_doc_bridge #(
     // Music Construction Set can articulate successive SAME-PITCH notes by
     // stepping its software volume upward, without ever writing AY R13.
     // Re-strike only on a material upward amplitude step (>=3/15).
-    wire amp_attack_w = !selected_amp_w[4] &&
-        ({1'b0,selected_amp_w[3:0]} >=
+    wire amp_attack_w = !voice_amp_r[4] &&
+        ({1'b0,voice_amp_r[3:0]} >=
          ({1'b0,prev_amp_r[voice_r]} + 5'd3));
     wire note_restart_w = selected_note_active_w &&
         (!prev_active_r[voice_r] || note_step_w || amp_attack_w ||
@@ -222,11 +229,11 @@ module mb_doc_bridge #(
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
-    wire declick_hold_w = DECLICK_ENABLE && selected_reset_n_w &&
+    wire declick_hold_w = DECLICK_ENABLE && voice_reset_n_r &&
         (declick_volume_r[voice_r] != 8'd0) &&
         (declick_pending_r[voice_r] || !selected_note_active_w ||
-         (prev_active_r[voice_r] && note_restart_w));
-    wire note_restart_effective_w = note_restart_w ||
+         (prev_active_r[voice_r] && note_restart_raw_r));
+    wire note_restart_effective_w = note_restart_raw_r ||
         (DECLICK_ENABLE && declick_pending_r[voice_r] &&
          selected_note_active_w);
 
@@ -501,6 +508,11 @@ module mb_doc_bridge #(
             note_restart_r    <= 1'b0;
             voice_declick_hold_r <= 1'b0;
             voice_reset_n_r <= 1'b0;
+            voice_period_r <= 12'd0;
+            voice_amp_r <= 8'd0;
+            voice_env_level_r <= 5'd0;
+            voice_zone_r <= 3'd3;
+            note_restart_raw_r <= 1'b0;
             for (vi=0;vi<6;vi=vi+1) begin
                 prev_period_r[vi] <= 12'd0;
                 prev_amp_r[vi]    <= 4'd0;
@@ -565,46 +577,9 @@ module mb_doc_bridge #(
                     // voice scan, not asynchronously in the DOC.
                     voice_tone_r <= tone_allowed_w;
                     voice_reset_n_r <= selected_reset_n_w;
-                    voice_declick_hold_r <= declick_hold_w;
-                    note_restart_r <= note_restart_effective_w;
-                    if (DECLICK_ENABLE)
-                        declick_pending_r[voice_r] <= declick_hold_w;
-                    // Do not change pitch, WTP, or AY shadow during release.
-                    if (!declick_hold_w) begin
-                        prev_active_r[voice_r] <= selected_note_active_w;
-                        prev_period_r[voice_r] <= selected_period_w;
-                        prev_amp_r[voice_r] <= selected_amp_w[4] ? 4'd0 : selected_amp_w[3:0];
-                        prev_zone_r[voice_r] <= selected_zone_w;
-                        if (!selected_note_active_w) begin
-                            piano_env_r[voice_r] <= 8'd0;
-                            piano_tick_r[voice_r] <= 4'd0;
-                        end else if (note_restart_effective_w) begin
-                            piano_env_r[voice_r] <= 8'hFF;
-                            piano_tick_r[voice_r] <= 4'd0;
-                        end else if (!selected_amp_w[4] && PIANO_ENVELOPE_ENABLE) begin
-                            if (piano_tick_r[voice_r] == 4'd15) begin
-                                piano_tick_r[voice_r] <= 4'd0;
-                                if (piano_env_r[voice_r] != 8'd0)
-                                    piano_env_r[voice_r] <= piano_env_r[voice_r] - 1'b1;
-                            end else piano_tick_r[voice_r] <= piano_tick_r[voice_r]+1'b1;
-                        end
-                    end
-                    // AY amplitude bit 4 selects the actual, clocked 32-step
-                    // envelope from the existing YM2149 core. Fixed levels
-                    // share the logarithmic law; RESET/tone-off force mute.
-                    // Do not reshape the keyboard's real AY R13 envelope.
-                    // Fixed-volume MCS notes get a mild one-shot piano decay.
-                    // Capture exactly the original VOICE_BEGIN values. The
-                    // previous combinational path selected AY registers,
-                    // classified note restart, and multiplied in one cycle.
-                    voice_level_base_r <= ym_level(
-                        selected_amp_w[4] ? selected_env_level_w :
-                        {selected_amp_w[3:0],selected_amp_w[3]});
-                    voice_level_decay_r <= note_restart_effective_w ? 8'hFF :
-                                           piano_env_r[voice_r];
-                    voice_level_direct_r <= selected_amp_w[4] ||
-                                            !PIANO_ENVELOPE_ENABLE;
-                    voice_level_active_r <= selected_note_active_w;
+                    voice_period_r <= selected_period_w;
+                    voice_amp_r <= selected_amp_w;
+                    voice_env_level_r <= selected_env_level_w;
                     divisor_r <= (selected_period_w == 12'd0) ?
                                   12'd1 : selected_period_w;
                     dividend_r <= 17'd93623;
@@ -615,10 +590,55 @@ module mb_doc_bridge #(
                 end
 
                 DIVIDE: begin
-                    // The first of 17 divider cycles is free for the
-                    // registered 8x8 volume operation; volume isn't consumed
-                    // until VOICE_COMMAND's later VOL write.
+                    // All four articulation stages overlap the unchanged
+                    // frequency division. No DOC strobe or scan is added.
                     if (division_count_r == 5'd17) begin
+                        voice_zone_r <= selected_zone_w;
+                        note_restart_raw_r <= note_restart_w;
+                    end
+                    if (division_count_r == 5'd16) begin
+                        voice_declick_hold_r <= declick_hold_w;
+                        note_restart_r <= note_restart_effective_w;
+                    end
+                    if (division_count_r == 5'd15) begin
+                        if (DECLICK_ENABLE)
+                            declick_pending_r[voice_r] <= voice_declick_hold_r;
+                        // Do not change pitch, WTP, or AY shadow during release.
+                        if (!voice_declick_hold_r) begin
+                            prev_active_r[voice_r] <= selected_note_active_w;
+                            prev_period_r[voice_r] <= voice_period_r;
+                            prev_amp_r[voice_r] <= voice_amp_r[4] ? 4'd0 : voice_amp_r[3:0];
+                            prev_zone_r[voice_r] <= voice_zone_r;
+                            if (!selected_note_active_w) begin
+                                piano_env_r[voice_r] <= 8'd0;
+                                piano_tick_r[voice_r] <= 4'd0;
+                            end else if (note_restart_r) begin
+                                piano_env_r[voice_r] <= 8'hFF;
+                                piano_tick_r[voice_r] <= 4'd0;
+                            end else if (!voice_amp_r[4] && PIANO_ENVELOPE_ENABLE) begin
+                                if (piano_tick_r[voice_r] == 4'd15) begin
+                                    piano_tick_r[voice_r] <= 4'd0;
+                                    if (piano_env_r[voice_r] != 8'd0)
+                                        piano_env_r[voice_r] <= piano_env_r[voice_r] - 1'b1;
+                                end else piano_tick_r[voice_r] <= piano_tick_r[voice_r]+1'b1;
+                            end
+                        end
+                        // AY amplitude bit 4 selects the actual, clocked 32-step
+                        // envelope from the existing YM2149 core. Fixed levels
+                        // share the logarithmic law; RESET/tone-off force mute.
+                        // Do not reshape the keyboard's real AY R13 envelope.
+                        // Fixed-volume MCS notes get a mild one-shot piano decay.
+                        // Use the original VOICE_BEGIN snapshot and pre-update history.
+                        voice_level_base_r <= ym_level(
+                            voice_amp_r[4] ? voice_env_level_r :
+                            {voice_amp_r[3:0],voice_amp_r[3]});
+                        voice_level_decay_r <= note_restart_r ? 8'hFF :
+                                               piano_env_r[voice_r];
+                        voice_level_direct_r <= voice_amp_r[4] ||
+                                                !PIANO_ENVELOPE_ENABLE;
+                        voice_level_active_r <= selected_note_active_w;
+                    end
+                    if (division_count_r == 5'd14) begin
                         voice_volume_r <= DECLICK_ENABLE ?
                             declick_next_volume_w : calculated_volume_w;
                         if (DECLICK_ENABLE)
