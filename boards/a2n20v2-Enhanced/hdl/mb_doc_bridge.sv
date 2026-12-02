@@ -484,6 +484,32 @@ module mb_doc_bridge #(
         endcase
     endfunction
 
+    // Sampled-instrument velocity calibration for ordinary fixed AY levels.
+    // Original MCS attacks at 10, decays to 8; the legacy YM DAC law
+    // produces only 43/22 versus 208 for the explicit note-aware engine.
+    // Preserve the low/mid-level ratios with ~4.1x scaling and a soft
+    // knee above 10; keep the established 208 ceiling. No multiplier.
+    function automatic logic [7:0] sampled_fixed_level(input logic [3:0] amp);
+        case (amp)
+            4'd0:  sampled_fixed_level = 8'd0;
+            4'd1:  sampled_fixed_level = 8'd4;
+            4'd2:  sampled_fixed_level = 8'd8;
+            4'd3:  sampled_fixed_level = 8'd9;
+            4'd4:  sampled_fixed_level = 8'd20;
+            4'd5:  sampled_fixed_level = 8'd29;
+            4'd6:  sampled_fixed_level = 8'd41;
+            4'd7:  sampled_fixed_level = 8'd57;
+            4'd8:  sampled_fixed_level = 8'd90;
+            4'd9:  sampled_fixed_level = 8'd123;
+            4'd10: sampled_fixed_level = 8'd176;
+            4'd11: sampled_fixed_level = 8'd184;
+            4'd12: sampled_fixed_level = 8'd190;
+            4'd13: sampled_fixed_level = 8'd196;
+            4'd14: sampled_fixed_level = 8'd202;
+            default: sampled_fixed_level = 8'd208;
+        endcase
+    endfunction
+
     // Byte zero of the patch corresponds to DOC address $0000.
     // The SDRAM GLU port takes a 32-bit word address and byte lanes.
     assign ram_addr_o = {10'b0, wave_word_r};
@@ -806,10 +832,17 @@ module mb_doc_bridge #(
                         // Do not reshape the keyboard's real AY R13 envelope.
                         // Fixed-volume MCS notes get a mild one-shot piano decay.
                         // Use the original VOICE_BEGIN snapshot and pre-update history.
-                        voice_level_base_r <= ym_level(
-                            voice_ind_w ? (note_restart_r ? 5'd31 : voice_ind_level_r) :
-                            (voice_amp_r[4] ? voice_env_level_r :
-                             {voice_amp_r[3:0],voice_amp_r[3]}));
+                        // Only external A2I2 one-shot tonal voices use the
+                        // sampled velocity curve. Real AY envelope and
+                        // explicit note tokens retain the original law.
+                        voice_level_base_r <=
+                            (a2_bank_w && voice_one_shot_r && !voice_ind_w &&
+                             !voice_amp_r[4] && !voice_fx_r) ?
+                            sampled_fixed_level(voice_amp_r[3:0]) :
+                            ym_level(
+                                voice_ind_w ? (note_restart_r ? 5'd31 : voice_ind_level_r) :
+                                (voice_amp_r[4] ? voice_env_level_r :
+                                 {voice_amp_r[3:0],voice_amp_r[3]}));
                         voice_level_decay_r <= note_restart_r ? 8'hFF :
                                                piano_env_r[voice_r];
                         voice_level_direct_r <= voice_amp_r[4] ||
