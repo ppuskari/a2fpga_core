@@ -23,6 +23,7 @@
 #include "fwupdate.h"
 #include "fpgaupdate.h"
 #include "menu.h"
+#include "instrument_bank.h"
 
 /* Button mapping by PAD LABEL: the 8BitDo SN30-style pads (our reference
  * controller) use SNES button positions, so the button PRINTED "A" reports as
@@ -492,6 +493,7 @@ static bool  s_pick_fpga;                      /* FPGA bitstream picker mode */
 #define MOD_PICK_PAGE_SIZE 48
 static int   s_pick_page, s_pick_total;
 static int   s_pick_fs_error;  /* 0=none, 255=timeout, else FatFS FRESULT */
+static bool  s_pick_inst;                      /* external instrument picker */
 static bool  s_pick_mod;                       /* runtime .MOD music picker */
 static bool  s_pick_juke_start;                /* choose playlist starting track */
 static char  s_pick_path[SETTINGS_NAME_LEN];   /* current subdir ("" = root) */
@@ -620,7 +622,7 @@ static void picker_choose(int id)
         return;
     }
 
-    if (s_pick_fw || s_pick_fpga || s_pick_mod) { /* update or runtime MOD */
+    if (s_pick_fw || s_pick_fpga || s_pick_mod || s_pick_inst) { /* runtime file */
         char full[SETTINGS_NAME_LEN];
         int n;
         if (s_pick_path[0])
@@ -630,6 +632,12 @@ static void picker_choose(int id)
             n = snprintf(full, sizeof(full), "%s", s_pick_ents[id].name);
         if (n >= (int)sizeof(full)) {
             set_status(" PATH TOO LONG");
+            return;
+        }
+        if (s_pick_inst) {
+            bool ok = instrument_bank_load(full);
+            screen_pop();
+            set_status(ok ? "INSTRUMENT VERIFIED + LOADED" : "LOAD FAILED - CHECK AUDIO/FILE");
             return;
         }
         if (s_pick_mod) {
@@ -689,7 +697,7 @@ static void picker_build(void)
         m = mi_add(MI_ACTION, "(UP ONE DIRECTORY)", "");
         m->action = picker_choose;
         m->id = -3;
-    } else if (!s_pick_fw && !s_pick_fpga && !s_pick_mod) {
+    } else if (!s_pick_fw && !s_pick_fpga && !s_pick_mod && !s_pick_inst) {
         m = mi_add(MI_ACTION, "(AUTO - BUILT-IN NAMES)", "");
         m->action = picker_choose;
         m->id = -1;
@@ -753,6 +761,7 @@ static const menu_screen_t SCR_PICKER = { "CHOOSE FILE", picker_build };
 static void picker_open(char *target, const char *const *exts,
                         uint8_t eject_bit)
 {
+    s_pick_inst = false;
     s_pick_fw        = false;
     s_pick_fpga      = false;
     s_pick_mod       = false;
@@ -1013,6 +1022,7 @@ static const char *const k_fw_exts[] = { "bin", NULL };
 
 static void fw_pick(int id)
 {
+    s_pick_inst = false;
     (void)id;
     s_pick_fw        = true;
     s_pick_fpga      = false;
@@ -1112,6 +1122,7 @@ static const menu_screen_t SCR_FWUPDATE = { "FIRMWARE UPDATE", fw_build };
 /* ======================= SCREEN: FPGA UPDATE ============================== */
 static void fpga_pick(int id)
 {
+    s_pick_inst = false;
     (void)id;
     s_pick_fw        = false;
     s_pick_fpga      = true;
@@ -1366,6 +1377,32 @@ static void audio_save(int id)
     }
     screen_refresh();
 }
+static const char *const k_inst_exts[] = {"a2i", NULL};
+static void instrument_pick(int id)
+{
+    (void)id;
+    if (!instrument_bank_supported()) {
+        set_status("NEW FPGA REQUIRED FOR INSTRUMENTS");
+        screen_refresh();
+        return;
+    }
+    s_pick_inst = true;
+    s_pick_fw = s_pick_fpga = s_pick_mod = s_pick_juke_start = false;
+    s_pick_target = NULL;
+    s_pick_exts = k_inst_exts;
+    s_pick_eject_bit = 0;
+    s_pick_path[0] = '\0';
+    s_pick_page = 0;
+    picker_load();
+    screen_push(&SCR_PICKER);
+}
+static void instrument_builtin(int id)
+{
+    (void)id;
+    bool ok = instrument_bank_builtin();
+    set_status(ok ? "BUILT-IN PIANO RESTORED" : "RESTORE FAILED - CHECK AUDIO MODE");
+    screen_refresh();
+}
 static void audio_build(void)
 {
     menu_item_t *m = mi_add(MI_CHOICE, "BOOT AUDIO MODE",
@@ -1411,6 +1448,11 @@ static void audio_build(void)
         mi_add(MI_INFO, "REFLASH FPGA .BIN FOR AUDIO ROUTE", "");
     }
     mi_add(MI_INFO, "AFTER SAVE: MODE APPLIES IMMEDIATELY", "");
+    m = mi_add(MI_ACTION, "LOAD INSTRUMENT (.A2I)", "");
+    m->action = instrument_pick;
+    m = mi_add(MI_ACTION, "RESTORE BUILT-IN PIANO", "");
+    m->action = instrument_builtin;
+    mi_add(MI_INFO, "STOP MUSIC BEFORE CHANGING INSTRUMENT", "");
 }
 static const menu_screen_t SCR_AUDIO = { "AUDIO CONFIG", audio_build };
 static void audio_enter(int id)
@@ -1426,6 +1468,7 @@ static void audio_enter(int id)
 static const char *const k_mod_exts[] = {"mod",NULL};
 static void mod_library_open_mode(bool start_at_file)
 {
+    s_pick_inst = false;
     s_pick_fw = false;
     s_pick_fpga = false;
     s_pick_mod = true;
