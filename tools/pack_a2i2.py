@@ -182,6 +182,108 @@ def convert_sustain(path, rate, size, root, gain=0.80):
     pcm = np.clip(np.rint(x * (127 * gain / peak)), -127, 127).astype(np.int16) + 128
     return pcm.astype(np.uint8).tobytes(), rate
 
+def stable_sustain_wave(x, rate, half, cycles):
+    """Retain the recorded hammer and fit a stationary harmonic tail.
+
+    The sustain half contains an exact integer number of fundamental
+    cycles; no repeating amplitude envelope or detuned beat pattern.
+    Fit complex harmonic coefficients near the attack/sustain boundary
+    using a Hann window, then phase-continuously blend the recorded
+    attack into this waveform. No independent normalization of the tail.
+    """
+    import numpy as np
+    x = np.asarray(x, dtype=np.float64)
+    if half < 16 or cycles < 1 or len(x) < 2*half:
+        raise ValueError("insufficient stable sustain source")
+    if not np.all(np.isfinite(x)):
+        raise ValueError("invalid sustain source")
+    f = cycles / half  # cycles/sample, exact loop period
+    # Analyze a local window around the transition rather than recirculating
+    # the entire changing recording. Keep all useful harmonic phases.
+    span = min(half, max(32, round(8/f), round(rate*.075)))
+    start = half - span//2
+    stop = start + span
+    n = np.arange(start, stop, dtype=np.float64)
+    w = np.hanning(span)
+    local = x[start:stop].copy()
+    local -= np.average(local, weights=w)
+    nh = min(64, int(.45/f))
+    if nh < 1:
+        raise ValueError("fundamental above supported sample bandwidth")
+    # Weighted Fourier projection at exact integer loop bins.
+    k = np.arange(1, nh+1, dtype=np.float64)
+    basis = np.exp(2j*np.pi*f*k[:,None]*n[None,:])
+    coeff = 2 * (basis.conj() @ (local*w)) / w.sum()
+    # Synthesize a phase-continuous extension, including the overlap with
+    # the original attack. Use integer-bin phase in the loop itself.
+    fade = min(half//3, max(16, round(rate*.030), round(2/f)))
+    t = np.arange(half-fade, 2*half, dtype=np.float64)
+    synth = np.real(coeff @ np.exp(2j*np.pi*f*k[:,None]*t[None,:]))
+    # Match the fitted sustain to the recorded local RMS. Never amplify
+    # a weak/noisy fit by more than 2x; allow a gentle drop into sustain.
+    rms_src = np.sqrt(np.average(local**2, weights=w))
+    rms_fit = np.sqrt(np.mean(synth[fade:]**2))
+    if rms_fit <= max(1e-12, rms_src*.05):
+        raise ValueError("stable harmonic fit too weak; inspect source pitch")
+    synth *= min(2.0, .85*rms_src/rms_fit)
+    blend = .5 - .5*np.cos(np.linspace(0, np.pi, fade))
+    attack = x[:half].copy()
+    attack[-fade:] = attack[-fade:]*(1-blend) + synth[:fade]*blend
+    return np.concatenate((attack, synth[fade:]))
+
+def convert_stable_sustain(path, rate, size, root, gain=.80):
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    if not 0 < gain <= 1:
+        raise ValueError("gain must be >0 and <=1")
+    half = size//2
+    cycles = max(1, round(half*root/rate))
+    rate = round(half*root/cycles)
+    x, sr = sf.read(str(path), dtype="float64", always_2d=True)
+    x = x.mean(axis=1)
+    if not len(x) or not np.all(np.isfinite(x)) or not np.max(np.abs(x)):
+        raise ValueError(f"empty/silent/invalid sample: {path}")
+    hits = np.flatnonzero(np.abs(x) >= np.max(np.abs(x))*.003)
+    if len(hits):
+        x = x[max(0, int(hits[0])-round(sr*.002)):]
+    g = math.gcd(rate, sr)
+    x = resample_poly(x, rate//g, sr//g)
+    if len(x) < size:
+        raise ValueError(f"recording too short for sustained table: {path}")
+    y = stable_sustain_wave(x[:size], rate, half, cycles)
+    # Retain the old attack-based normalization, not a separate loud loop.
+    peak = max(float(np.max(np.abs(x[:size]))), float(np.max(np.abs(y))))
+    pcm = np.clip(np.rint(y*(127*gain/peak)), -127, 127).astype(np.int16)+128
+    return pcm.astype(np.uint8).tobytes(), rate
+
+def stable_self_test():
+    import numpy as np
+    for name, midi, size, nominal in PRESET:
+        half = size//2
+        root = hz(midi)
+        cycles = max(1, round(half*root/nominal))
+        rate = round(half*root/cycles)
+        f = cycles/half
+        n = np.arange(size)
+        # Decay plus two detuned components reproduces a beating input.
+        x = (.7*np.sin(2*np.pi*f*n) +
+             .22*np.sin(2*np.pi*f*1.004*n+.4) +
+             .15*np.sin(4*np.pi*f*n+.7))*np.exp(-n/(rate*.45))
+        y = stable_sustain_wave(x, rate, half, cycles)
+        assert len(y) == size and np.all(np.isfinite(y))
+        assert np.array_equal(y[:half//2], x[:half//2])
+        spec = np.abs(np.fft.rfft(y[half:]))
+        bins = np.arange(len(spec))
+        off = (bins % cycles != 0)
+        assert np.max(spec[off], initial=0) < 1e-8*np.max(spec)
+        assert np.sqrt(np.mean(y[half:]**2)) > 0
+        pcm = np.clip(np.rint(y*100/max(np.max(np.abs(y)),1e-12)),
+                      -127,127).astype(np.int16)+128
+        assert 0 not in pcm
+        print(f"{name}: {cycles} exact loop cycles, stationary harmonic tail")
+    print("Stable sustain self-test passed (synthetic beating inputs)")
+
 def locate(root, name, layer, download):
     # Original libraries may spell sharps either '#' or 's'.
     names=[name+f"v{layer}",name.replace("#","s")+f"v{layer}"]
@@ -235,6 +337,8 @@ def main():
     group.add_argument("--manifest",type=pathlib.Path)
     group.add_argument("--diagnostic",action="store_true",help="synthetic decaying sine test bank; no downloads or audio libraries")
     p.add_argument("--sustain",action="store_true",help="Salamander attack + private half-table sustain loop; requires capability 3 FPGA/MCU")
+    p.add_argument("--stable-sustain",action="store_true",help="Pitch-locked harmonic sustain, same flag 2 FPGA format")
+    p.add_argument("--stable-self-test",action="store_true",help="Run synthetic audio loop tests (numpy required)")
     p.add_argument("--download",action="store_true",help="fetch only the selected original FLACs")
     p.add_argument("--layer",type=int,default=8,choices=range(1,17))
     p.add_argument("--gain",type=float,default=.8)
@@ -243,6 +347,8 @@ def main():
     p.add_argument("--self-test",action="store_true")
     a=p.parse_args()
     if a.self_test: self_test(); return
+    if a.stable_self_test: stable_self_test(); return
+    if a.stable_sustain: a.sustain = True
     if not a.output or not (a.salamander or a.manifest or a.diagnostic):
         p.error("output and --salamander, --manifest or --diagnostic required")
     if a.sustain and not a.salamander:
@@ -269,7 +375,8 @@ def main():
     if not a.diagnostic:
         for z in zones:
             if a.sustain:
-                z["pcm"], z["rate"] = convert_sustain(z["file"],int(z["rate"]),int(z["size"]),hz(z["midi"]),z["gain"])
+                converter = convert_stable_sustain if a.stable_sustain else convert_sustain
+                z["pcm"], z["rate"] = converter(z["file"],int(z["rate"]),int(z["size"]),hz(z["midi"]),z["gain"])
                 z["one_shot"] = 2  # descriptor flag: attack then second-half loop
             else:
                 z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
@@ -278,7 +385,8 @@ def main():
     a.output.write_bytes(result)
     if a.salamander:
         credits = CREDITS.replace("layer 8",f"layer {a.layer}")
-        if a.sustain: credits += "Sustain edition: phase-targeted resampling and half-table crossfade.\n"
+        if a.stable_sustain: credits += "Stable sustain edition: recorded attack plus stationary harmonic fit and crossfade.\n"
+        elif a.sustain: credits += "Sustain edition: phase-targeted resampling and half-table crossfade.\n"
         a.output.with_suffix(".license.txt").write_text(credits,encoding="utf-8")
     print(f"{a.output}: {len(result)} bytes, CRC32={zlib.crc32(result[16:]):08X}")
 
