@@ -69,7 +69,7 @@ module top #(
     parameter bit MB_HYBRID_VOICE_ENABLE = 1'b1,
     parameter logic [5:0] MB_HYBRID_FORCE_AY_MASK = 6'b0,
     // Independent AY effects gain before the existing 8x HDMI stage.
-    parameter integer MB_HYBRID_FX_ATTENUATION_SHIFT = 1,
+    parameter integer MB_HYBRID_FX_ATTENUATION_SHIFT = 2,
     parameter bit MB_DOC_PIANO_ARTICULATION_ENABLE = 1'b1,
     parameter bit MB_DOC_REST_MUTE_ENABLE = 1'b1,
     // M6.3 physical stable baseline: no whole-chip native AY FX mux.
