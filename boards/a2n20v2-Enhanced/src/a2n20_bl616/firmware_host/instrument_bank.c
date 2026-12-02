@@ -5,6 +5,9 @@
 #include "disk.h"
 #include "fpga_spi.h"
 #include "ff.h"
+#include "settings.h"
+#include "osd_console.h"
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include <stdint.h>
@@ -67,6 +70,7 @@ static bool bank_commit(unsigned bank, int expected)
 }
 bool instrument_bank_builtin(void)
 {
+    if (instrument_bank_busy()) return false;
     int old = bank_read();
     return old >= 0 && bank_commit(0, old);
 }
@@ -85,40 +89,186 @@ static uint32_t crc_update(uint32_t c, const uint8_t *p, unsigned n)
     }
     return c;
 }
-static bool read_exact(uint8_t *p, unsigned n)
+/* The keyboard/menu service calls poll once per tick, including when Apple
+ * video is selected. FatFS owns one static request until completion.
+ * No waiting for the broker, no new task/heap allocation, no stack lifetime
+ * hazards. The staged bank is never committed on an error or timeout. */
+typedef enum {
+    I_IDLE, I_PROBE, I_OPEN, I_HEADER, I_READ, I_WRITE, I_DRAIN,
+    I_VERIFY, I_CLOSE, I_COMMIT
+} inst_state_t;
+static inst_state_t state;
+static fs_req_t fs;
+static bool pending, failed, opened;
+static TickType_t deadline_start;
+static char path_copy[SETTINGS_NAME_LEN];
+static char status[41]="INSTRUMENT: READY";
+static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
+static int old_bank;
+static unsigned next_bank;
+static uint32_t base, off, crc;
+static uint8_t original_route;
+
+static void phase(inst_state_t next)
 {
-    fs_req_t r = { .op=FSOP_INST_READ, .buf=p, .len=n };
-    return disk_fs_request(&r)==FR_OK && r.out==n;
+    state=next;
+    deadline_start=xTaskGetTickCount();
 }
+static bool expired(unsigned ms)
+{
+    return (TickType_t)(xTaskGetTickCount()-deadline_start) >= pdMS_TO_TICKS(ms);
+}
+static void error(const char *why)
+{
+    if (!failed) {
+        snprintf(status,sizeof(status),"INST ERR: %s",why);
+        osd_log("%s",status);
+    }
+    failed=true;
+}
+static void finish(void)
+{
+    if (!failed) {
+        snprintf(status,sizeof(status),"INSTRUMENT VERIFIED + LOADED");
+        osd_log("INST: BANK %u CRC %08lX OK",next_bank,(unsigned long)(crc^0xffffffffu));
+    }
+    phase(I_IDLE);
+}
+bool instrument_bank_busy(void) { return state!=I_IDLE; }
+const char *instrument_bank_status(void) { return status; }
+
 bool instrument_bank_load(const char *path)
 {
-    int old = bank_read();
-    uint8_t route=fpga_spi_reg_read(REG_ROUTE);
-    if(old<0 || (route!=0xd0u && route!=0xd1u)) return false;
-    unsigned next = old==1 ? 2u : 1u;
-    uint32_t base = next==1 ? INST_BASE_A : INST_BASE_B;
-    fs_req_t req = { .op=FSOP_INST_OPEN, .path=path };
-    if(disk_fs_request(&req)!=FR_OK) return false;
-    uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
-    bool ok = req.size==INST_BYTES+sizeof(h) &&
-              read_exact(h,sizeof(h)) && !memcmp(h,"A2I1",4) &&
-              le32(h+4)==INST_BYTES && le32(h+12)==INST_LAYOUT;
-    uint32_t crc=0xffffffffu;
-    for(uint32_t off=0;ok && off<INST_BYTES;off+=INST_CHUNK) {
-        ok=read_exact(buf,INST_CHUNK);
-        if(!ok) break;
-        /* Zero is the DOC end-of-wave marker, not signed PCM silence. */
-        for(unsigned j=0;j<INST_CHUNK;++j) if(buf[j]==0) ok=false;
-        if(!ok || bank_read()!=old) { ok=false; break; }
-        crc=crc_update(crc,buf,INST_CHUNK);
-        fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf,INST_CHUNK);
-        if(!wait_writes()) { ok=false; break; }
-        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,INST_CHUNK);
-        ok=!memcmp(buf,got,INST_CHUNK);
-        vTaskDelay(1);
+    if (instrument_bank_busy() || !path || !*path ||
+        strlen(path)>=sizeof(path_copy)) return false;
+    memcpy(path_copy,path,strlen(path)+1u);
+    failed=opened=pending=false;
+    off=0;
+    crc=0xffffffffu;
+    memset(h,0,sizeof(h));
+    snprintf(status,sizeof(status),"INST: CHECKING FPGA");
+    phase(I_PROBE);
+    return true;
+}
+
+/* 0 = still pending, 1 = complete, -1 = not submitted before timeout.
+ * A submitted request cannot be abandoned, even on timeout. Keep polling
+ * the static request and then close the file; menu remains responsive. */
+static int fs_step(fs_op_t op, void *data, unsigned len, int *fr)
+{
+    if (!pending) {
+        if (expired(10000)) { error("FS BROKER BUSY"); return -1; }
+        memset(&fs,0,sizeof(fs));
+        fs.op=op;
+        fs.path=path_copy;
+        fs.buf=data;
+        fs.len=len;
+        if (!disk_fs_try_submit(&fs)) return 0;
+        pending=true;
+        deadline_start=xTaskGetTickCount();
+        return 0;
     }
-    fs_req_t close_req={.op=FSOP_INST_CLOSE};
-    if(disk_fs_request(&close_req)!=FR_OK) ok=false;
-    if(!ok || (crc^0xffffffffu)!=le32(h+8)) return false;
-    return bank_commit(next,old);
+    if (expired(10000)) error("FS TIMEOUT - DRAINING");
+    if (!disk_fs_try_complete(&fs,fr)) return 0;
+    pending=false;
+    return 1;
+}
+static void close_or_finish(void)
+{
+    if (opened) phase(I_CLOSE);
+    else finish();
+}
+
+void instrument_bank_poll(void)
+{
+    int fr=FR_OK, done;
+    switch(state) {
+    case I_IDLE: return;
+    case I_PROBE:
+        old_bank=bank_read();
+        original_route=fpga_spi_reg_read(REG_ROUTE);
+        if (old_bank<0 || (original_route!=0xd0u && original_route!=0xd1u)) {
+            error("FPGA OR AUDIO MODE");
+            finish();
+            return;
+        }
+        next_bank=old_bank==1 ? 2u : 1u;
+        base=next_bank==1 ? INST_BASE_A : INST_BASE_B;
+        snprintf(status,sizeof(status),"INST: OPENING FILE");
+        phase(I_OPEN);
+        return;
+    case I_OPEN:
+        done=fs_step(FSOP_INST_OPEN,NULL,0,&fr);
+        if (!done) return;
+        opened=done>0 && fr==FR_OK;
+        if (!opened || fs.size!=INST_BYTES+sizeof(h)) error("OPEN OR FILE SIZE");
+        if (failed) { close_or_finish(); return; }
+        snprintf(status,sizeof(status),"INST: CHECKING HEADER");
+        phase(I_HEADER);
+        return;
+    case I_HEADER:
+        done=fs_step(FSOP_INST_READ,h,sizeof(h),&fr);
+        if (!done) return;
+        if (done<0 || fr!=FR_OK || fs.out!=sizeof(h) ||
+            memcmp(h,"A2I1",4) || le32(h+4)!=INST_BYTES ||
+            le32(h+12)!=INST_LAYOUT) error("INVALID A2I1 HEADER");
+        if (failed) { close_or_finish(); return; }
+        phase(I_READ);
+        return;
+    case I_READ:
+        done=fs_step(FSOP_INST_READ,buf,INST_CHUNK,&fr);
+        if (!done) return;
+        if (done<0 || fr!=FR_OK || fs.out!=INST_CHUNK) error("FILE READ");
+        if (!failed) {
+            for(unsigned j=0;j<INST_CHUNK;++j)
+                if(!buf[j]) { error("ZERO SAMPLE BYTE"); break; }
+        }
+        if (failed) { close_or_finish(); return; }
+        crc=crc_update(crc,buf,INST_CHUNK);
+        phase(I_WRITE);
+        return;
+    case I_WRITE:
+        if (bank_read()!=old_bank ||
+            fpga_spi_reg_read(REG_ROUTE)!=original_route) {
+            error("AUDIO OR BANK CHANGED");
+            close_or_finish(); return;
+        }
+        fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf,INST_CHUNK);
+        phase(I_DRAIN);
+        return;
+    case I_DRAIN:
+        if (fpga_spi_read_status() & FPGA_STATUS_WR_PENDING) {
+            if(expired(2000)) { error("SDRAM WRITE TIMEOUT"); close_or_finish(); }
+            return;
+        }
+        phase(I_VERIFY);
+        return;
+    case I_VERIFY:
+        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,INST_CHUNK);
+        if (memcmp(buf,got,INST_CHUNK)) {
+            error("SDRAM READBACK");
+            close_or_finish(); return;
+        }
+        off+=INST_CHUNK;
+        snprintf(status,sizeof(status),"INST: VERIFIED %lu/%u",(unsigned long)off,INST_BYTES);
+        if(off==INST_BYTES) {
+            if ((crc^0xffffffffu)!=le32(h+8)) error("PAYLOAD CRC");
+            close_or_finish();
+        } else phase(I_READ);
+        return;
+    case I_CLOSE:
+        done=fs_step(FSOP_INST_CLOSE,NULL,0,&fr);
+        if (!done) return;
+        if (done<0 || fr!=FR_OK) error("FILE CLOSE");
+        opened=false;
+        if(failed) { finish(); return; }
+        snprintf(status,sizeof(status),"INST: COMMITTING BANK");
+        phase(I_COMMIT);
+        return;
+    case I_COMMIT:
+        if (fpga_spi_reg_read(REG_ROUTE)!=original_route ||
+            !bank_commit(next_bank,old_bank)) error("BANK COMMIT OR ROUTE");
+        finish();
+        return;
+    }
 }
