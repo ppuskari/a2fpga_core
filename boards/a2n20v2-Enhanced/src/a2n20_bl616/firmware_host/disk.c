@@ -1285,6 +1285,8 @@ static bool               g_fs_fil_open, g_fs_dir_open;
  * exclusively by disk-thread service dispatch. */
 static FIL                g_mod_fil;
 static bool               g_mod_fil_open;
+static FIL g_inst_fil;
+static bool g_inst_fil_open;
 /* Dedicated jukebox enumerator, separate from FTP's g_fs_dir. */
 static DIR                g_mod_dir;
 static bool               g_mod_dir_open;
@@ -1382,6 +1384,33 @@ static void fs_service(void)
     UINT n = 0;
 
     switch (r->op) {
+    case FSOP_INST_OPEN:
+        if (g_inst_fil_open) {
+            f_close(&g_inst_fil);
+            g_inst_fil_open=false;
+        }
+        if (!r->path || strstr(r->path,"..") ||
+            strlen(r->path)+4u>=sizeof(full) ||
+            disk_path_mounted(r->path)) {
+            fr=FR_INVALID_NAME;
+            break;
+        }
+        snprintf(full,sizeof(full),"0:/%s",r->path);
+        fr=f_open(&g_inst_fil,full,FA_READ);
+        g_inst_fil_open=(fr==FR_OK);
+        if(fr==FR_OK)r->size=(uint32_t)f_size(&g_inst_fil);
+        break;
+    case FSOP_INST_READ:
+        fr=g_inst_fil_open ? f_read(&g_inst_fil,r->buf,r->len,&n)
+                          : FR_NOT_ENABLED;
+        r->out=n;
+        break;
+    case FSOP_INST_CLOSE:
+        if(g_inst_fil_open) {
+            fr=f_close(&g_inst_fil);
+            g_inst_fil_open=false;
+        }
+        break;
     case FSOP_MOD_OPEN:
         if (g_mod_fil_open) {
             f_close(&g_mod_fil);
