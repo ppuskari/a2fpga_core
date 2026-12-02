@@ -52,7 +52,7 @@ module bl616_spi_connector #(
     output wire [1:0]  instrument_bank_o, // 0=ROM, 1/2=external slots
     output wire        instrument_a2_o,
     input wire [3:0]   instrument_zone_i,
-    output wire [63:0] instrument_desc_o,
+    output reg [63:0] instrument_desc_o,
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -479,8 +479,9 @@ module bl616_spi_connector #(
             if (mem_wr_en && mem_space == 3'd0 && inst_meta_wr &&
                 inst_meta_inactive_w && mem_wr_addr[2:0] == 3'(inst_lane))
                 entry[mem_wr_addr[7:3]] <= mem_wr_data;
-        assign instrument_desc_o[8*inst_lane+:8] =
-            entry[{(instrument_bank_r == 2'd2),instrument_zone_i}];
+        always @(posedge clk)
+            instrument_desc_o[8*inst_lane+:8] <=
+                entry[{(instrument_bank_r == 2'd2),instrument_zone_i}];
         assign inst_meta_readback_w[8*inst_lane+:8] = entry[mem_rd_addr[7:3]];
     end endgenerate
     // Only Original mode can commit a bank; Enhanced cannot change the
