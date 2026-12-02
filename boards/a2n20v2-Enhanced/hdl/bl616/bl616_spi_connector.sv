@@ -629,7 +629,11 @@ module bl616_spi_connector #(
 
             // ---- 2) Accept XFER writes (never stalls: accumulator + FIFO) ----
             // addr[23:2] = word address, addr[1:0] = byte offset
-            if (mem_wr_en && (mem_space == 3'd1)) begin
+            // Active external slot is read-only to generic MCU writes.
+            // Address bit 23 is truncated by the existing 21-bit word port.
+            if (mem_wr_en && (mem_space == 3'd1) &&
+                !((instrument_bank_r == 2'd1 && mem_wr_addr[22:16] == 7'h06) ||
+                  (instrument_bank_r == 2'd2 && mem_wr_addr[22:16] == 7'h07))) begin
                 acc_idle_r <= 8'd0;
                 if (acc_valid_r && (mem_wr_addr[23:2] != acc_waddr_r)) begin
                     // Different word: evict current accumulator to FIFO, start new
