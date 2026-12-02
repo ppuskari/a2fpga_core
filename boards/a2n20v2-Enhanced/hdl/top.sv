@@ -636,6 +636,7 @@ module top #(
     // Place mode bus outside the BL616 conditional so its width remains
     // defined even in a no-MCU diagnostic build.
     wire [1:0] mcu_audio_mode_w;
+    wire [1:0] mcu_instrument_bank_w;
     wire [1:0] audio_active_route_w;
 
     // MCU software MOD renderer: stereo PCM, SPI SPACE 6 -> HDMI ONLY.
@@ -866,6 +867,7 @@ module top #(
         .mcu_access_stb_o(mcu_access_stb_w),
         .scratch_o(mcu_scratch_w),
         .audio_mode_o(mcu_audio_mode_w),
+        .instrument_bank_o(mcu_instrument_bank_w),
         .audio_active_route_i(audio_active_route_w),
         .cardrom_active_i(1'b0),        // CardROM excised
         .cardrom_release_o(),           // CardROM excised
@@ -959,6 +961,7 @@ module top #(
     assign slotmaker_config_if.reconfig = 1'b0;
 
     assign mcu_audio_mode_w = 2'd0; // legacy Enhanced personality without MCU
+    assign mcu_instrument_bank_w = 2'd0;
     assign pcm_spi_wr_w = 1'b0;
     assign pcm_spi_rd_w = 1'b0;
     assign pcm_spi_wr_addr_w = 24'b0;
@@ -1878,11 +1881,13 @@ wire [7:0] doc_128k_status_w;
 
         // Locked after reset. Only the explicit A2FP protocol enables
         // $C03C bit 4 and oscillator RTS bit 6 as bank selectors.
-        .ENABLE_128K_EXTENSION(1'b1)
+        .ENABLE_128K_EXTENSION(1'b1),
+        .ENABLE_MB_EXTERNAL_BANK(1'b1)
        // .MONO_MIX(1'b1) // If true, mono mix is used instead of stereo
     ) sg (
         .a2bus_if(a2bus_if),
         .audio_mode_i(mcu_audio_mode_w),
+        .mb_instrument_bank_i(mcu_instrument_bank_w),
         .native_slot_sel_i(native_doc_slot_w),
 
         .mb_doc_wr_i(mb_doc_wr_w),
@@ -2208,6 +2213,7 @@ wire [7:0] doc_128k_status_w;
                 .clk_i(clk_logic_w),
                 .reset_n_i(system_reset_n_w && audio_enhanced_w),
                 .sdram_ready_i(sdram_init_complete),
+                .external_instrument_i(mcu_instrument_bank_w == 2'd1 || mcu_instrument_bank_w == 2'd2),
                 .phi_tick_i(a2bus_if.phi1_negedge),
 
                 .ay_l_wr_i(mb_ay_l_wr_w),
@@ -2500,7 +2506,9 @@ wire [7:0] doc_128k_status_w;
             p2d2_music_l_r <= 0; p2d2_music_r_r <= 0; p2d2_speech_s2_r <= 0;
         end else begin
             p2d2_fx_l_r <= mb_fx_pcm_l; p2d2_fx_r_r <= mb_fx_pcm_r;
-            p2d2_doc_l_r <= sg_audio_l; p2d2_doc_r_r <= sg_audio_r;
+            // Suppress stale DOC oscillators during an external bank restart.
+            p2d2_doc_l_r <= audio_enhanced_w && (mcu_instrument_bank_w != 0) && !mb_bridge_ready_w ? 16'd0 : sg_audio_l;
+            p2d2_doc_r_r <= audio_enhanced_w && (mcu_instrument_bank_w != 0) && !mb_bridge_ready_w ? 16'd0 : sg_audio_r;
             p2d2_speech_s1_r <= mb_speech_mix_w;
             p2d2_enhanced_r <= audio_enhanced_w;
             p2d2_original_r <= audio_original_w;
