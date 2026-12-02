@@ -109,6 +109,10 @@ module mb_doc_bridge #(
     logic [COHERENT_IDLE_W-1:0] pub_idle_r [0:1];
     logic pub_dirty_r [0:1];
     logic [3:0] pub_next_reg_r [0:1];
+    // Preserve observable short note attacks between coherent publications.
+    logic [2:0] native_attack_pending_r [0:1];
+    logic [2:0] native_attack_published_r [0:1];
+    logic voice_native_attack_r;
 
     logic [10:0] wave_word_r;
     logic [2:0] voice_r;
@@ -277,7 +281,7 @@ module mb_doc_bridge #(
         (!prev_active_r[voice_r] || (voice_ind_w != prev_ind_r[voice_r]) ||
          selected_zone_w != prev_zone_r[voice_r] || note_step_w ||
          (voice_ind_w ? (voice_amp_r[5] != prev_amp_r[voice_r][0]) :
-                        amp_attack_w));
+                        (amp_attack_w || (a2_bank_w && voice_native_attack_r))));
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
@@ -494,6 +498,52 @@ module mb_doc_bridge #(
         wire [7:0] chip_data_w = (pub_chip == 0) ? ay_l_data_i : ay_r_data_i;
         wire chip_reset_n_w = (pub_chip == 0) ?
             ay_l_reset_n_i : ay_r_reset_n_i;
+        // Keep native attack events aligned with the same publication as
+        // the tone/amplitude shadow. Identical register writes alone are
+        // not note-on events, except a real AY R13 envelope restart.
+        wire native_publish_w = !COHERENT_PUBLISH_ENABLE ?
+            chip_wr_w : ((chip_wr_w && chip_reg_w == 4'd14 &&
+                pub_next_reg_r[pub_chip] == 4'd14) ||
+                (!chip_wr_w && pub_dirty_r[pub_chip] &&
+                pub_idle_r[pub_chip] >= COHERENT_IDLE_W'(COHERENT_IDLE_CYCLES-1)));
+        wire [2:0] native_consume_w =
+            (state_r == VOICE_BEGIN && selected_chip_w == (pub_chip != 0)) ?
+            (3'b001 << selected_channel_w) : 3'b000;
+        wire [2:0] native_attack_w;
+        genvar nv;
+        for (nv=0; nv<3; nv=nv+1) begin : gen_native_attack
+            wire [7:0] old_amp_w = ay_regs[pub_chip][8+nv];
+            wire amp_write_w = chip_reg_w == 4'(8+nv);
+            // A short mute/reattack may disappear from a full MCS snapshot.
+            // Capture zero-to-audible and material fixed-volume rises.
+            wire amp_rise_w = amp_write_w && !independent_amp(chip_data_w) &&
+                ((old_amp_w[4:0] == 5'd0 && |chip_data_w[4:0]) ||
+                 (!chip_data_w[4] && !old_amp_w[4] &&
+                  {1'b0,chip_data_w[3:0]} >= ({1'b0,old_amp_w[3:0]} + 5'd3)));
+            wire tone_open_w = chip_reg_w == 4'd7 &&
+                ay_regs[pub_chip][7][nv] && !chip_data_w[nv] &&
+                |old_amp_w[4:0] && !independent_amp(old_amp_w);
+            wire envelope_restart_w = chip_reg_w == 4'd13 &&
+                old_amp_w[4] && !independent_amp(old_amp_w);
+            assign native_attack_w[nv] = chip_wr_w &&
+                (amp_rise_w || tone_open_w || envelope_restart_w);
+        end
+        always_ff @(posedge clk_i) begin
+            if (!reset_n_i || !chip_reset_n_w || !a2_bank_w) begin
+                native_attack_pending_r[pub_chip] <= 3'b000;
+                native_attack_published_r[pub_chip] <= 3'b000;
+            end else begin
+                // Publication wins over simultaneous consumption so that
+                // the new event accompanies the next coherent snapshot.
+                native_attack_published_r[pub_chip] <=
+                    (native_attack_published_r[pub_chip] & ~native_consume_w) |
+                    (native_publish_w ?
+                        (native_attack_pending_r[pub_chip] | native_attack_w) : 3'b000);
+                native_attack_pending_r[pub_chip] <= native_publish_w ?
+                    3'b000 : (native_attack_pending_r[pub_chip] | native_attack_w);
+            end
+        end
+
         integer pub_r;
         always_ff @(posedge clk_i) begin
             if (!reset_n_i || !chip_reset_n_w) begin
@@ -580,6 +630,7 @@ module mb_doc_bridge #(
             voice_wtp_r <= 8'd0;
             voice_rts_r <= 8'd0;
             voice_one_shot_r <= 1'b0;
+            voice_native_attack_r <= 1'b0;
             note_restart_raw_r <= 1'b0;
             voice_now_r <= 12'd0;
             voice_ind_level_r <= 5'd0;
@@ -659,6 +710,7 @@ module mb_doc_bridge #(
                     if (!selected_fx_w) fx_voice_mask_o[voice_r] <= 1'b0;
                     voice_period_r <= selected_period_w;
                     voice_amp_r <= selected_amp_w;
+                    voice_native_attack_r <= native_attack_published_r[selected_chip_w][selected_channel_w];
                     voice_env_level_r <= selected_env_level_w;
                     voice_now_r <= piano_time_r[20:9];
                     divisor_r <= (selected_period_w == 12'd0) ?
