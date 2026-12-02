@@ -66,6 +66,10 @@ module top #(
     // Gain calibration A1: attenuate only Enhanced DOC music ahead of
     // speech summation and the legacy 8x HDMI gain. 0 restores prior gain.
     parameter integer MB_DOC_MUSIC_ATTENUATION_SHIFT = 2,
+    parameter bit MB_HYBRID_VOICE_ENABLE = 1'b1,
+    parameter logic [5:0] MB_HYBRID_FORCE_AY_MASK = 6'b0,
+    // Independent AY effects gain before the existing 8x HDMI stage.
+    parameter integer MB_HYBRID_FX_ATTENUATION_SHIFT = 1,
     parameter bit MB_DOC_PIANO_ARTICULATION_ENABLE = 1'b1,
     parameter bit MB_DOC_REST_MUTE_ENABLE = 1'b1,
     // M6.3 physical stable baseline: no whole-chip native AY FX mux.
@@ -2114,6 +2118,8 @@ wire [7:0] doc_128k_status_w;
     wire [4:0] mb_ay_l_env_level_w, mb_ay_r_env_level_w;
     wire mb_ay_l_reset_n_w, mb_ay_r_reset_n_w;
     wire mb_fx_ay_l_w, mb_fx_ay_r_w;
+    wire [23:0] mb_ay_l_channels_w, mb_ay_r_channels_w;
+    wire [5:0] mb_fx_voice_mask_w;
 
     Mockingboard #(
         .ENABLE(MOCKINGBOARD_ENABLE | AUDIO_MODE_MB_DOC),
@@ -2134,6 +2140,8 @@ wire [7:0] doc_128k_status_w;
 
         .audio_l_o(mb_audio_l),
         .audio_r_o(mb_audio_r),
+        .ay_l_channels_o(mb_ay_l_channels_w),
+        .ay_r_channels_o(mb_ay_r_channels_w),
         .speech_pcm_o(mb_speech_pcm_w),
         .hybrid_pcm_i(hybrid_speech_pcm_w),
         .hybrid_event_valid_o(hybrid_ssi_event_valid_w),
@@ -2191,7 +2199,9 @@ wire [7:0] doc_128k_status_w;
                 .PIANO_ENVELOPE_ENABLE(MB_DOC_PIANO_ARTICULATION_ENABLE),
                 .PIANO_PER_VOICE_ENABLE(1'b1),
                 .REST_MUTE_ENABLE(MB_DOC_REST_MUTE_ENABLE),
-                .FX_AY_BYPASS_ENABLE(MB_DOC_FX_AY_BYPASS_ENABLE),
+                .FX_AY_BYPASS_ENABLE(MB_DOC_FX_AY_BYPASS_ENABLE && !MB_HYBRID_VOICE_ENABLE),
+                .HYBRID_VOICE_ENABLE(MB_HYBRID_VOICE_ENABLE),
+                .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
             ) bridge (
@@ -2223,7 +2233,8 @@ wire [7:0] doc_128k_status_w;
                 .ready_o(mb_bridge_ready_w),
                 .active_voice_o(mb_active_voice_w),
                 .fx_ay_l_o(mb_fx_ay_l_w),
-                .fx_ay_r_o(mb_fx_ay_r_w)
+                .fx_ay_r_o(mb_fx_ay_r_w),
+                .fx_voice_mask_o(mb_fx_voice_mask_w)
             );
         end else begin : gen_gs_audio_only
             assign mb_doc_wr_w = 1'b0;
@@ -2237,6 +2248,7 @@ wire [7:0] doc_128k_status_w;
             assign mb_active_voice_w = 3'd0;
             assign mb_fx_ay_l_w = 1'b0;
             assign mb_fx_ay_r_w = 1'b0;
+            assign mb_fx_voice_mask_w = 6'b0;
         end
     endgenerate
 
@@ -2363,11 +2375,22 @@ wire [7:0] doc_128k_status_w;
     // cores for timer-driven noise and multi-tone sweeps rather than forcing
     // sound effects through a pitched piano wavetable. Their DAC is unipolar;
     // remove DC with a 27-bit fixed-point one-pole high-pass (~33Hz at 54MHz).
+    // Mask individual raw DACs before the existing stereo DC blocker.
+    // Original/Shared/native personalities retain their unmodified sum.
+    function automatic [9:0] masked_ay_sum(input [23:0] channels, input [2:0] mask);
+        masked_ay_sum = (mask[0] ? {2'b0,channels[7:0]} : 10'd0) +
+                        (mask[1] ? {2'b0,channels[15:8]} : 10'd0) +
+                        (mask[2] ? {2'b0,channels[23:16]} : 10'd0);
+    endfunction
+    wire [9:0] mb_ay_mix_l_w = MB_HYBRID_VOICE_ENABLE && audio_enhanced_w ?
+        masked_ay_sum(mb_ay_l_channels_w,mb_fx_voice_mask_w[2:0]) : mb_audio_l;
+    wire [9:0] mb_ay_mix_r_w = MB_HYBRID_VOICE_ENABLE && audio_enhanced_w ?
+        masked_ay_sum(mb_ay_r_channels_w,mb_fx_voice_mask_w[5:3]) : mb_audio_r;
     logic signed [26:0] ay_dc_l_q16, ay_dc_r_q16;
     wire signed [26:0] ay_hp_l_q16 =
-        $signed({1'b0,mb_audio_l,16'h0000}) - ay_dc_l_q16;
+        $signed({1'b0,mb_ay_mix_l_w,16'h0000}) - ay_dc_l_q16;
     wire signed [26:0] ay_hp_r_q16 =
-        $signed({1'b0,mb_audio_r,16'h0000}) - ay_dc_r_q16;
+        $signed({1'b0,mb_ay_mix_r_w,16'h0000}) - ay_dc_r_q16;
     always_ff @(posedge clk_logic_w or negedge system_reset_n_w) begin
         if (!system_reset_n_w) begin
             ay_dc_l_q16 <= 27'sd0;
@@ -2445,12 +2468,26 @@ wire [7:0] doc_128k_status_w;
         $signed(p2d2_doc_l_r) >>> MB_DOC_MUSIC_ATTENUATION_SHIFT;
     wire signed [15:0] enhanced_doc_r_w =
         $signed(p2d2_doc_r_r) >>> MB_DOC_MUSIC_ATTENUATION_SHIFT;
+    // At the default shifts, the two signed 16-bit terms have a combined
+    // worst-case magnitude <= 24576, so this sum cannot wrap.
+    wire signed [16:0] hybrid_sum_l_w =
+        $signed({enhanced_doc_l_w[15],enhanced_doc_l_w}) +
+        ($signed({p2d2_fx_l_r[15],p2d2_fx_l_r}) >>> MB_HYBRID_FX_ATTENUATION_SHIFT);
+    wire signed [16:0] hybrid_sum_r_w =
+        $signed({enhanced_doc_r_w[15],enhanced_doc_r_w}) +
+        ($signed({p2d2_fx_r_r[15],p2d2_fx_r_r}) >>> MB_HYBRID_FX_ATTENUATION_SHIFT);
+    wire signed [15:0] hybrid_music_l_w = hybrid_sum_l_w > 17'sd32767 ? 16'sh7fff :
+        hybrid_sum_l_w < -17'sd32768 ? 16'sh8000 : hybrid_sum_l_w[15:0];
+    wire signed [15:0] hybrid_music_r_w = hybrid_sum_r_w > 17'sd32767 ? 16'sh7fff :
+        hybrid_sum_r_w < -17'sd32768 ? 16'sh8000 : hybrid_sum_r_w[15:0];
     wire signed [15:0] mb_music_base_l_w =
-        p2d2_enhanced_r ? (p2d2_fx_sel_l_r ? p2d2_fx_l_r : enhanced_doc_l_w) :
+        p2d2_enhanced_r ? (MB_HYBRID_VOICE_ENABLE ? hybrid_music_l_w :
+                           (p2d2_fx_sel_l_r ? p2d2_fx_l_r : enhanced_doc_l_w)) :
         p2d2_original_r ? mb_original_ay_music_gain(p2d2_fx_l_r) :
         p2d2_shared_r ? shared_mix_l_w : p2d2_doc_l_r;
     wire signed [15:0] mb_music_base_r_w =
-        p2d2_enhanced_r ? (p2d2_fx_sel_r_r ? p2d2_fx_r_r : enhanced_doc_r_w) :
+        p2d2_enhanced_r ? (MB_HYBRID_VOICE_ENABLE ? hybrid_music_r_w :
+                           (p2d2_fx_sel_r_r ? p2d2_fx_r_r : enhanced_doc_r_w)) :
         p2d2_original_r ? mb_original_ay_music_gain(p2d2_fx_r_r) :
         p2d2_shared_r ? shared_mix_r_w : p2d2_doc_r_r;
     always @(posedge clk_logic_w) begin
