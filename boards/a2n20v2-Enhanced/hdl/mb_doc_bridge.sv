@@ -135,12 +135,13 @@ module mb_doc_bridge #(
     logic [3:0] prev_amp_r [0:5];
     logic [3:0] prev_zone_r [0:5];
     logic prev_one_shot_r [0:5];
-    logic voice_one_shot_r;
+    logic voice_one_shot_r, voice_half_loop_r;
+    logic prev_half_loop_r [0:5];
     logic [7:0] voice_wtp_r, voice_rts_r;
     wire a2_bank_w = A2_INSTRUMENT_ENABLE && external_instrument_i && instrument_a2_i;
     logic prev_active_r [0:5];
     logic [7:0] piano_env_r [0:5];
-    logic [3:0] piano_tick_r [0:5];
+    logic [5:0] piano_tick_r [0:5];
     logic note_restart_r;
     // One byte of DOC volume history and one pending transition bit per
     // melodic oscillator (0..5). No changes to the shared DOC5503 engine.
@@ -323,7 +324,10 @@ module mb_doc_bridge #(
              {8'b0,voice_level_decay_r}) + 16'd255) >> 8);
     wire [7:0] declick_next_volume_w = !voice_reset_n_r ? 8'd0 :
         voice_declick_hold_r ?
-            declick_slew(declick_volume_r[voice_r],8'd0) :
+            ((a2_bank_w && prev_half_loop_r[voice_r] && !voice_level_active_r) ?
+                ((declick_volume_r[voice_r] > 8'd2) ?
+                    declick_volume_r[voice_r] - 8'd2 : 8'd0) :
+                declick_slew(declick_volume_r[voice_r],8'd0)) :
         note_restart_r ? 8'd0 :
             declick_slew(declick_volume_r[voice_r],calculated_volume_w);
     // Run the oscillator at VOL=0 so it starts silently before attack.
@@ -687,6 +691,7 @@ module mb_doc_bridge #(
             voice_wtp_r <= 8'd0;
             voice_rts_r <= 8'd0;
             voice_one_shot_r <= 1'b0;
+            voice_half_loop_r <= 1'b0;
             voice_native_attack_r <= 1'b0;
             note_restart_raw_r <= 1'b0;
             voice_now_r <= 12'd0;
@@ -699,7 +704,8 @@ module mb_doc_bridge #(
                 prev_one_shot_r[vi] <= 1'b0;
                 prev_active_r[vi] <= 1'b0;
                 piano_env_r[vi]   <= 8'd0;
-                piano_tick_r[vi]  <= 4'd0;
+                piano_tick_r[vi]  <= 6'd0;
+                prev_half_loop_r[vi] <= 1'b0;
                 ind_start_r[vi]   <= 12'd0;
                 ind_done_r[vi]    <= 1'b1;
                 prev_ind_r[vi]    <= 1'b0;
@@ -779,6 +785,7 @@ module mb_doc_bridge #(
                     division_count_r <= 5'd17;
                     instrument_zone_o <= 4'd0;
                     voice_one_shot_r <= 1'b0;
+                    voice_half_loop_r <= 1'b0;
                     state_r <= a2_bank_w ? ZONE_FETCH : DIVIDE;
                 end
 
@@ -790,9 +797,12 @@ module mb_doc_bridge #(
                         instrument_zone_o == 4'd15) begin
                         voice_zone_r <= instrument_zone_o;
                         voice_wtp_r <= instrument_desc_i[23:16];
-                        voice_rts_r <= instrument_desc_i[31:24];
+                        // Private RTS bit 7 marks attack then second-half loop.
+                        // Bit 6 is still zero: native bank selection unchanged.
+                        voice_rts_r <= {instrument_desc_i[57],instrument_desc_i[30:24]};
                         dividend_r <= instrument_desc_i[55:32];
                         voice_one_shot_r <= instrument_desc_i[56];
+                        voice_half_loop_r <= instrument_desc_i[57];
                         division_count_r <= 5'd24;
                         state_r <= DIVIDE;
                     end else begin
@@ -835,15 +845,16 @@ module mb_doc_bridge #(
                                 ind_done_r[voice_r] <= 1'b1;
                             prev_zone_r[voice_r] <= voice_zone_r;
                             prev_one_shot_r[voice_r] <= a2_bank_w && voice_one_shot_r;
+                            prev_half_loop_r[voice_r] <= a2_bank_w && voice_half_loop_r;
                             if (!selected_note_active_w) begin
                                 piano_env_r[voice_r] <= 8'd0;
-                                piano_tick_r[voice_r] <= 4'd0;
+                                piano_tick_r[voice_r] <= 6'd0;
                             end else if (note_restart_r) begin
                                 piano_env_r[voice_r] <= 8'hFF;
-                                piano_tick_r[voice_r] <= 4'd0;
+                                piano_tick_r[voice_r] <= 6'd0;
                             end else if (!voice_amp_r[4] && PIANO_ENVELOPE_ENABLE) begin
-                                if (piano_tick_r[voice_r] == 4'd15) begin
-                                    piano_tick_r[voice_r] <= 4'd0;
+                                if (piano_tick_r[voice_r] == ((a2_bank_w && voice_half_loop_r) ? 6'd63 : 6'd15)) begin
+                                    piano_tick_r[voice_r] <= 6'd0;
                                     if (piano_env_r[voice_r] != 8'd0)
                                         piano_env_r[voice_r] <= piano_env_r[voice_r] - 1'b1;
                                 end else piano_tick_r[voice_r] <= piano_tick_r[voice_r]+1'b1;
@@ -859,7 +870,7 @@ module mb_doc_bridge #(
                         // sampled velocity curve. Real AY envelope and
                         // explicit note tokens retain the original law.
                         voice_level_base_r <=
-                            (a2_bank_w && voice_one_shot_r && !voice_ind_w &&
+                            (a2_bank_w && (voice_one_shot_r || voice_half_loop_r) && !voice_ind_w &&
                              !voice_amp_r[4] && !voice_fx_r) ?
                             sampled_fixed_level(voice_amp_r[3:0]) :
                             (!external_instrument_i && !voice_ind_w &&
