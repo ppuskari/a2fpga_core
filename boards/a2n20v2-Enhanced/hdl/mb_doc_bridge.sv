@@ -253,11 +253,14 @@ module mb_doc_bridge #(
     wire amp_attack_w = !voice_amp_r[4] &&
         ({1'b0,voice_amp_r[3:0]} >=
          ({1'b0,prev_amp_r[voice_r]} + 5'd3));
+    // Explicit independent-envelope tokens supplement normal pitch-step
+    // detection. MCS can change a note without toggling the token.
+    // Preserve the existing glide threshold and non-tagged AY behavior.
     wire note_restart_w = selected_note_active_w &&
         (!prev_active_r[voice_r] || (voice_ind_w != prev_ind_r[voice_r]) ||
-         selected_zone_w != prev_zone_r[voice_r] ||
+         selected_zone_w != prev_zone_r[voice_r] || note_step_w ||
          (voice_ind_w ? (voice_amp_r[5] != prev_amp_r[voice_r][0]) :
-                        (note_step_w || amp_attack_w)));
+                        amp_attack_w));
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
