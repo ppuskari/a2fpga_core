@@ -50,6 +50,7 @@ module mb_doc_bridge #(
     input  logic        clk_i,
     input  logic        reset_n_i,
     input  logic        sdram_ready_i,
+    input  logic        external_instrument_i, // verified bank, skip ROM preload
     input  logic        phi_tick_i, // same Apple PHI1 falling-edge tick as YM2149
 
     input  logic        ay_l_wr_i,
@@ -593,7 +594,7 @@ module mb_doc_bridge #(
                     ready_o <= 1'b0;
                     if (sdram_ready_i) begin
                         wave_word_r <= 11'd0;
-                        state_r <= RAM_FETCH;
+                        state_r <= external_instrument_i ? ENABLE_DOC : RAM_FETCH;
                     end
                 end
 
