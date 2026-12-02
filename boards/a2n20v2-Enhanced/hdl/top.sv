@@ -637,6 +637,9 @@ module top #(
     // defined even in a no-MCU diagnostic build.
     wire [1:0] mcu_audio_mode_w;
     wire [1:0] mcu_instrument_bank_w;
+    wire mcu_instrument_a2_w;
+    wire [3:0] instrument_zone_w;
+    wire [63:0] instrument_desc_w;
     wire [1:0] audio_active_route_w;
 
     // MCU software MOD renderer: stereo PCM, SPI SPACE 6 -> HDMI ONLY.
@@ -868,6 +871,9 @@ module top #(
         .scratch_o(mcu_scratch_w),
         .audio_mode_o(mcu_audio_mode_w),
         .instrument_bank_o(mcu_instrument_bank_w),
+        .instrument_a2_o(mcu_instrument_a2_w),
+        .instrument_zone_i(instrument_zone_w),
+        .instrument_desc_o(instrument_desc_w),
         .audio_active_route_i(audio_active_route_w),
         .cardrom_active_i(1'b0),        // CardROM excised
         .cardrom_release_o(),           // CardROM excised
@@ -962,6 +968,8 @@ module top #(
 
     assign mcu_audio_mode_w = 2'd0; // legacy Enhanced personality without MCU
     assign mcu_instrument_bank_w = 2'd0;
+    assign mcu_instrument_a2_w = 1'b0;
+    assign instrument_desc_w = 64'd0;
     assign pcm_spi_wr_w = 1'b0;
     assign pcm_spi_rd_w = 1'b0;
     assign pcm_spi_wr_addr_w = 24'b0;
@@ -2207,6 +2215,7 @@ wire [7:0] doc_128k_status_w;
                 .FX_AY_BYPASS_ENABLE(MB_DOC_FX_AY_BYPASS_ENABLE && !MB_HYBRID_VOICE_ENABLE),
                 .HYBRID_VOICE_ENABLE(MB_HYBRID_VOICE_ENABLE),
                 .EXTERNAL_INSTRUMENT_ENABLE(1'b1),
+                .A2_INSTRUMENT_ENABLE(1'b1),
                 .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
@@ -2215,6 +2224,9 @@ wire [7:0] doc_128k_status_w;
                 .reset_n_i(system_reset_n_w && audio_enhanced_w),
                 .sdram_ready_i(sdram_init_complete),
                 .external_instrument_i(mcu_instrument_bank_w == 2'd1 || mcu_instrument_bank_w == 2'd2),
+                .instrument_a2_i(mcu_instrument_a2_w),
+                .instrument_zone_o(instrument_zone_w),
+                .instrument_desc_i(instrument_desc_w),
                 .phi_tick_i(a2bus_if.phi1_negedge),
 
                 .ay_l_wr_i(mb_ay_l_wr_w),
@@ -2244,6 +2256,7 @@ wire [7:0] doc_128k_status_w;
                 .fx_voice_mask_o(mb_fx_voice_mask_w)
             );
         end else begin : gen_gs_audio_only
+            assign instrument_zone_w = 4'd0;
             assign mb_doc_wr_w = 1'b0;
             assign mb_doc_addr_w = 8'h00;
             assign mb_doc_data_w = 8'h00;
