@@ -60,7 +60,11 @@ module Mockingboard #(
     output wire [4:0] ay_r_env_level_o,
     // The VIA drives real PSG RESET via port B bit 2.
     output wire ay_l_reset_n_o,
-    output wire ay_r_reset_n_o
+    output wire ay_r_reset_n_o,
+    // Independent channel DACs for Enhanced routing; legacy stereo sums
+    // and native bus-visible behavior remain unchanged.
+    output wire [23:0] ay_l_channels_o,
+    output wire [23:0] ay_r_channels_o
 );
 
     reg card_enable;
@@ -219,6 +223,7 @@ module Mockingboard #(
 
     // maximum value is 10 bits (255 + 255 + 255)
     assign audio_l_o = psg_al_o + psg_bl_o + psg_cl_o;
+    assign ay_l_channels_o = {psg_cl_o, psg_bl_o, psg_al_o};
 
     mb_ay_capture ay_capture_left (
         .clk_i(a2bus_if.clk_logic),
@@ -299,6 +304,7 @@ module Mockingboard #(
     );
 
     assign audio_r_o = psg_ar_o + psg_br_o + psg_cr_o;
+    assign ay_r_channels_o = {psg_cr_o, psg_br_o, psg_ar_o};
 
     mb_ay_capture ay_capture_right (
         .clk_i(a2bus_if.clk_logic),
