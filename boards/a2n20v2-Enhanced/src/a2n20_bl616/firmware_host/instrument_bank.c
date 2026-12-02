@@ -107,6 +107,7 @@ static char status[41]="INSTRUMENT: READY";
 static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
 static uint8_t meta[INST_META_BYTES];
 static bool a2_format;
+static uint8_t instrument_capability;
 static uint32_t file_size, sample_bytes;
 static int old_bank;
 static unsigned next_bank;
@@ -203,7 +204,7 @@ static bool validate_meta(void)
         unsigned low=previous?previous+1u:2u;
         if(limit<previous || limit>4095u || limit<2u ||
             (d[3]&0xc0u) || (start&(size-1u)) || start+size>sample_bytes ||
-            d[7]>1u || !k || k/limit==0u) return false;
+            d[7]>(instrument_capability>=3u ? 2u : 1u) || !k || k/limit==0u) return false;
         if (i && limit==previous) {
             if (memcmp(d,d-8,8)) return false;
         } else if (k/low>65535u) return false;
@@ -256,7 +257,8 @@ void instrument_bank_poll(void)
                        (bytes%256u)==INST_META_BYTES) {
                 uint8_t capability=0;
                 fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_CTRL+5u,&capability,1);
-                if(capability!=2u) inst_fail("A2 FPGA REQUIRED");
+                if(capability!=2u && capability!=3u) inst_fail("A2 FPGA REQUIRED");
+                instrument_capability=capability;
                 a2_format=true;
                 sample_bytes=bytes-INST_META_BYTES;
             } else inst_fail("INVALID A2I HEADER");
