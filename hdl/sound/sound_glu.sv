@@ -835,10 +835,13 @@ assign debug_internal_ctrl_data_o =
     wire [7:0] doc_host_data_w = mb_owner_w ? mb_doc_data_i : a2bus_if.data;
 
     doc5503 #(
+        .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK)
     ) doc5503 (
         .clk_i(a2bus_if.clk_logic),
         .reset_n_i(a2bus_if.system_reset_n),
         .clk_en_i(a2bus_if.clk_7M_posedge),
+        .mb_half_loop_enable_i(mb_owner_w && ENABLE_MB_EXTERNAL_BANK &&
+            (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2)),
         .cs_n_i(~(doc_host_wr_w || doc_host_rd_w)),
         .we_n_i(~doc_host_wr_w),
         .addr_i(doc_host_addr_w),
