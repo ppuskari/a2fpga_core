@@ -3202,6 +3202,11 @@ wire [15:0] audio_sample_word[1:0];
         .o(s2_debounced_w)
     );
 
+    // Release A2: sticky diagnostic LEDs on the framebuffer build.
+    // S2 toggles the old overlay selector (overlay is compiled out).
+    // Capture existing DOC slice counters in their 54 MHz domain;
+    // no new instrumentation on the SDRAM or audio critical paths.
+    reg [3:0] mb_audio_fault_r = 4'b0;
     reg prev_button_s2 = 1'b0;
     wire button_s2_posedge_w = s2_debounced_w && !prev_button_s2;
     always @(posedge clk_logic_w) begin 
@@ -3210,7 +3215,22 @@ wire [15:0] audio_sample_word[1:0];
             show_debug_overlay_r <= !show_debug_overlay_r;
         end
         //if (!s2) 
-        led <= {!a2mem_if.TEXT_MODE, !a2mem_if.SHRG_MODE, !a2mem_if.HIRES_MODE, !a2mem_if.RAMWRT, !a2mem_if.STORE80};
+        if (!device_reset_n_w || !system_reset_n_w || !audio_enhanced_w ||
+            !show_debug_overlay_r || button_s2_posedge_w) begin
+            mb_audio_fault_r <= 4'b0;
+        end else begin
+            mb_audio_fault_r[0] <= mb_audio_fault_r[0] | (|doc_fetch_timeout_count_w);
+            mb_audio_fault_r[1] <= mb_audio_fault_r[1] | (|doc_mem_late_count_w);
+            mb_audio_fault_r[2] <= mb_audio_fault_r[2] | (|doc_mem_overlap_count_w);
+            // Only stereo saturation is relevant to HDMI, not unused mono sum.
+            mb_audio_fault_r[3] <= mb_audio_fault_r[3] | (|doc_mix_clip_w[1:0]);
+        end
+        // Active-low LED4 indicates diagnostics selected; LEDs 0..3
+        // illuminate on a captured fault. Toggle S2 off/on to clear.
+        if (show_debug_overlay_r && audio_enhanced_w)
+            led <= {1'b0, ~mb_audio_fault_r};
+        else
+            led <= {!a2mem_if.TEXT_MODE, !a2mem_if.SHRG_MODE, !a2mem_if.HIRES_MODE, !a2mem_if.RAMWRT, !a2mem_if.STORE80};
         //if (!s2) led <= {!a2mem_if.TEXT_MODE, !a2mem_if.MIXED_MODE, !a2mem_if.HIRES_MODE, !a2mem_if.RAMWRT, !a2mem_if.STORE80};
         //if (!s2) led <= {!a2mem_if.TEXT_MODE, !a2mem_if.MIXED_MODE, !a2mem_if.HIRES_MODE, !a2mem_if.AN3, !a2mem_if.STORE80};
         //else led <= {!vdp_unlocked_w, ~vdp_gmode_w};
