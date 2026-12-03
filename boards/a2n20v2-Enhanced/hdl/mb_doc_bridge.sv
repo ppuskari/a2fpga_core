@@ -92,7 +92,7 @@ module mb_doc_bridge #(
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
         ENABLE_DOC, VOICE_BEGIN, DIVIDE, VOICE_COMMAND,
         DOC_SEND, DOC_GAP, VOICE_NEXT, SCAN_PAUSE,
-        ZONE_FETCH, ZONE_CHECK
+        ZONE_FETCH, ZONE_CHECK, TAIL_SERVICE
     } state_t;
 
     state_t state_r, return_state_r;
@@ -136,6 +136,23 @@ module mb_doc_bridge #(
     logic [3:0] prev_zone_r [0:5];
     logic prev_one_shot_r [0:5];
     logic voice_one_shot_r, voice_half_loop_r;
+    // Three logical primaries and one rotating spare per stereo side.
+    // Swap ownership, not DOC state, so the old note keeps its exact phase.
+    logic [2:0] primary_osc_r [0:5];
+    logic [2:0] tail_osc_r [0:1];
+    logic [7:0] tail_volume_r [0:1];
+    logic [3:0] tail_tick_r [0:1];
+    logic tail_halt_pending_r [0:1];
+    logic tail_init_r;
+    logic [2:0] tail_step_r;
+    logic voice_tail_swap_r;
+    wire [2:0] physical_voice_w = primary_osc_r[voice_r];
+    wire tail_side_w = tail_step_r[1];
+    wire tail_reset_w = tail_side_w ? !ay_r_reset_n_i : !ay_l_reset_n_i;
+    wire [7:0] tail_vol_w = tail_volume_r[tail_side_w];
+    wire [7:0] tail_drop_w = (tail_vol_w >> 5) + 8'd1;
+    wire [7:0] tail_next_w = tail_reset_w || tail_vol_w <= tail_drop_w ?
+        8'd0 : tail_vol_w - tail_drop_w;
     logic prev_half_loop_r [0:5];
     logic [7:0] voice_wtp_r, voice_rts_r;
     wire a2_bank_w = A2_INSTRUMENT_ENABLE && external_instrument_i && instrument_a2_i;
@@ -293,7 +310,17 @@ module mb_doc_bridge #(
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
-    wire declick_hold_w = DECLICK_ENABLE && voice_reset_n_r &&
+    // Transfer an audible half-loop note only into an idle spare. If a
+    // side already has a tail, retain the proven fast retrigger path.
+    // Never delay a new note waiting for that tail to finish.
+    wire tail_swap_w = DECLICK_ENABLE && a2_bank_w && voice_reset_n_r &&
+        prev_half_loop_r[voice_r] && prev_active_r[voice_r] &&
+        (declick_volume_r[voice_r] != 0) &&
+        (tail_volume_r[selected_chip_w] == 0) &&
+        !tail_halt_pending_r[selected_chip_w] &&
+        (!selected_note_active_w || note_restart_raw_r) &&
+        !voice_amp_r[4] && !prev_ind_r[voice_r];
+    wire declick_hold_w = DECLICK_ENABLE && voice_reset_n_r && !tail_swap_w &&
         (declick_volume_r[voice_r] != 8'd0) &&
         (declick_pending_r[voice_r] || !selected_note_active_w ||
          (prev_active_r[voice_r] && note_restart_raw_r));
@@ -328,7 +355,7 @@ module mb_doc_bridge #(
                 ((declick_volume_r[voice_r] > 8'd2) ?
                     declick_volume_r[voice_r] - 8'd2 : 8'd0) :
                 declick_slew(declick_volume_r[voice_r],8'd0)) :
-        note_restart_r ? 8'd0 :
+        (note_restart_r || voice_tail_swap_r) ? 8'd0 :
             declick_slew(declick_volume_r[voice_r],calculated_volume_w);
     // Run the oscillator at VOL=0 so it starts silently before attack.
     wire voice_should_run_w = (voice_volume_r != 8'd0) ||
@@ -692,12 +719,23 @@ module mb_doc_bridge #(
             voice_rts_r <= 8'd0;
             voice_one_shot_r <= 1'b0;
             voice_half_loop_r <= 1'b0;
+            voice_tail_swap_r <= 1'b0;
+            tail_init_r <= 1'b1;
+            tail_step_r <= 3'd0;
+            tail_osc_r[0] <= 3'd6;
+            tail_osc_r[1] <= 3'd7;
+            for (integer ti=0;ti<2;ti=ti+1) begin
+                tail_volume_r[ti] <= 8'd0;
+                tail_tick_r[ti] <= 4'd0;
+                tail_halt_pending_r[ti] <= 1'b0;
+            end
             voice_native_attack_r <= 1'b0;
             note_restart_raw_r <= 1'b0;
             voice_now_r <= 12'd0;
             voice_ind_level_r <= 5'd0;
             voice_ind_done_r <= 1'b1;
             for (vi=0;vi<6;vi=vi+1) begin
+                primary_osc_r[vi] <= 3'(vi);
                 prev_period_r[vi] <= 12'd0;
                 prev_amp_r[vi]    <= 4'd0;
                 prev_zone_r[vi]   <= 4'd3;
@@ -753,11 +791,12 @@ module mb_doc_bridge #(
 
                 ENABLE_DOC: begin
                     // E1 = $0E enables oscillators 0..7.
-                    // Only 0..5 are unhalted; the last two remain idle.
+                    // Initialize both spare slots before scanning the six logical voices.
                     cmd_addr_r <= 8'hE1;
                     cmd_data_r <= 8'h0E;
-                    return_state_r <= VOICE_BEGIN;
+                    return_state_r <= TAIL_SERVICE;
                     voice_r <= 3'd0;
+                    tail_step_r <= 3'd0;
                     state_r <= DOC_SEND;
                 end
 
@@ -822,9 +861,17 @@ module mb_doc_bridge #(
                     end
                     if (division_count_r == 5'd16) begin
                         voice_declick_hold_r <= declick_hold_w;
+                        voice_tail_swap_r <= tail_swap_w;
                         note_restart_r <= note_restart_effective_w;
                     end
                     if (division_count_r == 5'd15) begin
+                        if (voice_tail_swap_r) begin
+                            // Spare is halted; old primary becomes release tail.
+                            primary_osc_r[voice_r] <= tail_osc_r[selected_chip_w];
+                            tail_osc_r[selected_chip_w] <= physical_voice_w;
+                            tail_volume_r[selected_chip_w] <= declick_volume_r[voice_r];
+                            tail_tick_r[selected_chip_w] <= 4'd0;
+                        end
                         if (DECLICK_ENABLE)
                             declick_pending_r[voice_r] <= voice_declick_hold_r;
                         // Do not change pitch, WTP, or AY shadow during release.
@@ -904,7 +951,7 @@ module mb_doc_bridge #(
                                         next_quotient_w[15:0];
                         // Fade-only scans must not touch FC/WTP/RTS.
                         command_step_r <= voice_declick_hold_r ? 3'd5 :
-                            (first_scan_r || note_restart_r) ? 3'd0 : 3'd3;
+                            (first_scan_r || note_restart_r || voice_tail_swap_r) ? 3'd0 : 3'd3;
                         state_r <= VOICE_COMMAND;
                     end
                 end
@@ -915,32 +962,32 @@ module mb_doc_bridge #(
                     // each scan by not repeating the HALT command.
                     case (command_step_r)
                         3'd0: begin
-                            cmd_addr_r <= 8'hA0 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'hA0 + {5'b0, physical_voice_w};
                             cmd_data_r <= (voice_r < 3'd3) ?
                                           8'h11 : 8'h01;
                         end
                         3'd1: begin
-                            cmd_addr_r <= 8'h80 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'h80 + {5'b0, physical_voice_w};
                             cmd_data_r <= a2_bank_w ? voice_wtp_r : zone_wtp(prev_zone_r[voice_r][2:0]);
                         end
                         3'd2: begin
-                            cmd_addr_r <= 8'hC0 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'hC0 + {5'b0, physical_voice_w};
                             cmd_data_r <= a2_bank_w ? voice_rts_r : {2'b00, voice_wts_w, SUSTAIN_RES};
                         end
                         3'd3: begin
-                            cmd_addr_r <= 8'h00 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'h00 + {5'b0, physical_voice_w};
                             cmd_data_r <= voice_freq_r[7:0];
                         end
                         3'd4: begin
-                            cmd_addr_r <= 8'h20 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'h20 + {5'b0, physical_voice_w};
                             cmd_data_r <= voice_freq_r[15:8];
                         end
                         3'd5: begin
-                            cmd_addr_r <= 8'h40 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'h40 + {5'b0, physical_voice_w};
                             cmd_data_r <= voice_volume_r;
                         end
                         default: begin
-                            cmd_addr_r <= 8'hA0 + {5'b0, voice_r};
+                            cmd_addr_r <= 8'hA0 + {5'b0, physical_voice_w};
                             cmd_data_r <= {3'b000,(voice_r < 3'd3),1'b0,
                                 1'b0, (a2_bank_w && prev_one_shot_r[voice_r]),
                                 !voice_should_run_w};
@@ -951,7 +998,7 @@ module mb_doc_bridge #(
                     // genuine new attack. Do not issue another RUN on a scan.
                     if (command_step_r == 3'd6 && a2_bank_w &&
                         prev_one_shot_r[voice_r] && voice_should_run_w &&
-                        (voice_declick_hold_r || (!first_scan_r && !note_restart_r)))
+                        (voice_declick_hold_r || (!first_scan_r && !note_restart_r && !voice_tail_swap_r)))
                         state_r <= VOICE_NEXT;
                     else state_r <= DOC_SEND;
                 end
@@ -978,10 +1025,8 @@ module mb_doc_bridge #(
                         fx_voice_mask_o[voice_r] <= voice_fx_r;
                         if (voice_r == 3'd5) begin
                             voice_r <= 3'd0;
-                            first_scan_r <= 1'b0;
-                            ready_o <= 1'b1;
-                            pause_r <= 16'(SCAN_PAUSE_CYCLES);
-                            state_r <= SCAN_PAUSE;
+                            tail_step_r <= 3'd0;
+                            state_r <= TAIL_SERVICE;
                         end else begin
                             voice_r <= voice_r + 1'b1;
                             state_r <= VOICE_BEGIN;
@@ -989,6 +1034,44 @@ module mb_doc_bridge #(
                     end else begin
                         command_step_r <= command_step_r + 1'b1;
                         state_r <= VOICE_COMMAND;
+                    end
+                end
+
+                TAIL_SERVICE: begin
+                    // Steps 0/1 service left, 2/3 right; 4 resumes scan.
+                    // A quiet spare is explicitly HALTed before it can
+                    // be allocated again. No FC/WTP/RTS changes to tails.
+                    if (tail_step_r == 3'd4) begin
+                        if (tail_init_r) begin
+                            tail_init_r <= 1'b0;
+                            state_r <= VOICE_BEGIN;
+                        end else begin
+                            first_scan_r <= 1'b0;
+                            ready_o <= 1'b1;
+                            pause_r <= 16'(SCAN_PAUSE_CYCLES);
+                            state_r <= SCAN_PAUSE;
+                        end
+                    end else begin
+                        tail_step_r <= tail_step_r + 1'b1;
+                        if (!tail_step_r[0]) begin
+                            if (tail_init_r || (tail_vol_w != 0 &&
+                                (tail_reset_w || tail_tick_r[tail_side_w] == 4'd15))) begin
+                                tail_tick_r[tail_side_w] <= 4'd0;
+                                tail_volume_r[tail_side_w] <= tail_init_r ? 8'd0 : tail_next_w;
+                                tail_halt_pending_r[tail_side_w] <= tail_init_r || (tail_next_w == 0);
+                                cmd_addr_r <= 8'h40 + {5'b0,tail_osc_r[tail_side_w]};
+                                cmd_data_r <= tail_init_r ? 8'd0 : tail_next_w;
+                                return_state_r <= TAIL_SERVICE;
+                                state_r <= DOC_SEND;
+                            end else if (tail_vol_w != 0)
+                                tail_tick_r[tail_side_w] <= tail_tick_r[tail_side_w] + 1'b1;
+                        end else if (tail_halt_pending_r[tail_side_w]) begin
+                            cmd_addr_r <= 8'hA0 + {5'b0,tail_osc_r[tail_side_w]};
+                            cmd_data_r <= tail_side_w ? 8'h01 : 8'h11;
+                            tail_halt_pending_r[tail_side_w] <= 1'b0;
+                            return_state_r <= TAIL_SERVICE;
+                            state_r <= DOC_SEND;
+                        end
                     end
                 end
 
