@@ -31,6 +31,7 @@ module mb_doc_bridge #(
     parameter bit HYBRID_VOICE_ENABLE = 1'b0,
     parameter bit EXTERNAL_INSTRUMENT_ENABLE = 1'b0,
     parameter bit A2_INSTRUMENT_ENABLE = 1'b0,
+    parameter bit MCS_RAM_SNOOP_ENABLE = 1'b0,
     // Optional build-time native override (L A/B/C, R A/B/C).
     parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -57,6 +58,12 @@ module mb_doc_bridge #(
     output logic [3:0]  instrument_zone_o,
     input  logic [63:0] instrument_desc_i,
     input  logic        phi_tick_i, // same Apple PHI1 falling-edge tick as YM2149
+
+    // Passive main-RAM write tap, qualified by a known DOS MCS IRQ vector.
+    input  logic        mcs_driver_i,
+    input  logic        mcs_shadow_wr_i,
+    input  logic [4:0]  mcs_shadow_addr_i,
+    input  logic [7:0]  mcs_shadow_data_i,
 
     input  logic        ay_l_wr_i,
     input  logic [3:0]  ay_l_reg_i,
@@ -113,6 +120,7 @@ module mb_doc_bridge #(
     logic [2:0] native_attack_pending_r [0:1];
     logic [2:0] native_attack_published_r [0:1];
     logic voice_native_attack_r;
+    wire sampled_retrigger_w = !external_instrument_i || a2_bank_w;
 
     logic [10:0] wave_word_r;
     logic [2:0] voice_r;
@@ -299,7 +307,7 @@ module mb_doc_bridge #(
     wire amp_attack_w = !voice_amp_r[4] &&
         (({1'b0,voice_amp_r[3:0]} >=
          ({1'b0,prev_amp_r[voice_r]} + 5'd3)) ||
-         (a2_bank_w && mcs_recovery(prev_amp_r[voice_r],voice_amp_r[3:0])));
+         (sampled_retrigger_w && mcs_recovery(prev_amp_r[voice_r],voice_amp_r[3:0])));
     // Explicit independent-envelope tokens supplement normal pitch-step
     // detection. MCS can change a note without toggling the token.
     // Preserve the existing glide threshold and non-tagged AY behavior.
@@ -307,7 +315,7 @@ module mb_doc_bridge #(
         (!prev_active_r[voice_r] || (voice_ind_w != prev_ind_r[voice_r]) ||
          selected_zone_w != prev_zone_r[voice_r] || note_step_w ||
          (voice_ind_w ? (voice_amp_r[5] != prev_amp_r[voice_r][0]) :
-                        (amp_attack_w || (a2_bank_w && voice_native_attack_r))));
+                        (amp_attack_w || (sampled_retrigger_w && voice_native_attack_r))));
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
@@ -598,6 +606,7 @@ module mb_doc_bridge #(
             (state_r == VOICE_BEGIN && selected_chip_w == (pub_chip != 0)) ?
             (3'b001 << selected_channel_w) : 3'b000;
         wire [2:0] native_attack_w;
+        wire [2:0] mcs_confirmed_w;
         genvar nv;
         for (nv=0; nv<3; nv=nv+1) begin : gen_native_attack
             wire [7:0] old_amp_w = ay_regs[pub_chip][8+nv];
@@ -616,9 +625,46 @@ module mb_doc_bridge #(
                 old_amp_w[4] && !independent_amp(old_amp_w);
             assign native_attack_w[nv] = chip_wr_w &&
                 (amp_rise_w || tone_open_w || envelope_restart_w);
+
+            // MCS release/allocation can be invisible in the AY stream:
+            // $0308..0A / $0318..1A go 0 -> $0A before R8..10 are sent.
+            // Qualify at that channel's actual AY write, then require
+            // the full ordered R0..R14 burst before publishing.
+            if (MCS_RAM_SNOOP_ENABLE) begin : gen_mcs_shadow
+                logic zero_seen_r, attack_seen_r, matched_r;
+                wire shadow_write_w = mcs_shadow_wr_i &&
+                    mcs_shadow_addr_i == 5'(pub_chip*16 + 8 + nv);
+                wire qualified_amp_w = chip_wr_w && amp_write_w &&
+                    pub_next_reg_r[pub_chip] == chip_reg_w &&
+                    old_amp_w == 8'h0A && chip_data_w == 8'h0A;
+                assign mcs_confirmed_w[nv] = matched_r && mcs_driver_i;
+                always_ff @(posedge clk_i) begin
+                    if (!reset_n_i || !chip_reset_n_w || !sampled_retrigger_w ||
+                        !mcs_driver_i) begin
+                        zero_seen_r <= 1'b0;
+                        attack_seen_r <= 1'b0;
+                        matched_r <= 1'b0;
+                    end else begin
+                        if (native_publish_w || (chip_wr_w && chip_reg_w == 4'd0))
+                            matched_r <= 1'b0;
+                        if (chip_wr_w && amp_write_w) begin
+                            matched_r <= qualified_amp_w && attack_seen_r;
+                            zero_seen_r <= 1'b0;
+                            attack_seen_r <= 1'b0;
+                        end
+                        if (shadow_write_w) begin
+                            zero_seen_r <= mcs_shadow_data_i == 8'h00;
+                            attack_seen_r <= (mcs_shadow_data_i == 8'h0A) &&
+                                (zero_seen_r || attack_seen_r);
+                        end
+                    end
+                end
+            end else begin : gen_no_mcs_shadow
+                assign mcs_confirmed_w[nv] = 1'b0;
+            end
         end
         always_ff @(posedge clk_i) begin
-            if (!reset_n_i || !chip_reset_n_w || !a2_bank_w) begin
+            if (!reset_n_i || !chip_reset_n_w || !sampled_retrigger_w) begin
                 native_attack_pending_r[pub_chip] <= 3'b000;
                 native_attack_published_r[pub_chip] <= 3'b000;
             end else begin
@@ -627,7 +673,10 @@ module mb_doc_bridge #(
                 native_attack_published_r[pub_chip] <=
                     (native_attack_published_r[pub_chip] & ~native_consume_w) |
                     (native_publish_w ?
-                        (native_attack_pending_r[pub_chip] | native_attack_w) : 3'b000);
+                        (native_attack_pending_r[pub_chip] | native_attack_w |
+                         ((chip_wr_w && chip_reg_w == 4'd14 &&
+                           pub_next_reg_r[pub_chip] == 4'd14) ?
+                          mcs_confirmed_w : 3'b000)) : 3'b000);
                 native_attack_pending_r[pub_chip] <= native_publish_w ?
                     3'b000 : (native_attack_pending_r[pub_chip] | native_attack_w);
             end
