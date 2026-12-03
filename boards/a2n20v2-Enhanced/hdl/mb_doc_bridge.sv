@@ -120,7 +120,6 @@ module mb_doc_bridge #(
     logic [2:0] native_attack_pending_r [0:1];
     logic [2:0] native_attack_published_r [0:1];
     logic voice_native_attack_r;
-    wire sampled_retrigger_w = !external_instrument_i || a2_bank_w;
 
     logic [10:0] wave_word_r;
     logic [2:0] voice_r;
@@ -165,6 +164,7 @@ module mb_doc_bridge #(
     logic prev_half_loop_r [0:5];
     logic [7:0] voice_wtp_r, voice_rts_r;
     wire a2_bank_w = A2_INSTRUMENT_ENABLE && external_instrument_i && instrument_a2_i;
+    wire sampled_retrigger_w = !external_instrument_i || a2_bank_w;
     logic prev_active_r [0:5];
     logic [7:0] piano_env_r [0:5];
     logic [4:0] piano_tick_r [0:5];
