@@ -141,7 +141,7 @@ module mb_doc_bridge #(
     logic [2:0] primary_osc_r [0:5];
     logic [2:0] tail_osc_r [0:1];
     logic [7:0] tail_volume_r [0:1];
-    logic [3:0] tail_tick_r [0:1];
+    logic [1:0] tail_tick_r [0:1];
     logic tail_halt_pending_r [0:1];
     logic tail_init_r;
     logic [2:0] tail_step_r;
@@ -150,15 +150,16 @@ module mb_doc_bridge #(
     wire tail_side_w = tail_step_r[1];
     wire tail_reset_w = tail_side_w ? !ay_r_reset_n_i : !ay_l_reset_n_i;
     wire [7:0] tail_vol_w = tail_volume_r[tail_side_w];
-    wire [7:0] tail_drop_w = (tail_vol_w >> 5) + 8'd1;
-    wire [7:0] tail_next_w = tail_reset_w || tail_vol_w <= tail_drop_w ?
-        8'd0 : tail_vol_w - tail_drop_w;
+    // Release A2: smaller, more frequent steps avoid the old 1..7
+    // unit staircase. Keep a true zero and never underflow.
+    wire [7:0] tail_next_w = tail_reset_w || tail_vol_w == 8'd0 ?
+        8'd0 : tail_vol_w - 8'd1;
     logic prev_half_loop_r [0:5];
     logic [7:0] voice_wtp_r, voice_rts_r;
     wire a2_bank_w = A2_INSTRUMENT_ENABLE && external_instrument_i && instrument_a2_i;
     logic prev_active_r [0:5];
     logic [7:0] piano_env_r [0:5];
-    logic [5:0] piano_tick_r [0:5];
+    logic [4:0] piano_tick_r [0:5];
     logic note_restart_r;
     // One byte of DOC volume history and one pending transition bit per
     // melodic oscillator (0..5). No changes to the shared DOC5503 engine.
@@ -726,7 +727,7 @@ module mb_doc_bridge #(
             tail_osc_r[1] <= 3'd7;
             for (integer ti=0;ti<2;ti=ti+1) begin
                 tail_volume_r[ti] <= 8'd0;
-                tail_tick_r[ti] <= 4'd0;
+                tail_tick_r[ti] <= 2'd0;
                 tail_halt_pending_r[ti] <= 1'b0;
             end
             voice_native_attack_r <= 1'b0;
@@ -742,7 +743,7 @@ module mb_doc_bridge #(
                 prev_one_shot_r[vi] <= 1'b0;
                 prev_active_r[vi] <= 1'b0;
                 piano_env_r[vi]   <= 8'd0;
-                piano_tick_r[vi]  <= 6'd0;
+                piano_tick_r[vi]  <= 5'd0;
                 prev_half_loop_r[vi] <= 1'b0;
                 ind_start_r[vi]   <= 12'd0;
                 ind_done_r[vi]    <= 1'b1;
@@ -870,7 +871,7 @@ module mb_doc_bridge #(
                             primary_osc_r[voice_r] <= tail_osc_r[selected_chip_w];
                             tail_osc_r[selected_chip_w] <= physical_voice_w;
                             tail_volume_r[selected_chip_w] <= declick_volume_r[voice_r];
-                            tail_tick_r[selected_chip_w] <= 4'd0;
+                            tail_tick_r[selected_chip_w] <= 2'd0;
                         end
                         if (DECLICK_ENABLE)
                             declick_pending_r[voice_r] <= voice_declick_hold_r;
@@ -895,13 +896,13 @@ module mb_doc_bridge #(
                             prev_half_loop_r[voice_r] <= a2_bank_w && voice_half_loop_r;
                             if (!selected_note_active_w) begin
                                 piano_env_r[voice_r] <= 8'd0;
-                                piano_tick_r[voice_r] <= 6'd0;
+                                piano_tick_r[voice_r] <= 5'd0;
                             end else if (note_restart_r) begin
                                 piano_env_r[voice_r] <= 8'hFF;
-                                piano_tick_r[voice_r] <= 6'd0;
+                                piano_tick_r[voice_r] <= 5'd0;
                             end else if (!voice_amp_r[4] && PIANO_ENVELOPE_ENABLE) begin
-                                if (piano_tick_r[voice_r] == ((a2_bank_w && voice_half_loop_r) ? 6'd63 : 6'd15)) begin
-                                    piano_tick_r[voice_r] <= 6'd0;
+                                if (piano_tick_r[voice_r] == ((a2_bank_w && voice_half_loop_r) ? 5'd31 : 5'd15)) begin
+                                    piano_tick_r[voice_r] <= 5'd0;
                                     if (piano_env_r[voice_r] != 8'd0)
                                         piano_env_r[voice_r] <= piano_env_r[voice_r] - 1'b1;
                                 end else piano_tick_r[voice_r] <= piano_tick_r[voice_r]+1'b1;
@@ -1055,8 +1056,8 @@ module mb_doc_bridge #(
                         tail_step_r <= tail_step_r + 1'b1;
                         if (!tail_step_r[0]) begin
                             if (tail_init_r || (tail_vol_w != 0 &&
-                                (tail_reset_w || tail_tick_r[tail_side_w] == 4'd15))) begin
-                                tail_tick_r[tail_side_w] <= 4'd0;
+                                (tail_reset_w || tail_tick_r[tail_side_w] == 2'd2))) begin
+                                tail_tick_r[tail_side_w] <= 2'd0;
                                 tail_volume_r[tail_side_w] <= tail_init_r ? 8'd0 : tail_next_w;
                                 tail_halt_pending_r[tail_side_w] <= tail_init_r || (tail_next_w == 0);
                                 cmd_addr_r <= 8'h40 + {5'b0,tail_osc_r[tail_side_w]};
