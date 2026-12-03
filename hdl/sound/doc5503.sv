@@ -2333,7 +2333,7 @@ task automatic osc_acc();
     // preserve the fractional overshoot and return to the second half
     // of the same wavetable, never replaying its hammer attack.
     if (ENABLE_MB_HALF_LOOP && mb_half_loop_enable_i &&
-        curr_osc_r < 5'd6 && curr_rts_r[7] &&
+        curr_osc_r < 5'd8 && curr_rts_r[7] &&
         curr_mode_w == MODE_FREE && overflow) begin
         masked_acc_w = masked_acc_w | curr_acc_limit_w[24:1];
         overflow = 1'b0;
