@@ -319,7 +319,7 @@ module mb_doc_bridge #(
         (tail_volume_r[selected_chip_w] == 0) &&
         !tail_halt_pending_r[selected_chip_w] &&
         (!selected_note_active_w || note_restart_raw_r) &&
-        !voice_amp_r[4] && !prev_ind_r[voice_r];
+        !voice_amp_r[4] && !prev_ind_r[voice_r] && (prev_amp_r[voice_r] != 0);
     wire declick_hold_w = DECLICK_ENABLE && voice_reset_n_r && !tail_swap_w &&
         (declick_volume_r[voice_r] != 8'd0) &&
         (declick_pending_r[voice_r] || !selected_note_active_w ||
