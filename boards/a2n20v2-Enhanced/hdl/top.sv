@@ -2202,6 +2202,35 @@ wire [7:0] doc_128k_status_w;
         .speech_pcm_o(hybrid_speech_pcm_w)
     );
 
+    // MCS IRQ hook fingerprint: DOS $03FE/$03FF is installed by the
+    // original $8500 MCS driver and the Holiday $4900/$49B0 drivers.
+    // A later vector write disarms the tap until a matching pair appears.
+    // This is passive: use the existing captured main-RAM write strobe.
+    wire mcs_main_write_w = a2bus_if.data_in_strobe && !a2bus_if.rw_n &&
+        !a2bus_if.m2sel_n && !a2bus_if.m2b0 && !a2mem_if.RAMWRT;
+    logic mcs_vector_low_valid_r, mcs_vector_low_b0_r, mcs_driver_r;
+    always_ff @(posedge clk_logic_w) begin
+        if (!system_reset_n_w) begin
+            mcs_vector_low_valid_r <= 1'b0;
+            mcs_vector_low_b0_r <= 1'b0;
+            mcs_driver_r <= 1'b0;
+        end else if (mcs_main_write_w) begin
+            if (a2bus_if.addr == 16'h03FE) begin
+                mcs_vector_low_valid_r <= (a2bus_if.data == 8'h00 ||
+                                           a2bus_if.data == 8'hB0);
+                mcs_vector_low_b0_r <= a2bus_if.data == 8'hB0;
+                mcs_driver_r <= 1'b0;
+            end else if (a2bus_if.addr == 16'h03FF) begin
+                mcs_driver_r <= mcs_vector_low_valid_r &&
+                    (a2bus_if.data == 8'h49 ||
+                     (a2bus_if.data == 8'h85 && !mcs_vector_low_b0_r));
+                mcs_vector_low_valid_r <= 1'b0;
+            end
+        end
+    end
+    wire mcs_shadow_write_w = mcs_main_write_w &&
+        (a2bus_if.addr[15:5] == 11'h018);
+
     // Synthesize no bridge at all in normal GS mode.
     // The document/golden IIgs Sound GLU remains in sole control.
     generate
@@ -2216,6 +2245,7 @@ wire [7:0] doc_128k_status_w;
                 .HYBRID_VOICE_ENABLE(MB_HYBRID_VOICE_ENABLE),
                 .EXTERNAL_INSTRUMENT_ENABLE(1'b1),
                 .A2_INSTRUMENT_ENABLE(1'b1),
+                .MCS_RAM_SNOOP_ENABLE(1'b1),
                 .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
@@ -2229,6 +2259,10 @@ wire [7:0] doc_128k_status_w;
                 .instrument_desc_i(instrument_desc_w),
                 .phi_tick_i(a2bus_if.phi1_negedge),
 
+                .mcs_driver_i(mcs_driver_r),
+                .mcs_shadow_wr_i(mcs_shadow_write_w),
+                .mcs_shadow_addr_i(a2bus_if.addr[4:0]),
+                .mcs_shadow_data_i(a2bus_if.data),
                 .ay_l_wr_i(mb_ay_l_wr_w),
                 .ay_l_reg_i(mb_ay_l_reg_w),
                 .ay_l_data_i(mb_ay_l_data_w),
