@@ -34,6 +34,7 @@ module mb_doc_bridge #(
     parameter bit MCS_RAM_SNOOP_ENABLE = 1'b0,
     // Fixed-volume looping voices must outlive the articulation envelope.
     parameter logic [7:0] FIXED_SUSTAIN_FLOOR = 8'd0,
+    parameter bit BASS_SUSTAIN_ENABLE = 1'b0,
     // Optional build-time native override (L A/B/C, R A/B/C).
     parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -95,7 +96,11 @@ module mb_doc_bridge #(
     // The FPGA still keeps the YM cores running in parallel.
     output logic        fx_ay_l_o,
     output logic        fx_ay_r_o,
-    output logic [5:0]  fx_voice_mask_o
+    output logic [5:0]  fx_voice_mask_o,
+    output wire [1:0] diag_ram_attack_o, // bit 0 left, bit 1 right
+    output wire [3:0] diag_hidden_count_o, // two-bit count per stereo side
+    output wire [1:0] diag_restart_request_o,
+    output wire [1:0] diag_restart_delay_o
 );
     typedef enum logic [3:0] {
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
@@ -210,7 +215,15 @@ module mb_doc_bridge #(
     wire fixed_loop_floor_w = PIANO_ENVELOPE_ENABLE &&
         !voice_amp_r[4] && !voice_ind_w &&
         (!external_instrument_i || (a2_bank_w && voice_half_loop_r));
-    wire [7:0] piano_floor_w = fixed_loop_floor_w ? FIXED_SUSTAIN_FLOOR : 8'd0;
+    // AY period = 1022727/(16*f). Keep existing floor above ~184 Hz,
+    // step through lower midrange, reach 128 below ~150 Hz. No multiplier.
+    wire [7:0] bass_floor_w =
+        voice_period_r >= 12'd427 ? 8'd128 :
+        voice_period_r >= 12'd400 ? 8'd112 :
+        voice_period_r >= 12'd374 ? 8'd96 :
+        voice_period_r >= 12'd347 ? 8'd80 : FIXED_SUSTAIN_FLOOR;
+    wire [7:0] piano_floor_w = !fixed_loop_floor_w ? 8'd0 :
+        (BASS_SUSTAIN_ENABLE ? bass_floor_w : FIXED_SUSTAIN_FLOOR);
     wire [11:0] ind_elapsed_w = voice_now_r - ind_start_r[voice_r];
     wire ind_finished_w = ind_done_r[voice_r] || (ind_elapsed_w >= 12'd1984);
     wire [4:0] ind_level_w = ind_finished_w ? 5'd0 :
@@ -615,6 +628,7 @@ module mb_doc_bridge #(
             (3'b001 << selected_channel_w) : 3'b000;
         wire [2:0] native_attack_w;
         wire [2:0] mcs_confirmed_w;
+        wire [2:0] mcs_ram_attack_w;
         genvar nv;
         for (nv=0; nv<3; nv=nv+1) begin : gen_native_attack
             wire [7:0] old_amp_w = ay_regs[pub_chip][8+nv];
@@ -646,6 +660,9 @@ module mb_doc_bridge #(
                     pub_next_reg_r[pub_chip] == chip_reg_w &&
                     old_amp_w == 8'h0A && chip_data_w == 8'h0A;
                 assign mcs_confirmed_w[nv] = matched_r && mcs_driver_i;
+                assign mcs_ram_attack_w[nv] = reset_n_i && chip_reset_n_w &&
+                    sampled_retrigger_w && mcs_driver_i && shadow_write_w &&
+                    zero_seen_r && mcs_shadow_data_i == 8'h0A;
                 always_ff @(posedge clk_i) begin
                     if (!reset_n_i || !chip_reset_n_w || !sampled_retrigger_w ||
                         !mcs_driver_i) begin
@@ -669,8 +686,23 @@ module mb_doc_bridge #(
                 end
             end else begin : gen_no_mcs_shadow
                 assign mcs_confirmed_w[nv] = 1'b0;
+                assign mcs_ram_attack_w[nv] = 1'b0;
             end
         end
+        assign diag_ram_attack_o[pub_chip] = |mcs_ram_attack_w;
+        assign diag_hidden_count_o[2*pub_chip+:2] =
+            (reset_n_i && chip_reset_n_w && sampled_retrigger_w &&
+             native_publish_w && chip_wr_w && chip_reg_w == 4'd14 &&
+             pub_next_reg_r[pub_chip] == 4'd14) ?
+                ({1'b0,mcs_confirmed_w[0]} + {1'b0,mcs_confirmed_w[1]} +
+                 {1'b0,mcs_confirmed_w[2]}) : 2'd0;
+        // Count a new bridge request once, not every pass through a pending
+        // de-click fade. Actual accepted DOC HALT->RUN is counted separately.
+        wire diag_request_w = reset_n_i && state_r == DIVIDE &&
+            division_count_r == 5'd16 && note_restart_raw_r &&
+            !declick_pending_r[voice_r] && selected_chip_w == (pub_chip != 0);
+        assign diag_restart_request_o[pub_chip] = diag_request_w;
+        assign diag_restart_delay_o[pub_chip] = diag_request_w && declick_hold_w;
         always_ff @(posedge clk_i) begin
             if (!reset_n_i || !chip_reset_n_w || !sampled_retrigger_w) begin
                 native_attack_pending_r[pub_chip] <= 3'b000;
