@@ -257,6 +257,7 @@ output [7:0] debug_halt_wtp_o,
 output [7:0] debug_halt_rts_o,
 output [7:0] debug_swap_ca_o,
 
+output logic [1:0] debug_mb_run_o, // accepted HALT->RUN, bit0 left
 output [7:0] debug_host_ctrl_osc_o,
 output [7:0] debug_host_ctrl_data_o,
 output [7:0] debug_internal_ctrl_event_o,
@@ -1306,6 +1307,7 @@ end
 
     always_ff @(posedge clk_i) begin
         if (!reset_n_i) begin
+            debug_mb_run_o <= 2'b00;
             osc_state_r <= OSC_IDLE;
             wave_address_o <= '0;
             wave_bank_o <= 1'b0;
@@ -1447,6 +1449,7 @@ debug_mix_clip_r <= 8'h00;
             ram_rts_osc_r <= curr_osc_r;
             ram_acc_osc_r <= curr_osc_r;
 
+            debug_mb_run_o <= 2'b00;
             // Default all target write enables to 0
             ram_fl_we_r <= 1'b0;
             ram_fh_we_r <= 1'b0;
@@ -1589,6 +1592,8 @@ debug_mix_clip_r <= 8'h00;
                         // HALT changes from 1 to 0.
                         if (previous_halt_w &&
                             !host_data_r[0]) begin
+                            if (ENABLE_MB_HALF_LOOP && host_addr_r[4:0] < 5'd8)
+                                debug_mb_run_o <= host_data_r[4] ? 2'b01 : 2'b10;
 
                             ram_acc_osc_r <=
                                 host_addr_r[4:0];
