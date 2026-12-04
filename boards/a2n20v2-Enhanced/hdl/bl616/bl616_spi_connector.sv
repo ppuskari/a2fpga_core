@@ -53,6 +53,9 @@ module bl616_spi_connector #(
     output wire        instrument_a2_o,
     input wire [3:0]   instrument_zone_i,
     output reg [63:0] instrument_desc_o,
+    input wire [159:0] retrigger_counts_i,
+    input wire [1:0] retrigger_status_i,
+    output wire retrigger_clear_o,
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -461,6 +464,25 @@ module bl616_spi_connector #(
     // Exact eight-byte aperture, not an alias of the 256-byte local RAM.
     wire inst_aperture_wr = mem_wr_addr[23:3] == 21'h100040;
     wire inst_aperture_rd = mem_rd_addr[23:3] == 21'h100040;
+    // Transparent A2 diagnostics: SPACE0 $800400..$80041F.
+    // Write +4: A5 snapshots all counts; 5A clears live and snapshot.
+    // Read +0..3 RTD1; +4 status, +8..27 L then R, five LE16 counts.
+    wire rt_aperture_wr = mem_wr_addr[23:5] == 19'h40020;
+    wire rt_aperture_rd = mem_rd_addr[23:5] == 19'h40020;
+    wire rt_command_w = mem_wr_en && mem_space == 3'd0 &&
+        rt_aperture_wr && mem_wr_addr[4:0] == 5'd4;
+    assign retrigger_clear_o = rt_command_w && mem_wr_data == 8'h5A;
+    reg [159:0] rt_snapshot_r;
+    reg [1:0] rt_status_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n || retrigger_clear_o) begin
+            rt_snapshot_r <= 160'd0;
+            rt_status_r <= 2'd0;
+        end else if (rt_command_w && mem_wr_data == 8'hA5) begin
+            rt_snapshot_r <= retrigger_counts_i;
+            rt_status_r <= retrigger_status_i;
+        end
+    end
     reg [1:0] instrument_bank_r;
     reg instrument_a2_r;
     assign instrument_bank_o = instrument_bank_r;
@@ -502,7 +524,7 @@ module bl616_spi_connector #(
         end
     end
     always @(posedge clk) begin
-        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr)
+        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr && !rt_aperture_wr)
             local_mem[mem_wr_addr[7:0]] <= mem_wr_data;
     end
 
@@ -514,7 +536,20 @@ module bl616_spi_connector #(
             local_rd_valid_q <= 1'b0;
             if (mem_rd_req && (mem_rd_space == 3'd0) &&
                 !sd_burst_aperture_rd) begin
-                if (inst_aperture_rd) begin
+                if (rt_aperture_rd) begin
+                    case (mem_rd_addr[4:0])
+                        5'd0: local_rd_data_q <= 8'h52; // R
+                        5'd1: local_rd_data_q <= 8'h54; // T
+                        5'd2: local_rd_data_q <= 8'h44; // D
+                        5'd3: local_rd_data_q <= 8'h31; // 1
+                        5'd4: local_rd_data_q <= {6'd0,rt_status_r};
+                        default: begin
+                            if (mem_rd_addr[4:0] >= 5'd8 && mem_rd_addr[4:0] < 5'd28)
+                                local_rd_data_q <= rt_snapshot_r[8*(mem_rd_addr[4:0]-5'd8)+:8];
+                            else local_rd_data_q <= 8'd0;
+                        end
+                    endcase
+                end else if (inst_aperture_rd) begin
                     case (mem_rd_addr[2:0])
                         3'd0: local_rd_data_q <= 8'h49; // I
                         3'd1: local_rd_data_q <= 8'h4E; // N
