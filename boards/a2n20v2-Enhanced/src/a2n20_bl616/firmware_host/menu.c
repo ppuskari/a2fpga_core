@@ -1428,6 +1428,74 @@ static void rt_diag_clear(int id)
     } else set_status("BUSY OR FPGA UNSUPPORTED");
     screen_refresh();
 }
+#define MB_TRACE_ADDR 0x800420u
+static bool mb_trace_header(uint8_t h[8])
+{
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR,h,8);
+    return memcmp(h,"MBT1",4)==0 && h[7]==2;
+}
+static void mb_trace_arm(int id)
+{
+    (void)id;
+    uint8_t h[8], cmd=0xa5;
+    if (!instrument_bank_busy() && mb_trace_header(h)) {
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+4u,&cmd,1);
+        set_status("TRACE ARMED - TAB THEN PLAY MUSIC");
+    } else set_status("BUSY OR TRACE FPGA REQUIRED");
+    screen_refresh();
+}
+static void mb_trace_freeze(int id)
+{
+    (void)id;
+    uint8_t h[8], cmd=0x5a;
+    if (mb_trace_header(h)) {
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+4u,&cmd,1);
+        set_status("TRACE FROZEN");
+    } else set_status("TRACE FPGA REQUIRED");
+    screen_refresh();
+}
+static void mb_trace_export(int id)
+{
+    (void)id;
+    uint8_t h[8], cmd=0x5a, index[2], block[128];
+    if (instrument_bank_busy() || disk_remount_pending() || !mb_trace_header(h)) {
+        set_status("BUSY OR TRACE FPGA REQUIRED"); screen_refresh(); return;
+    }
+    // Export is explicitly requested after playback; freeze before reading.
+    fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+4u,&cmd,1);
+    if (!mb_trace_header(h) || (h[4]&1u)) {
+        set_status("TRACE FREEZE FAILED"); screen_refresh(); return;
+    }
+    unsigned count=(unsigned)h[5]|((unsigned)h[6]<<8);
+    if (!count || count>1024u) {
+        set_status("NO VALID TRACE RECORDS"); screen_refresh(); return;
+    }
+    fs_req_t req={.op=FSOP_TRACE_OPEN};
+    if (disk_fs_request(&req)!=FR_OK) {
+        set_status("TRACE FILE CREATE FAILED"); screen_refresh(); return;
+    }
+    char name[20];
+    snprintf(name,sizeof(name),"%.19s",req.name);
+    req.op=FSOP_TRACE_WRITE; req.buf=h; req.len=8;
+    bool ok=disk_fs_request(&req)==FR_OK && req.out==8;
+    for (unsigned i=0; ok && i<count;) {
+        unsigned n=count-i;
+        if(n>16u)n=16u;
+        for (unsigned j=0;j<n;++j,++i) {
+            index[0]=(uint8_t)i; index[1]=(uint8_t)(i>>8);
+            fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+8u,index,2);
+            fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+16u,block+8u*j,8);
+        }
+        req.op=FSOP_TRACE_WRITE; req.buf=block; req.len=n*8u;
+        ok=disk_fs_request(&req)==FR_OK && req.out==req.len;
+    }
+    req.op=FSOP_TRACE_CLOSE;
+    if (disk_fs_request(&req)!=FR_OK)ok=false;
+    char status[40];
+    snprintf(status,sizeof(status),ok?"SAVED %s":"PARTIAL %s",name);
+    set_status(status);
+    screen_refresh();
+}
 static void rt_diag_build(void)
 {
     static const char *const labels[] = {
@@ -1465,6 +1533,17 @@ static void rt_diag_build(void)
     m->action=rt_diag_refresh;
     m=mi_add(MI_ACTION, "CLEAR ALL COUNTERS", "");
     m->action=rt_diag_clear;
+    uint8_t h[8];
+    if (mb_trace_header(h)) {
+        char count[13];
+        snprintf(count,sizeof(count),"%u/1024",(unsigned)h[5]|((unsigned)h[6]<<8));
+        mi_add(MI_INFO,"TRACE RECORDS",count);
+        mi_add(MI_INFO,"TRACE STATE",(h[4]&1u)?"ARMED":(h[4]&2u)?"FULL":(h[4]&8u)?"30S LIMIT":"FROZEN");
+        mi_add(MI_INFO,"TRACE COLLISION",(h[4]&4u)?"YES":"NO");
+        m=mi_add(MI_ACTION,"ARM NEW 30-SECOND TRACE",""); m->action=mb_trace_arm;
+        m=mi_add(MI_ACTION,"FREEZE TRACE",""); m->action=mb_trace_freeze;
+        m=mi_add(MI_ACTION,"SAVE TRACE TO STORAGE",""); m->action=mb_trace_export;
+    }
 }
 static const menu_screen_t SCR_RETRIGGER = { "NOTE RETRIGGER DIAG", rt_diag_build };
 static void rt_diag_enter(int id)
