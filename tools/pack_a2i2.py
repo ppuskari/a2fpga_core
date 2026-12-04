@@ -471,8 +471,8 @@ def main():
     if a.salamander:
         credits = CREDITS.replace("layer 8",f"layer {a.layer}")
         if a.stable_sustain: credits += "Stable sustain edition: recorded attack plus stationary harmonic fit and crossfade.\n"
-        if a.transparent_sustain: credits += "Transparent experiment: bass root harmonic floor (-12 dB relative to strongest upper partial) through F#3.\n"
         elif a.sustain: credits += "Sustain edition: phase-targeted resampling and half-table crossfade.\n"
+        if a.transparent_sustain: credits += "Transparent experiment: bass root harmonic floor (-12 dB relative to strongest upper partial) through F#3.\n"
         a.output.with_suffix(".license.txt").write_text(credits,encoding="utf-8")
     print(f"{a.output}: {len(result)} bytes, CRC32={zlib.crc32(result[16:]):08X}")
 
