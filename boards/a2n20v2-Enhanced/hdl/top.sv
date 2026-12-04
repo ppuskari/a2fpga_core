@@ -640,6 +640,9 @@ module top #(
     wire mcu_instrument_a2_w;
     wire [3:0] instrument_zone_w;
     wire [63:0] instrument_desc_w;
+    wire [159:0] mb_retrigger_counts_w;
+    wire [1:0] mb_retrigger_status_w;
+    wire mb_retrigger_clear_w;
     wire [1:0] audio_active_route_w;
 
     // MCU software MOD renderer: stereo PCM, SPI SPACE 6 -> HDMI ONLY.
@@ -874,6 +877,9 @@ module top #(
         .instrument_a2_o(mcu_instrument_a2_w),
         .instrument_zone_i(instrument_zone_w),
         .instrument_desc_o(instrument_desc_w),
+        .retrigger_counts_i(mb_retrigger_counts_w),
+        .retrigger_status_i(mb_retrigger_status_w),
+        .retrigger_clear_o(mb_retrigger_clear_w),
         .audio_active_route_i(audio_active_route_w),
         .cardrom_active_i(1'b0),        // CardROM excised
         .cardrom_release_o(),           // CardROM excised
@@ -970,6 +976,7 @@ module top #(
     assign mcu_instrument_bank_w = 2'd0;
     assign mcu_instrument_a2_w = 1'b0;
     assign instrument_desc_w = 64'd0;
+    assign mb_retrigger_clear_w = 1'b0;
     assign pcm_spi_wr_w = 1'b0;
     assign pcm_spi_rd_w = 1'b0;
     assign pcm_spi_wr_addr_w = 24'b0;
@@ -1747,6 +1754,7 @@ wire [7:0] doc_halt_event_w;
     wire [7:0] doc_halt_wtp_w;
     wire [7:0] doc_halt_rts_w;
     wire [7:0] doc_swap_ca_w;
+wire [1:0] doc_mb_run_w;
 wire [7:0] doc_host_ctrl_osc_w;
 wire [7:0] doc_host_ctrl_data_w;
 wire [7:0] doc_internal_ctrl_event_w;
@@ -1936,6 +1944,7 @@ wire [7:0] doc_128k_status_w;
         .debug_halt_rts_o(doc_halt_rts_w),
         .debug_swap_ca_o(doc_swap_ca_w),
 
+.debug_mb_run_o(doc_mb_run_w),
 .debug_host_ctrl_osc_o(
     doc_host_ctrl_osc_w
 ),
@@ -2231,6 +2240,34 @@ wire [7:0] doc_128k_status_w;
     wire mcs_shadow_write_w = mcs_main_write_w &&
         (a2bus_if.addr[15:5] == 11'h018);
 
+    wire [1:0] mb_diag_ram_w, mb_diag_request_w, mb_diag_delay_w;
+    wire [3:0] mb_diag_hidden_w;
+    assign mb_retrigger_status_w = {audio_enhanced_w,mcs_driver_r};
+    // Independent passive totals; snapshots are taken by the SPI connector.
+    // 16-bit modulo counts, clear immediately before each music test.
+    genvar ds;
+    generate for (ds=0; ds<2; ds=ds+1) begin : gen_retrigger_counts
+        reg [15:0] ram_count_r, hidden_count_r, request_count_r, run_count_r, delay_count_r;
+        always @(posedge clk_logic_w) begin
+            if (!device_reset_n_w || !system_reset_n_w || mb_retrigger_clear_w) begin
+                ram_count_r <= 16'd0;
+                hidden_count_r <= 16'd0;
+                request_count_r <= 16'd0;
+                run_count_r <= 16'd0;
+                delay_count_r <= 16'd0;
+            end else if (audio_enhanced_w) begin
+                if (mb_diag_ram_w[ds]) ram_count_r <= ram_count_r + 1'b1;
+                if (|mb_diag_hidden_w[2*ds+:2])
+                    hidden_count_r <= hidden_count_r + {14'd0,mb_diag_hidden_w[2*ds+:2]};
+                if (mb_diag_request_w[ds]) request_count_r <= request_count_r + 1'b1;
+                if (doc_mb_run_w[ds]) run_count_r <= run_count_r + 1'b1;
+                if (mb_diag_delay_w[ds]) delay_count_r <= delay_count_r + 1'b1;
+            end
+        end
+        assign mb_retrigger_counts_w[80*ds+:80] =
+            {delay_count_r,run_count_r,request_count_r,hidden_count_r,ram_count_r};
+    end endgenerate
+
     // Synthesize no bridge at all in normal GS mode.
     // The document/golden IIgs Sound GLU remains in sole control.
     generate
@@ -2247,6 +2284,7 @@ wire [7:0] doc_128k_status_w;
                 .A2_INSTRUMENT_ENABLE(1'b1),
                 .MCS_RAM_SNOOP_ENABLE(1'b1),
                 .FIXED_SUSTAIN_FLOOR(8'd64),
+                .BASS_SUSTAIN_ENABLE(1'b1),
                 .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
@@ -2288,7 +2326,11 @@ wire [7:0] doc_128k_status_w;
                 .active_voice_o(mb_active_voice_w),
                 .fx_ay_l_o(mb_fx_ay_l_w),
                 .fx_ay_r_o(mb_fx_ay_r_w),
-                .fx_voice_mask_o(mb_fx_voice_mask_w)
+                .fx_voice_mask_o(mb_fx_voice_mask_w),
+                .diag_ram_attack_o(mb_diag_ram_w),
+                .diag_hidden_count_o(mb_diag_hidden_w),
+                .diag_restart_request_o(mb_diag_request_w),
+                .diag_restart_delay_o(mb_diag_delay_w)
             );
         end else begin : gen_gs_audio_only
             assign instrument_zone_w = 4'd0;
@@ -2304,6 +2346,10 @@ wire [7:0] doc_128k_status_w;
             assign mb_fx_ay_l_w = 1'b0;
             assign mb_fx_ay_r_w = 1'b0;
             assign mb_fx_voice_mask_w = 6'b0;
+            assign mb_diag_ram_w = 2'b00;
+            assign mb_diag_hidden_w = 4'b0000;
+            assign mb_diag_request_w = 2'b00;
+            assign mb_diag_delay_w = 2'b00;
         end
     endgenerate
 
