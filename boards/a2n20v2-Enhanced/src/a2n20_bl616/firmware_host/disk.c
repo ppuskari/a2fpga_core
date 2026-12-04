@@ -1287,6 +1287,8 @@ static FIL                g_mod_fil;
 static bool               g_mod_fil_open;
 static FIL g_inst_fil;
 static bool g_inst_fil_open;
+static FIL g_trace_fil;
+static bool g_trace_fil_open;
 /* Dedicated jukebox enumerator, separate from FTP's g_fs_dir. */
 static DIR                g_mod_dir;
 static bool               g_mod_dir_open;
@@ -1384,6 +1386,31 @@ static void fs_service(void)
     UINT n = 0;
 
     switch (r->op) {
+    case FSOP_TRACE_OPEN:
+        if (g_trace_fil_open) {
+            f_close(&g_trace_fil);
+            g_trace_fil_open=false;
+        }
+        // Never overwrite existing traces or alias the FTP/MOD handles.
+        for (unsigned i=0; i<100; ++i) {
+            snprintf(r->name,sizeof(r->name),"MBTRACE%02u.BIN",i);
+            snprintf(full,sizeof(full),"0:/%s",r->name);
+            fr=f_open(&g_trace_fil,full,FA_WRITE|FA_CREATE_NEW);
+            if (fr!=FR_EXIST) break;
+        }
+        g_trace_fil_open=(fr==FR_OK);
+        break;
+    case FSOP_TRACE_WRITE:
+        fr=g_trace_fil_open ? f_write(&g_trace_fil,r->buf,r->len,&n)
+                           : FR_NOT_ENABLED;
+        r->out=n;
+        break;
+    case FSOP_TRACE_CLOSE:
+        if (g_trace_fil_open) {
+            fr=f_close(&g_trace_fil);
+            g_trace_fil_open=false;
+        }
+        break;
     case FSOP_INST_OPEN:
         if (g_inst_fil_open) {
             f_close(&g_inst_fil);
