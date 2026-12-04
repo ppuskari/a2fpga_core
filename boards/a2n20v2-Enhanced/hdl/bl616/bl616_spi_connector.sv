@@ -56,6 +56,9 @@ module bl616_spi_connector #(
     input wire [159:0] retrigger_counts_i,
     input wire [1:0] retrigger_status_i,
     output wire retrigger_clear_o,
+    input wire trace_valid_i,
+    input wire trace_collision_i,
+    input wire [47:0] trace_data_i,
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -483,6 +486,81 @@ module bl616_spi_connector #(
             rt_status_r <= retrigger_status_i;
         end
     end
+    // MBT1: SPACE0 $800420..$80043F. 1024 x 64-bit inferred BSRAM.
+    // +4 write A5 arm/clear, 5A freeze. +8/+9 write record index LE.
+    // +16..23 read selected record LE, only after freeze.
+    wire trace_ap_wr = mem_wr_addr[23:5] == 19'h40021;
+    wire trace_ap_rd = mem_rd_addr[23:5] == 19'h40021;
+    wire trace_reg_wr = mem_wr_en && mem_space == 3'd0 && trace_ap_wr;
+    wire trace_cmd_w = trace_reg_wr && mem_wr_addr[4:0] == 5'd4;
+    reg trace_armed_r, trace_full_r, trace_lost_r, trace_timeout_r, trace_started_r;
+    reg [10:0] trace_count_r;
+    reg [14:0] trace_div_r;
+    reg [15:0] trace_ticks_r;
+    reg [9:0] trace_index_r;
+    reg [63:0] trace_mem [0:1023];
+    reg [63:0] trace_word_r;
+    wire trace_write_w = rst_n && trace_armed_r && trace_valid_i &&
+        !trace_cmd_w && trace_count_r < 11'd1024 &&
+        trace_ticks_r < 16'd60000;
+    always @(posedge clk) begin
+        if (trace_write_w)
+            trace_mem[trace_count_r[9:0]] <= {trace_ticks_r,trace_data_i};
+        trace_word_r <= trace_mem[trace_index_r];
+    end
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            trace_index_r <= 10'd0;
+            trace_armed_r <= 1'b0;
+            trace_full_r <= 1'b0;
+            trace_lost_r <= 1'b0;
+            trace_timeout_r <= 1'b0;
+            trace_started_r <= 1'b0;
+            trace_count_r <= 11'd0;
+            trace_div_r <= 15'd0;
+            trace_ticks_r <= 16'd0;
+        end else begin
+            if (trace_reg_wr && mem_wr_addr[4:0] == 5'd8)
+                trace_index_r[7:0] <= mem_wr_data;
+            if (trace_reg_wr && mem_wr_addr[4:0] == 5'd9)
+                trace_index_r[9:8] <= mem_wr_data[1:0];
+            if (trace_cmd_w && mem_wr_data == 8'hA5) begin
+                trace_armed_r <= 1'b1;
+                trace_full_r <= 1'b0;
+                trace_lost_r <= 1'b0;
+                trace_timeout_r <= 1'b0;
+                trace_started_r <= 1'b0;
+                trace_count_r <= 11'd0;
+                trace_div_r <= 15'd0;
+                trace_ticks_r <= 16'd0;
+            end else if (trace_cmd_w && mem_wr_data == 8'h5A)
+                trace_armed_r <= 1'b0;
+            else if (trace_armed_r) begin
+                if (trace_collision_i && trace_valid_i)
+                    trace_lost_r <= 1'b1;
+                if (trace_write_w) begin
+                    trace_started_r <= 1'b1;
+                    trace_count_r <= trace_count_r + 1'b1;
+                    if (trace_count_r == 11'd1023) begin
+                        trace_full_r <= 1'b1;
+                        trace_armed_r <= 1'b0;
+                    end
+                end
+                // 54 MHz logic clock, one timestamp tick per 0.5 ms.
+                // Wait indefinitely for first event, then stop at 30 s.
+                if (trace_started_r) begin
+                    if (trace_div_r == 15'd26999) begin
+                        trace_div_r <= 15'd0;
+                        trace_ticks_r <= trace_ticks_r + 1'b1;
+                        if (trace_ticks_r == 16'd59999) begin
+                            trace_timeout_r <= 1'b1;
+                            trace_armed_r <= 1'b0;
+                        end
+                    end else trace_div_r <= trace_div_r + 1'b1;
+                end
+            end
+        end
+    end
     reg [1:0] instrument_bank_r;
     reg instrument_a2_r;
     assign instrument_bank_o = instrument_bank_r;
@@ -524,7 +602,7 @@ module bl616_spi_connector #(
         end
     end
     always @(posedge clk) begin
-        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr && !rt_aperture_wr)
+        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr && !rt_aperture_wr && !trace_ap_wr)
             local_mem[mem_wr_addr[7:0]] <= mem_wr_data;
     end
 
@@ -536,7 +614,25 @@ module bl616_spi_connector #(
             local_rd_valid_q <= 1'b0;
             if (mem_rd_req && (mem_rd_space == 3'd0) &&
                 !sd_burst_aperture_rd) begin
-                if (rt_aperture_rd) begin
+                if (trace_ap_rd) begin
+                    case (mem_rd_addr[4:0])
+                        5'd0: local_rd_data_q <= 8'h4D; // M
+                        5'd1: local_rd_data_q <= 8'h42; // B
+                        5'd2: local_rd_data_q <= 8'h54; // T
+                        5'd3: local_rd_data_q <= 8'h31; // 1
+                        5'd4: local_rd_data_q <= {3'd0,trace_started_r,trace_timeout_r,
+                            trace_lost_r,trace_full_r,trace_armed_r};
+                        5'd5: local_rd_data_q <= trace_count_r[7:0];
+                        5'd6: local_rd_data_q <= {5'd0,trace_count_r[10:8]};
+                        5'd7: local_rd_data_q <= 8'd2; // ticks per millisecond
+                        default: begin
+                            if (mem_rd_addr[4:3] == 2'b10 && !trace_armed_r &&
+                                {1'b0,trace_index_r} < trace_count_r)
+                                local_rd_data_q <= trace_word_r[8*mem_rd_addr[2:0]+:8];
+                            else local_rd_data_q <= 8'd0;
+                        end
+                    endcase
+                end else if (rt_aperture_rd) begin
                     case (mem_rd_addr[4:0])
                         5'd0: local_rd_data_q <= 8'h52; // R
                         5'd1: local_rd_data_q <= 8'h54; // T
