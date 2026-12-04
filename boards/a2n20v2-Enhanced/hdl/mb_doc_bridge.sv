@@ -32,6 +32,8 @@ module mb_doc_bridge #(
     parameter bit EXTERNAL_INSTRUMENT_ENABLE = 1'b0,
     parameter bit A2_INSTRUMENT_ENABLE = 1'b0,
     parameter bit MCS_RAM_SNOOP_ENABLE = 1'b0,
+    // Fixed-volume looping voices must outlive the articulation envelope.
+    parameter logic [7:0] FIXED_SUSTAIN_FLOOR = 8'd0,
     // Optional build-time native override (L A/B/C, R A/B/C).
     parameter logic [5:0] HYBRID_FORCE_AY_MASK = 6'b0,
     // M6.4 low-resource, per-voice DOC volume ramps. Default off to
@@ -203,6 +205,12 @@ module mb_doc_bridge #(
             ((a == 8'h90) || (a == 8'hB0));
     endfunction
     wire voice_ind_w = independent_amp(voice_amp_r);
+    // Preserve one-shot banks, explicit note tokens and hardware YM envelopes.
+    // The floor affects the envelope multiplier, not the requested AY level.
+    wire fixed_loop_floor_w = PIANO_ENVELOPE_ENABLE &&
+        !voice_amp_r[4] && !voice_ind_w &&
+        (!external_instrument_i || (a2_bank_w && voice_half_loop_r));
+    wire [7:0] piano_floor_w = fixed_loop_floor_w ? FIXED_SUSTAIN_FLOOR : 8'd0;
     wire [11:0] ind_elapsed_w = voice_now_r - ind_start_r[voice_r];
     wire ind_finished_w = ind_done_r[voice_r] || (ind_elapsed_w >= 12'd1984);
     wire [4:0] ind_level_w = ind_finished_w ? 5'd0 :
@@ -952,8 +960,10 @@ module mb_doc_bridge #(
                             end else if (!voice_amp_r[4] && PIANO_ENVELOPE_ENABLE) begin
                                 if (piano_tick_r[voice_r] == ((a2_bank_w && voice_half_loop_r) ? 5'd31 : 5'd15)) begin
                                     piano_tick_r[voice_r] <= 5'd0;
-                                    if (piano_env_r[voice_r] != 8'd0)
+                                    if (piano_env_r[voice_r] > piano_floor_w)
                                         piano_env_r[voice_r] <= piano_env_r[voice_r] - 1'b1;
+                                    else if (piano_env_r[voice_r] < piano_floor_w)
+                                        piano_env_r[voice_r] <= piano_floor_w;
                                 end else piano_tick_r[voice_r] <= piano_tick_r[voice_r]+1'b1;
                             end
                         end
@@ -978,7 +988,8 @@ module mb_doc_bridge #(
                                 (voice_amp_r[4] ? voice_env_level_r :
                                  {voice_amp_r[3:0],voice_amp_r[3]}));
                         voice_level_decay_r <= note_restart_r ? 8'hFF :
-                                               piano_env_r[voice_r];
+                            ((piano_env_r[voice_r] < piano_floor_w) ?
+                                piano_floor_w : piano_env_r[voice_r]);
                         voice_level_direct_r <= voice_amp_r[4] ||
                                                 !PIANO_ENVELOPE_ENABLE;
                         voice_level_active_r <= selected_note_active_w;
