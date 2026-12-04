@@ -2246,6 +2246,7 @@ wire [7:0] doc_128k_status_w;
                 .EXTERNAL_INSTRUMENT_ENABLE(1'b1),
                 .A2_INSTRUMENT_ENABLE(1'b1),
                 .MCS_RAM_SNOOP_ENABLE(1'b1),
+                .FIXED_SUSTAIN_FLOOR(8'd64),
                 .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
