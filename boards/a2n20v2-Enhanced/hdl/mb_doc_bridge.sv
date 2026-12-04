@@ -366,7 +366,8 @@ module mb_doc_bridge #(
     wire trace_pending_w = declick_pending_r[voice_r];
     wire trace_changed_w = (selected_note_active_w || prev_active_r[voice_r]) &&
         (voice_period_r != prev_period_r[voice_r] ||
-         voice_amp_r[3:0] != prev_amp_r[voice_r] ||
+         (voice_ind_w ? {3'b000,voice_amp_r[5]} :
+          (voice_amp_r[4] ? 4'd0 : voice_amp_r[3:0])) != prev_amp_r[voice_r] ||
          selected_note_active_w != prev_active_r[voice_r] ||
          voice_ind_w != prev_ind_r[voice_r]);
     assign trace_voice_valid_o = reset_n_i && state_r == DIVIDE &&
