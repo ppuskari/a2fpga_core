@@ -1457,7 +1457,7 @@ static void rt_diag_build(void)
         unsigned l=(unsigned)data[j] | ((unsigned)data[j+1]<<8);
         unsigned r=(unsigned)data[j+10] | ((unsigned)data[j+11]<<8);
         char value[24];
-        snprintf(value, sizeof(value), "%u / %u", l, r);
+        snprintf(value, sizeof(value), "%u/%u", l, r);
         mi_add(MI_INFO, labels[i], value);
     }
     mi_add(MI_INFO, "16-BIT COUNTS WRAP AT 65536", "");
