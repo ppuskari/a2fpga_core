@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2')
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
