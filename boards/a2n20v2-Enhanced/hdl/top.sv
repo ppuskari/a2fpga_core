@@ -643,6 +643,8 @@ module top #(
     wire [159:0] mb_retrigger_counts_w;
     wire [1:0] mb_retrigger_status_w;
     wire mb_retrigger_clear_w;
+    wire mb_trace_valid_w, mb_trace_collision_w;
+    wire [47:0] mb_trace_data_w;
     wire [1:0] audio_active_route_w;
 
     // MCU software MOD renderer: stereo PCM, SPI SPACE 6 -> HDMI ONLY.
@@ -880,6 +882,9 @@ module top #(
         .retrigger_counts_i(mb_retrigger_counts_w),
         .retrigger_status_i(mb_retrigger_status_w),
         .retrigger_clear_o(mb_retrigger_clear_w),
+        .trace_valid_i(mb_trace_valid_w),
+        .trace_collision_i(mb_trace_collision_w),
+        .trace_data_i(mb_trace_data_w),
         .audio_active_route_i(audio_active_route_w),
         .cardrom_active_i(1'b0),        // CardROM excised
         .cardrom_release_o(),           // CardROM excised
@@ -2242,6 +2247,56 @@ wire [7:0] doc_128k_status_w;
 
     wire [1:0] mb_diag_ram_w, mb_diag_request_w, mb_diag_delay_w;
     wire [3:0] mb_diag_hidden_w;
+    wire [5:0] mb_trace_hidden_w;
+    wire mb_trace_voice_valid_w;
+    wire [47:0] mb_trace_voice_data_w;
+    // Tap captured bus writes before the main-RAM bank filters. The bus
+    // capture strobe itself is still M2SEL-qualified; this is not a new
+    // electrical tap and cannot observe a write absent from that strobe.
+    wire trace_shadow_addr_w = (a2bus_if.addr[15:5] == 11'h018) &&
+        (a2bus_if.addr[3:0] >= 4'd8 && a2bus_if.addr[3:0] <= 4'd10);
+    wire trace_vector_addr_w = a2bus_if.addr == 16'h03FE ||
+        a2bus_if.addr == 16'h03FF;
+    wire trace_ram_w = a2bus_if.data_in_strobe && !a2bus_if.rw_n &&
+        (trace_vector_addr_w || (trace_shadow_addr_w &&
+        (a2bus_if.data == 8'h00 || a2bus_if.data == 8'h0A)));
+    wire trace_run_w = |doc_mb_run_w;
+    wire trace_hidden_w = |mb_trace_hidden_w;
+    wire [2:0] trace_ram_voice_w = a2bus_if.addr[4] ?
+        (3'd3 + {1'b0,a2bus_if.addr[1:0]}) :
+        {1'b0,a2bus_if.addr[1:0]};
+    // Register observation before the trace RAM. Priority is explicit and
+    // collisions are sticky in the capture header, never affect audio.
+    reg trace_valid_r, trace_collision_r;
+    reg [47:0] trace_data_r;
+    always @(posedge clk_logic_w) begin
+        if (!device_reset_n_w || !system_reset_n_w) begin
+            trace_valid_r <= 1'b0;
+            trace_collision_r <= 1'b0;
+            trace_data_r <= 48'd0;
+        end else begin
+            trace_valid_r <= audio_enhanced_w &&
+                (trace_run_w || mb_trace_voice_valid_w || trace_hidden_w || trace_ram_w);
+            trace_collision_r <= (trace_run_w && (mb_trace_voice_valid_w || trace_hidden_w || trace_ram_w)) ||
+                (mb_trace_voice_valid_w && (trace_hidden_w || trace_ram_w)) ||
+                (trace_hidden_w && trace_ram_w);
+            if (trace_run_w)
+                trace_data_r <= {4'd2,3'd7,doc_host_ctrl_osc_w[2:0],
+                    12'd0,doc_host_ctrl_data_w,18'd0};
+            else if (mb_trace_voice_valid_w)
+                trace_data_r <= mb_trace_voice_data_w;
+            else if (trace_hidden_w)
+                trace_data_r <= {4'd5,38'd0,mb_trace_hidden_w};
+            else if (trace_ram_w)
+                trace_data_r <= {(trace_vector_addr_w ? 4'd4 : 4'd3),
+                    (trace_vector_addr_w ? 3'd7 : trace_ram_voice_w),3'd7,
+                    a2bus_if.addr[11:0],a2bus_if.data,14'd0,
+                    mcs_driver_r,a2mem_if.RAMWRT,a2bus_if.m2b0,mcs_main_write_w};
+        end
+    end
+    assign mb_trace_valid_w = trace_valid_r;
+    assign mb_trace_collision_w = trace_collision_r;
+    assign mb_trace_data_w = trace_data_r;
     assign mb_retrigger_status_w = {audio_enhanced_w,mcs_driver_r};
     // Independent passive totals; snapshots are taken by the SPI connector.
     // 16-bit modulo counts, clear immediately before each music test.
@@ -2330,7 +2385,10 @@ wire [7:0] doc_128k_status_w;
                 .diag_ram_attack_o(mb_diag_ram_w),
                 .diag_hidden_count_o(mb_diag_hidden_w),
                 .diag_restart_request_o(mb_diag_request_w),
-                .diag_restart_delay_o(mb_diag_delay_w)
+                .diag_restart_delay_o(mb_diag_delay_w),
+                .trace_hidden_o(mb_trace_hidden_w),
+                .trace_voice_valid_o(mb_trace_voice_valid_w),
+                .trace_voice_data_o(mb_trace_voice_data_w)
             );
         end else begin : gen_gs_audio_only
             assign instrument_zone_w = 4'd0;
@@ -2350,6 +2408,9 @@ wire [7:0] doc_128k_status_w;
             assign mb_diag_hidden_w = 4'b0000;
             assign mb_diag_request_w = 2'b00;
             assign mb_diag_delay_w = 2'b00;
+            assign mb_trace_hidden_w = 6'd0;
+            assign mb_trace_voice_valid_w = 1'b0;
+            assign mb_trace_voice_data_w = 48'd0;
         end
     endgenerate
 
