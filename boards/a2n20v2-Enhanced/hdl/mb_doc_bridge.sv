@@ -100,7 +100,10 @@ module mb_doc_bridge #(
     output wire [1:0] diag_ram_attack_o, // bit 0 left, bit 1 right
     output wire [3:0] diag_hidden_count_o, // two-bit count per stereo side
     output wire [1:0] diag_restart_request_o,
-    output wire [1:0] diag_restart_delay_o
+    output wire [1:0] diag_restart_delay_o,
+    output wire [5:0] trace_hidden_o,
+    output wire trace_voice_valid_o,
+    output wire [47:0] trace_voice_data_o
 );
     typedef enum logic [3:0] {
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
@@ -357,6 +360,31 @@ module mb_doc_bridge #(
     wire note_restart_effective_w = note_restart_raw_r ||
         (DECLICK_ENABLE && declick_pending_r[voice_r] &&
          selected_note_active_w);
+
+    // Passive trace at the existing articulation decision edge. Report a
+    // pending fade once on entry and once on resolution, not every scan.
+    wire trace_pending_w = declick_pending_r[voice_r];
+    wire trace_changed_w = (selected_note_active_w || prev_active_r[voice_r]) &&
+        (voice_period_r != prev_period_r[voice_r] ||
+         voice_amp_r[3:0] != prev_amp_r[voice_r] ||
+         selected_note_active_w != prev_active_r[voice_r] ||
+         voice_ind_w != prev_ind_r[voice_r]);
+    assign trace_voice_valid_o = reset_n_i && state_r == DIVIDE &&
+        division_count_r == 5'd16 &&
+        ((!trace_pending_w && (trace_changed_w || note_restart_raw_r ||
+                              voice_native_attack_r)) ||
+         (trace_pending_w && !declick_hold_w));
+    // {kind, logical voice, target physical oscillator, period, amplitude,
+    //  zone[3:0], driver, FX, independent, zone-change, pitch-step,
+    //  amp-attack, native-event, tail-swap, pending, hold, effective,
+    //  raw-restart, previous-active, active}.
+    assign trace_voice_data_o = {4'd1,voice_r,
+        (tail_swap_w ? tail_osc_r[selected_chip_w] : physical_voice_w),
+        voice_period_r,voice_amp_r,selected_zone_w,mcs_driver_i,voice_fx_r,
+        voice_ind_w,(selected_zone_w != prev_zone_r[voice_r]),note_step_w,
+        amp_attack_w,voice_native_attack_r,tail_swap_w,trace_pending_w,
+        declick_hold_w,note_restart_effective_w,note_restart_raw_r,
+        prev_active_r[voice_r],selected_note_active_w};
 
     function automatic logic [7:0] declick_slew(
         input logic [7:0] current_volume,
@@ -689,6 +717,10 @@ module mb_doc_bridge #(
                 assign mcs_ram_attack_w[nv] = 1'b0;
             end
         end
+        assign trace_hidden_o[3*pub_chip+:3] =
+            (reset_n_i && chip_reset_n_w && sampled_retrigger_w &&
+             native_publish_w && chip_wr_w && chip_reg_w == 4'd14 &&
+             pub_next_reg_r[pub_chip] == 4'd14) ? mcs_confirmed_w : 3'b000;
         assign diag_ram_attack_o[pub_chip] = |mcs_ram_attack_w;
         assign diag_hidden_count_o[2*pub_chip+:2] =
             (reset_n_i && chip_reset_n_w && sampled_retrigger_w &&
