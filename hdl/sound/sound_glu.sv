@@ -82,6 +82,7 @@ output [7:0] debug_halt_event_o,
     output [7:0] debug_halt_rts_o,
 output [7:0] debug_swap_ca_o,
 
+output [1:0] debug_mb_run_o,
 output [7:0] debug_host_ctrl_osc_o,
 output [7:0] debug_host_ctrl_data_o,
 output [7:0] debug_internal_ctrl_event_o,
@@ -834,6 +835,8 @@ assign debug_internal_ctrl_data_o =
     wire [7:0] doc_host_addr_w = mb_owner_w ? mb_doc_addr_i : doc_addr_r;
     wire [7:0] doc_host_data_w = mb_owner_w ? mb_doc_data_i : a2bus_if.data;
 
+    wire [1:0] doc_mb_run_w;
+    assign debug_mb_run_o = mb_owner_w ? doc_mb_run_w : 2'b00;
     doc5503 #(
         .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK)
     ) doc5503 (
@@ -880,6 +883,7 @@ assign debug_internal_ctrl_data_o =
 .debug_halt_rts_o(debug_halt_rts_w),
 .debug_swap_ca_o(debug_swap_ca_w),
 
+.debug_mb_run_o(doc_mb_run_w),
 .debug_host_ctrl_osc_o(
     debug_host_ctrl_osc_w
 ),
