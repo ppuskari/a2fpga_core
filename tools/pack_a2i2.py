@@ -307,7 +307,12 @@ def stable_self_test():
     assert new_spec[cycles] >= .249999*new_spec[2*cycles]
     assert np.array_equal(old[:half//2], new[:half//2])
     assert np.isclose(np.mean(old[half:]**2), np.mean(new[half:]**2), rtol=1e-8)
-    print("Bass balance self-test passed (synthetic weak-root input)")
+    stronger = stable_sustain_wave(x, rate, half, cycles, .5)
+    stronger_spec = np.abs(np.fft.rfft(stronger[half:]))
+    assert stronger_spec[cycles] >= .499999*stronger_spec[2*cycles]
+    assert np.array_equal(old[:half//2], stronger[:half//2])
+    assert np.isclose(np.mean(old[half:]**2), np.mean(stronger[half:]**2), rtol=1e-8)
+    print("Bass balance self-test passed (synthetic weak-root input, ratios .25 and .5)")
     print("Stable sustain self-test passed (synthetic beating inputs)")
 
 def audit_bank(path, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
@@ -418,6 +423,7 @@ def main():
     p.add_argument("--stable-sustain",action="store_true",help="Pitch-locked harmonic sustain, same flag 2 FPGA format")
     p.add_argument("--stable-self-test",action="store_true",help="Run synthetic audio loop tests (numpy required)")
     p.add_argument("--transparent-sustain",action="store_true",help="Stable sustain with optional bass fundamental restoration through F#3")
+    p.add_argument("--bass-root-ratio",type=float,default=.5,help="Transparent bass root / strongest upper harmonic (0..1; .25 reproduces A1)")
     p.add_argument("--audit-bank",type=pathlib.Path,help="Inspect existing A2I2 half-loop root energy and nominal pitch mapping")
     p.add_argument("--download",action="store_true",help="fetch only the selected original FLACs")
     p.add_argument("--layer",type=int,default=8,choices=range(1,17))
@@ -429,6 +435,7 @@ def main():
     if a.self_test: self_test(); return
     if a.stable_self_test: stable_self_test(); return
     if a.audit_bank: audit_bank(a.audit_bank,a.ay_hz,a.doc_frame); return
+    if not 0 <= a.bass_root_ratio <= 1: p.error('--bass-root-ratio must be 0..1')
     if a.transparent_sustain: a.stable_sustain = True
     if a.stable_sustain: a.sustain = True
     if not a.output or not (a.salamander or a.manifest or a.diagnostic):
@@ -460,7 +467,7 @@ def main():
                 converter = convert_stable_sustain if a.stable_sustain else convert_sustain
                 kwargs = {}
                 if a.transparent_sustain and z["midi"] <= 54:
-                    kwargs["fundamental_ratio"] = .25
+                    kwargs["fundamental_ratio"] = a.bass_root_ratio
                 z["pcm"], z["rate"] = converter(z["file"],int(z["rate"]),int(z["size"]),hz(z["midi"]),z["gain"],**kwargs)
                 z["one_shot"] = 2  # descriptor flag: attack then second-half loop
             else:
@@ -472,7 +479,7 @@ def main():
         credits = CREDITS.replace("layer 8",f"layer {a.layer}")
         if a.stable_sustain: credits += "Stable sustain edition: recorded attack plus stationary harmonic fit and crossfade.\n"
         elif a.sustain: credits += "Sustain edition: phase-targeted resampling and half-table crossfade.\n"
-        if a.transparent_sustain: credits += "Transparent experiment: bass root harmonic floor (-12 dB relative to strongest upper partial) through F#3.\n"
+        if a.transparent_sustain: credits += f"Transparent experiment: bass root harmonic ratio floor {a.bass_root_ratio:g} relative to strongest upper partial through F#3.\n"
         a.output.with_suffix(".license.txt").write_text(credits,encoding="utf-8")
     print(f"{a.output}: {len(result)} bytes, CRC32={zlib.crc32(result[16:]):08X}")
 
