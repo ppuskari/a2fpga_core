@@ -1404,6 +1404,74 @@ static void instrument_builtin(int id)
     set_status(ok ? "BUILT-IN PIANO RESTORED" : "RESTORE FAILED - CHECK AUDIO MODE");
     screen_refresh();
 }
+/* Read only on explicit screen open/refresh, never in the audio polling loop.
+ * Probe signature before issuing any writes so older FPGA local RAM is safe. */
+#define RT_DIAG_ADDR 0x800400u
+static bool rt_diag_supported(void)
+{
+    uint8_t sig[4];
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL, RT_DIAG_ADDR, sig, sizeof(sig));
+    return memcmp(sig, "RTD1", 4) == 0;
+}
+static void rt_diag_refresh(int id)
+{
+    (void)id;
+    screen_refresh();
+}
+static void rt_diag_clear(int id)
+{
+    (void)id;
+    if (!instrument_bank_busy() && rt_diag_supported()) {
+        uint8_t cmd = 0x5a;
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL, RT_DIAG_ADDR+4u, &cmd, 1);
+        set_status("RETRIGGER COUNTERS CLEARED");
+    } else set_status("BUSY OR FPGA UNSUPPORTED");
+    screen_refresh();
+}
+static void rt_diag_build(void)
+{
+    static const char *const labels[] = {
+        "RAM 0->10", "HIDDEN CONFIRMED", "BRIDGE REQUESTS",
+        "DOC HALT->RUN", "DEC LICK DELAYED"
+    };
+    if (instrument_bank_busy()) {
+        mi_add(MI_INFO, "INSTRUMENT LOAD BUSY", "");
+        return;
+    }
+    if (!rt_diag_supported()) {
+        mi_add(MI_INFO, "TRANSPARENT A2 FPGA REQUIRED", "");
+        return;
+    }
+    uint8_t cmd = 0xa5, data[28];
+    fpga_spi_xfer_write(FPGA_SPACE_LOCAL, RT_DIAG_ADDR+4u, &cmd, 1);
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL, RT_DIAG_ADDR, data, sizeof(data));
+    if (memcmp(data, "RTD1", 4) != 0) {
+        mi_add(MI_INFO, "DIAGNOSTIC READ FAILED", "");
+        return;
+    }
+    mi_add(MI_INFO, "ENHANCED ACTIVE", (data[4]&2u) ? "YES" : "NO");
+    mi_add(MI_INFO, "MCS IRQ MATCH", (data[4]&1u) ? "YES" : "NO");
+    mi_add(MI_INFO, "COUNTER", "LEFT / RIGHT");
+    for (unsigned i=0; i<5; ++i) {
+        unsigned j=8u+2u*i;
+        unsigned l=(unsigned)data[j] | ((unsigned)data[j+1]<<8);
+        unsigned r=(unsigned)data[j+10] | ((unsigned)data[j+11]<<8);
+        char value[24];
+        snprintf(value, sizeof(value), "%u / %u", l, r);
+        mi_add(MI_INFO, labels[i], value);
+    }
+    mi_add(MI_INFO, "16-BIT COUNTS WRAP AT 65536", "");
+    menu_item_t *m=mi_add(MI_ACTION, "REFRESH SNAPSHOT", "");
+    m->action=rt_diag_refresh;
+    m=mi_add(MI_ACTION, "CLEAR ALL COUNTERS", "");
+    m->action=rt_diag_clear;
+}
+static const menu_screen_t SCR_RETRIGGER = { "NOTE RETRIGGER DIAG", rt_diag_build };
+static void rt_diag_enter(int id)
+{
+    (void)id;
+    screen_push(&SCR_RETRIGGER);
+}
 static void audio_build(void)
 {
     menu_item_t *m = mi_add(MI_CHOICE, "BOOT AUDIO MODE",
@@ -1453,6 +1521,8 @@ static void audio_build(void)
     m->action = instrument_pick;
     m = mi_add(MI_ACTION, "RESTORE BUILT-IN PIANO", "");
     m->action = instrument_builtin;
+    m = mi_add(MI_ACTION, "NOTE RETRIGGER DIAGNOSTICS", "");
+    m->action = rt_diag_enter;
     mi_add(MI_INFO, "STOP MUSIC BEFORE CHANGING INSTRUMENT", "");
 }
 static const menu_screen_t SCR_AUDIO = { "AUDIO CONFIG", audio_build };
