@@ -1432,18 +1432,21 @@ static void rt_diag_clear(int id)
 static bool mb_trace_header(uint8_t h[8])
 {
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR,h,8);
-    return memcmp(h,"MBT1",4)==0 && h[7]==2;
+    return (memcmp(h,"MBT1",4)==0 || memcmp(h,"MBT2",4)==0) && h[7]==2;
 }
-static void mb_trace_arm(int id)
+static void mb_trace_arm_mode(uint8_t cmd)
 {
-    (void)id;
-    uint8_t h[8], cmd=0xa5;
-    if (!instrument_bank_busy() && mb_trace_header(h)) {
+    uint8_t h[8];
+    if (!instrument_bank_busy() && mb_trace_header(h) &&
+        (cmd==0xa5 || memcmp(h,"MBT2",4)==0)) {
         fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+4u,&cmd,1);
         set_status("TRACE ARMED - TAB THEN PLAY MUSIC");
     } else set_status("BUSY OR TRACE FPGA REQUIRED");
     screen_refresh();
 }
+static void mb_trace_arm(int id) { (void)id; mb_trace_arm_mode(0xa5); }
+static void mb_trace_arm_raw(int id) { (void)id; mb_trace_arm_mode(0xa6); }
+static void mb_trace_arm_pub(int id) { (void)id; mb_trace_arm_mode(0xa7); }
 static void mb_trace_freeze(int id)
 {
     (void)id;
@@ -1540,7 +1543,15 @@ static void rt_diag_build(void)
         mi_add(MI_INFO,"TRACE RECORDS",count);
         mi_add(MI_INFO,"TRACE STATE",(h[4]&1u)?"ARMED":(h[4]&2u)?"FULL":(h[4]&8u)?"30S LIMIT":"FROZEN");
         mi_add(MI_INFO,"TRACE COLLISION",(h[4]&4u)?"YES":"NO");
-        m=mi_add(MI_ACTION,"ARM NEW 30-SECOND TRACE",""); m->action=mb_trace_arm;
+        if (memcmp(h,"MBT2",4)==0) {
+            unsigned mode=(h[4]>>5)&3u;
+            mi_add(MI_INFO,"TRACE MODE",mode==1u?"RAW AY":mode==2u?"AY/PUB/ROUTE":"ARTICULATION");
+        }
+        m=mi_add(MI_ACTION,"ARM ARTICULATION TRACE",""); m->action=mb_trace_arm;
+        if (memcmp(h,"MBT2",4)==0) {
+            m=mi_add(MI_ACTION,"ARM RAW AY TRACE (BOTH MODES)",""); m->action=mb_trace_arm_raw;
+            m=mi_add(MI_ACTION,"ARM AY/PUBLISH/ROUTE TRACE",""); m->action=mb_trace_arm_pub;
+        }
         m=mi_add(MI_ACTION,"FREEZE TRACE",""); m->action=mb_trace_freeze;
         m=mi_add(MI_ACTION,"SAVE TRACE TO STORAGE",""); m->action=mb_trace_export;
     }
