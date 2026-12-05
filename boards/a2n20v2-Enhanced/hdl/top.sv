@@ -2284,32 +2284,34 @@ wire [7:0] doc_128k_status_w;
     // collisions are sticky in the capture header, never affect audio.
     reg trace_valid_r, trace_collision_r;
     reg [47:0] trace_data_r;
+    reg [1:0] trace_mode_tag_r;
     always @(posedge clk_logic_w) begin
         if (!device_reset_n_w || !system_reset_n_w) begin
             trace_valid_r <= 1'b0;
             trace_collision_r <= 1'b0;
             trace_data_r <= 48'd0;
+            trace_mode_tag_r <= 2'd0;
             trace_route_prev_r <= 6'd0;
             trace_reset_prev_r <= 2'd0;
         end else begin
+            trace_mode_tag_r <= mb_trace_mode_w;
             trace_route_prev_r <= mb_fx_voice_mask_w;
             trace_reset_prev_r <= trace_reset_w;
             trace_valid_r <= 1'b0;
             trace_collision_r <= 1'b0;
-            if (mb_trace_mode_w == 2'd1) begin
-                trace_valid_r <= (audio_original_w || audio_enhanced_w) && trace_raw_w;
-                // kind6: L/R valid, runtime mode, L reg/data, R reg/data,
-                // actual AY bypass mask, AY reset levels, reserved.
+            if (mb_trace_mode_w == 2'd1 || mb_trace_mode_w == 2'd2) begin
+                // Combined mode adds publication/routing-only events, while
+                // sharing the same packet for coincident AY writes, publication
+                // and routing. No priority loss across those observation points.
+                trace_valid_r <= (audio_original_w || audio_enhanced_w) &&
+                    (trace_raw_w || (mb_trace_mode_w == 2'd2 &&
+                     audio_enhanced_w && (trace_pub_w || trace_route_w)));
+                // kind6: L/R write valid, mode, L reg/data, R reg/data,
+                // actual AY bypass mask, AY reset levels, publication mask,
+                // routing change, reserved.
                 trace_data_r <= {4'd6,mb_ay_l_wr_w,mb_ay_r_wr_w,mcu_audio_mode_w,
                     mb_ay_l_reg_w,mb_ay_l_data_w,mb_ay_r_reg_w,mb_ay_r_data_w,
-                    mb_fx_voice_mask_w,trace_reset_w,8'd0};
-            end else if (mb_trace_mode_w == 2'd2) begin
-                trace_valid_r <= audio_enhanced_w && (trace_pub_w || trace_route_w);
-                trace_collision_r <= trace_pub_w && trace_route_w;
-                if (trace_pub_w)
-                    trace_data_r <= {4'd7,36'd0,mb_fx_voice_mask_w,mb_trace_publish_w};
-                else
-                    trace_data_r <= {4'd8,32'd0,trace_route_prev_r,mb_fx_voice_mask_w};
+                    mb_fx_voice_mask_w,trace_reset_w,mb_trace_publish_w,trace_route_w,5'd0};
             end else begin
             trace_valid_r <= audio_enhanced_w &&
                 (trace_run_w || mb_trace_voice_valid_w || trace_hidden_w || trace_ram_w || trace_route_w);
@@ -2334,7 +2336,8 @@ wire [7:0] doc_128k_status_w;
             end
         end
     end
-    assign mb_trace_valid_w = trace_valid_r;
+    // Discard a stale pipeline packet when the SPI arm command changes mode.
+    assign mb_trace_valid_w = trace_valid_r && trace_mode_tag_r == mb_trace_mode_w;
     assign mb_trace_collision_w = trace_collision_r;
     assign mb_trace_data_w = trace_data_r;
     assign mb_retrigger_status_w = {audio_enhanced_w,mcs_driver_r};
