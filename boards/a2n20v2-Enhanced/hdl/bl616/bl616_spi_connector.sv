@@ -59,6 +59,7 @@ module bl616_spi_connector #(
     input wire trace_valid_i,
     input wire trace_collision_i,
     input wire [47:0] trace_data_i,
+    output wire [1:0] trace_mode_o,
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
@@ -486,7 +487,8 @@ module bl616_spi_connector #(
             rt_status_r <= retrigger_status_i;
         end
     end
-    // MBT1: SPACE0 $800420..$80043F. 1024 x 64-bit inferred BSRAM.
+    // MBT2: SPACE0 $800420..$80043F. Same 1024 x 64-bit capture.
+    // A5 articulation, A6 raw AY (both modes), A7 publication/routing.
     // +4 write A5 arm/clear, 5A freeze. +8/+9 write record index LE.
     // +16..23 read selected record LE, only after freeze.
     wire trace_ap_wr = mem_wr_addr[23:5] == 19'h40021;
@@ -494,6 +496,8 @@ module bl616_spi_connector #(
     wire trace_reg_wr = mem_wr_en && mem_space == 3'd0 && trace_ap_wr;
     wire trace_cmd_w = trace_reg_wr && mem_wr_addr[4:0] == 5'd4;
     reg trace_armed_r, trace_full_r, trace_lost_r, trace_timeout_r, trace_started_r;
+    reg [1:0] trace_mode_r;
+    assign trace_mode_o = trace_mode_r;
     reg [10:0] trace_count_r;
     reg [14:0] trace_div_r;
     reg [15:0] trace_ticks_r;
@@ -511,6 +515,7 @@ module bl616_spi_connector #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             trace_index_r <= 10'd0;
+            trace_mode_r <= 2'd0;
             trace_armed_r <= 1'b0;
             trace_full_r <= 1'b0;
             trace_lost_r <= 1'b0;
@@ -524,7 +529,10 @@ module bl616_spi_connector #(
                 trace_index_r[7:0] <= mem_wr_data;
             if (trace_reg_wr && mem_wr_addr[4:0] == 5'd9)
                 trace_index_r[9:8] <= mem_wr_data[1:0];
-            if (trace_cmd_w && mem_wr_data == 8'hA5) begin
+            if (trace_cmd_w && (mem_wr_data == 8'hA5 ||
+                mem_wr_data == 8'hA6 || mem_wr_data == 8'hA7)) begin
+                trace_mode_r <= (mem_wr_data == 8'hA6) ? 2'd1 :
+                                (mem_wr_data == 8'hA7) ? 2'd2 : 2'd0;
                 trace_armed_r <= 1'b1;
                 trace_full_r <= 1'b0;
                 trace_lost_r <= 1'b0;
@@ -619,8 +627,8 @@ module bl616_spi_connector #(
                         5'd0: local_rd_data_q <= 8'h4D; // M
                         5'd1: local_rd_data_q <= 8'h42; // B
                         5'd2: local_rd_data_q <= 8'h54; // T
-                        5'd3: local_rd_data_q <= 8'h31; // 1
-                        5'd4: local_rd_data_q <= {3'd0,trace_started_r,trace_timeout_r,
+                        5'd3: local_rd_data_q <= 8'h32; // 2
+                        5'd4: local_rd_data_q <= {1'b0,trace_mode_r,trace_started_r,trace_timeout_r,
                             trace_lost_r,trace_full_r,trace_armed_r};
                         5'd5: local_rd_data_q <= trace_count_r[7:0];
                         5'd6: local_rd_data_q <= {5'd0,trace_count_r[10:8]};
