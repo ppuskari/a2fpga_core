@@ -83,6 +83,7 @@ output [7:0] debug_halt_event_o,
 output [7:0] debug_swap_ca_o,
 
 output [1:0] debug_mb_run_o,
+output [10:0] debug_mb_run_detail_o,
 output [7:0] debug_host_ctrl_osc_o,
 output [7:0] debug_host_ctrl_data_o,
 output [7:0] debug_internal_ctrl_event_o,
@@ -884,6 +885,7 @@ assign debug_internal_ctrl_data_o =
 .debug_swap_ca_o(debug_swap_ca_w),
 
 .debug_mb_run_o(doc_mb_run_w),
+.debug_mb_run_detail_o(debug_mb_run_detail_o),
 .debug_host_ctrl_osc_o(
     debug_host_ctrl_osc_w
 ),
