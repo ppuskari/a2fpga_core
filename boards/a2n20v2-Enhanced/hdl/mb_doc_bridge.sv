@@ -103,7 +103,8 @@ module mb_doc_bridge #(
     output wire [1:0] diag_restart_delay_o,
     output wire [5:0] trace_hidden_o,
     output wire trace_voice_valid_o,
-    output wire [47:0] trace_voice_data_o
+    output wire [47:0] trace_voice_data_o,
+    output wire [1:0] trace_publish_o
 );
     typedef enum logic [3:0] {
         WAIT_SDRAM, RAM_FETCH, RAM_ISSUE, RAM_WAIT, RAM_RELEASE,
@@ -374,7 +375,8 @@ module mb_doc_bridge #(
         division_count_r == 5'd16 &&
         ((!trace_pending_w && (trace_changed_w || note_restart_raw_r ||
                               voice_native_attack_r)) ||
-         (trace_pending_w && !declick_hold_w));
+         (trace_pending_w && !declick_hold_w) ||
+         (voice_fx_r != fx_voice_mask_o[voice_r]));
     // {kind, logical voice, target physical oscillator, period, amplitude,
     //  zone[3:0], driver, FX, independent, zone-change, pitch-step,
     //  amp-attack, native-event, tail-swap, pending, hold, effective,
@@ -652,6 +654,8 @@ module mb_doc_bridge #(
                 pub_next_reg_r[pub_chip] == 4'd14) ||
                 (!chip_wr_w && pub_dirty_r[pub_chip] &&
                 pub_idle_r[pub_chip] >= COHERENT_IDLE_W'(COHERENT_IDLE_CYCLES-1)));
+        // Pulses at the exact coherent-publication edge, independent of MCS.
+        assign trace_publish_o[pub_chip] = reset_n_i && chip_reset_n_w && native_publish_w;
         wire [2:0] native_consume_w =
             (state_r == VOICE_BEGIN && selected_chip_w == (pub_chip != 0)) ?
             (3'b001 << selected_channel_w) : 3'b000;
