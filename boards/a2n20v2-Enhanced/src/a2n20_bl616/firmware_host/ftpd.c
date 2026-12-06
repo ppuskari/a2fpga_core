@@ -1,5 +1,5 @@
 /*
- * ftpd — LAN-only FTP server for the storage volume (port 21, two workers).
+ * ftpd — LAN-only FTP server for the storage volume (port 21, one diagnostic worker).
  *
  * Purpose: copy disk images on/off the USB stick over the LAN with a
  * mature client (Cyberduck, FileZilla, lftp) instead of shuttling the
@@ -30,6 +30,7 @@
 #include "disk.h"
 #include "osd_console.h"
 #include "ftpd.h"
+#include "lwip_alloc_guard.h"
 
 #define FTP_PORT     21
 #define XFER_CHUNK   4096
@@ -39,7 +40,7 @@
  * so a single-client server times out their uploads. Small session pool;
  * the FS proxy has exactly one FIL/DIR, so open->close operation groups
  * are serialized with s_fslock. */
-#define MAX_SESSIONS 2
+#define MAX_SESSIONS 1
 #define FTP_STACK_BYTES 4096u
 
 typedef struct {
@@ -55,8 +56,11 @@ typedef struct {
 
 static ftps_t s_sess[MAX_SESSIONS];
 static usb_osal_mutex_t s_fslock;
-/* Transfers own s_fslock, so both workers can share one buffer. */
+/* Transfers own s_fslock, so the worker reuses one buffer. */
 static uint8_t s_xbuf[XFER_CHUNK];
+static const char *volatile s_phase="FTP: IDLE";
+const char *ftpd_diag_phase(void) { return s_phase; }
+static void phase(const char *label) { s_phase=label; osd_log("%s",label); }
 
 static bool send_all(int fd,const void *buf,size_t n)
 {
@@ -156,10 +160,15 @@ static void pasv_close(ftps_t *fs)
 
 static void cmd_pasv(ftps_t *fs,bool extended)
 {
+    phase("FTP: PASV CLOSE OLD LISTENER");
     pasv_close(fs);
+    unsigned failures=lwip_alloc_failure_count();
+    phase("FTP: PASV SOCKET CREATE");
     fs->pasv = lwip_socket(AF_INET, SOCK_STREAM, 0);
-    if (fs->pasv < 0) {
-        reply(fs, "425 Can't open data connection.");
+    if(fs->pasv<0) {
+        osd_log("FTP: SOCKET FAILED ALLOC FAILURES +%u",lwip_alloc_failure_count()-failures);
+        reply(fs,"425 Cannot allocate passive socket.");
+        s_phase="FTP: CONTROL";
         return;
     }
     struct sockaddr_in sa;
@@ -167,12 +176,22 @@ static void cmd_pasv(ftps_t *fs,bool extended)
     sa.sin_family = AF_INET;
     sa.sin_port = 0;                  /* ephemeral */
     sa.sin_addr.s_addr = PP_HTONL(INADDR_ANY);
-    if (lwip_bind(fs->pasv, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
-        lwip_listen(fs->pasv, 1) < 0) {
+    phase("FTP: PASV BIND");
+    if(lwip_bind(fs->pasv,(struct sockaddr *)&sa,sizeof(sa))<0) {
         pasv_close(fs);
-        reply(fs, "425 Can't open data connection.");
+        reply(fs,"425 Passive bind failed.");
+        s_phase="FTP: CONTROL";
         return;
     }
+    phase("FTP: PASV LISTEN");
+    if(lwip_listen(fs->pasv,1)<0) {
+        osd_log("FTP: LISTEN FAILED ALLOC FAILURES +%u",lwip_alloc_failure_count()-failures);
+        pasv_close(fs);
+        reply(fs,"425 Passive listen failed.");
+        s_phase="FTP: CONTROL";
+        return;
+    }
+    phase("FTP: PASV GETSOCKNAME");
     socklen_t sl = sizeof(sa);
     if(lwip_getsockname(fs->pasv,(struct sockaddr *)&sa,&sl)<0 || !sa.sin_port) {
         pasv_close(fs);
@@ -182,7 +201,9 @@ static void cmd_pasv(ftps_t *fs,bool extended)
     uint16_t port=lwip_ntohs(sa.sin_port);
     osd_log("FTP: %s PORT %u",extended?"EPSV":"PASV",(unsigned)port);
     if(extended) {
+        phase("FTP: EPSV REPLY 229");
         replyf(fs,"229 Entering Extended Passive Mode (|||%u|)",(unsigned)port);
+        s_phase="FTP: CONTROL";
         return;
     }
     /* Use the local address of THIS control connection. */
@@ -206,12 +227,14 @@ static int data_accept(ftps_t *fs)
     if (fs->pasv < 0)
         return -1;
     socket_timeouts(fs->pasv,15,15);
+    phase("FTP: DATA ACCEPT");
     int fd=lwip_accept(fs->pasv,NULL,NULL);
     pasv_close(fs);
     if(fd>=0) {
         socket_timeouts(fd,30,30);
         osd_log("FTP: DATA CONNECTED");
     } else osd_log("FTP: DATA ACCEPT FAILED/TIMEOUT");
+    s_phase="FTP: DATA TRANSFER";
     return fd;
 }
 
@@ -382,6 +405,7 @@ static void session(ftps_t *fs)
                 *p = (char)toupper((unsigned char)*p);
 
             /* Do not log USER/PASS arguments. */
+            s_phase="FTP: CONTROL COMMAND";
             osd_log("FTP: CMD %.16s",line);
             char path[CWD_MAX];
             if (!strcmp(line, "USER")) {
@@ -539,11 +563,14 @@ static void session_thread(void *arg)
         lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPINTVL,&intvl,sizeof(intvl));
         lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPCNT,&cnt,sizeof(cnt));
         osd_log("FTP: WORKER READY - SENDING 220");
+        s_phase="FTP: CONTROL";
         session(fs);
+        s_phase="FTP: SESSION CLEANUP";
         pasv_close(fs);
         lwip_close(fs->ctl);
         fs->ctl=-1;
         __atomic_store_n(&fs->in_use,false,__ATOMIC_RELEASE);
+        s_phase="FTP: IDLE";
         osd_log("FTP: CLIENT DISCONNECTED");
     }
 }
