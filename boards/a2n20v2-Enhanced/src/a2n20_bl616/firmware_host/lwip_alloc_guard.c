@@ -8,6 +8,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "lwip/sys.h"
+#include "lwip_alloc_guard.h"
+#include "fpga_spi.h"
+#include "ftpd.h"
 
 #define GUARD_SLOTS 6
 static struct {
@@ -77,4 +80,14 @@ err_t __wrap_sys_sem_new(sys_sem_t *sem,u8_t count)
     err_t result=__real_sys_sem_new(sem,count);
     leave_guard(slot);
     return result;
+}
+
+/* Preserve the SDK's fatal assert semantics, but leave evidence on HDMI. */
+void __wrap_sys_assert(const char *msg)
+{
+    taskDISABLE_INTERRUPTS();
+    fpga_spi_fatal_row(0,"MCU FATAL: LWIP ASSERT");
+    fpga_spi_fatal_row(1,msg);
+    fpga_spi_fatal_row(2,ftpd_diag_phase());
+    for(;;) { }
 }
