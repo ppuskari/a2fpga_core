@@ -62,7 +62,7 @@ bool g_slots_applied_early = false;
 #include "lwip_alloc_guard.h"
 
 struct netif;
-static void net_apply_static(struct netif *nif);   /* defined below */
+static void net_apply_static(struct netif *nif, bool in_tcpip_thread);   /* defined below */
 #include <string.h>
 
 /* lwIP's LWIP_RAND() calls bl_rand() (normally from the SDK wifi/RF component,
@@ -409,6 +409,8 @@ static void xinput_thread(void *arg)
 #define RTL8153_PID 0x8153
 
 static struct netif g_ecm_netif;
+static bool g_ecm_added; /* tcpip-thread owned */
+static volatile uint32_t g_ecm_epoch; /* distinguish disconnected report tasks */
 
 /* Route EVERY device to its DEFAULT config (index 0). For the dual-config
  * RTL8153 that is config 1 = the Realtek VENDOR interface, so the stock
@@ -459,8 +461,6 @@ static volatile bool g_rearm_done   = false; /* re-arm performed once */
  * the qTD stays Active forever (bn=0, no error). We own g_eth_bulkin_urb, and
  * usbh_bulk_urb_fill does not clear data_toggle, so we drive it directly and
  * sweep 0<->1 until the first frame lands; after that the HC carries it forward. */
-static volatile uint8_t  g_force_toggle = 0; /* host bulk-IN toggle to try next */
-static volatile uint32_t g_tog_sweeps   = 0; /* toggle flips attempted */
 
 USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_inbuf[1600];
 USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_ntbuf[16];
@@ -479,7 +479,7 @@ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
 {
     (void)netif;
     uint8_t *txbuf = usbh_cdc_ecm_get_eth_txbuf();
-    if (txbuf == NULL || p->tot_len > 1514) {
+    if (!g_ecm || txbuf == NULL || p->tot_len > 1514) {
         return ERR_BUF;
     }
     uint8_t *q = txbuf;
@@ -494,15 +494,15 @@ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
 /* Deliver a received frame to lwIP (guarded against pre-netif_add). */
 void usbh_cdc_ecm_eth_input(uint8_t *buf, uint32_t buflen)
 {
-    if (buflen == 0 || !g_netif_ready || g_ecm_netif.input == NULL) {
+    if (buflen == 0 || buflen > 1514 || !g_ecm || !g_netif_ready || g_ecm_netif.input == NULL) {
         return;
     }
     struct pbuf *p = pbuf_alloc(PBUF_RAW, buflen, PBUF_POOL);
     if (p == NULL) {
         return;
     }
-    memcpy(p->payload, buf, buflen);
-    if (g_ecm_netif.input(p, &g_ecm_netif) != ERR_OK) {
+    if (pbuf_take(p, buf, buflen) != ERR_OK ||
+        g_ecm_netif.input(p, &g_ecm_netif) != ERR_OK) {
         pbuf_free(p);
     }
 }
@@ -517,9 +517,10 @@ static void eth_bulkin_cb(void *arg, int nbytes)
         g_eth_rx++;
         usbh_cdc_ecm_eth_input(g_eth_inbuf, (uint32_t)nbytes);
     }
-    if (g_ecm && g_ecm->bulkin) {
-        usbh_submit_urb(&g_eth_bulkin_urb);  /* re-arm */
-    }
+    /* Do not resubmit from a cancel/error callback; reporter retries. */
+    if (g_ecm && g_ecm->bulkin && nbytes >= 0) {
+        if (usbh_submit_urb(&g_eth_bulkin_urb) < 0) g_rearm_done = false;
+    } else g_rearm_done = false;
 }
 
 /* async interrupt-IN (CDC notification) completion → just count + re-arm, so a
@@ -543,7 +544,7 @@ static void eth_intin_cb(void *arg, int nbytes)
             g_carrier_up = true;
         }
     }
-    if (g_ecm && g_ecm->intin) {
+    if (g_ecm && g_ecm->intin && nbytes >= 0) {
         usbh_submit_urb(&g_eth_intin_urb);   /* keep it outstanding */
     }
 }
@@ -568,29 +569,10 @@ static void eth_rearm_rx_path(void)
     }
     usbh_bulk_urb_fill(&g_eth_bulkin_urb, ecm->hport, ecm->bulkin, g_eth_inbuf,
                        1536, 0 /*async*/, eth_bulkin_cb, NULL);
-    g_eth_bulkin_urb.data_toggle = g_force_toggle; /* we own the host toggle */
-    g_eth_armret = usbh_submit_urb(&g_eth_bulkin_urb);
+    /* Preserve the host toggle after the first submit; no forced toggle sweep. */
     g_rearm_done = true;
-}
-
-/* Recover a host/device bulk-IN data-toggle mismatch: kill the stuck (forever-
- * Active) URB, flip the host toggle, and resubmit. Called from the report
- * thread while bn==0; once the first frame lands the HC carries the correct
- * toggle forward via eth_bulkin_cb's re-arm, so we stop sweeping. */
-static void eth_toggle_sweep(void)
-{
-    struct usbh_cdc_ecm *ecm = g_ecm;
-    /* Gate on real frames (g_eth_rx), NOT g_eth_bn: usbh_kill_urb itself fires
-     * the completion callback with a cancel status, which bumps g_eth_bn — so a
-     * bn-based gate would stop the sweep after its own first kill. */
-    if (!ecm || !ecm->bulkin || g_eth_rx != 0) return; /* don't disturb a live pipe */
-    usbh_kill_urb(&g_eth_bulkin_urb);
-    g_force_toggle ^= 1;
-    g_tog_sweeps++;
-    usbh_bulk_urb_fill(&g_eth_bulkin_urb, ecm->hport, ecm->bulkin, g_eth_inbuf,
-                       1536, 0 /*async*/, eth_bulkin_cb, NULL);
-    g_eth_bulkin_urb.data_toggle = g_force_toggle;
     g_eth_armret = usbh_submit_urb(&g_eth_bulkin_urb);
+    if (g_eth_armret < 0) g_rearm_done = false;
 }
 
 static err_t ecm_netif_init(struct netif *netif)
@@ -614,7 +596,9 @@ static void ecm_netif_setup_cb(void *ctx)
     (void)ctx;
     ip4_addr_t any;
     ip4_addr_set_zero(&any);
-    netif_add(&g_ecm_netif, &any, &any, &any, NULL, ecm_netif_init, tcpip_input);
+    if (!g_ecm || g_ecm_added) return;
+    if (!netif_add(&g_ecm_netif, &any, &any, &any, NULL, ecm_netif_init, tcpip_input)) return;
+    g_ecm_added = true;
     netif_set_default(&g_ecm_netif);
     netif_set_up(&g_ecm_netif);
     netif_set_link_up(&g_ecm_netif);
@@ -622,58 +606,51 @@ static void ecm_netif_setup_cb(void *ctx)
     if (settings()->dhcp_enable)
         dhcp_start(&g_ecm_netif);
     else
-        net_apply_static(&g_ecm_netif);
+        net_apply_static(&g_ecm_netif, true);
 }
 
 /* Surface the DHCP IP once bound; until then show the live traffic counters so we
  * can see whether servicing intin makes bulk-IN start completing. */
 static void ecm_ip_report_thread(void *arg)
 {
-    struct netif *netif = (struct netif *)arg;
-    uint32_t last = 0, iter = 0, sweep_div = 0;
-    while (1) {
-        /* Carrier-gated RX arming (Linux parity): once the link-up notification
-         * has arrived, queue the first bulk-IN. */
-        if (g_carrier_up && !g_rearm_done) {
+    const uint32_t epoch = (uint32_t)(uintptr_t)arg;
+    uint32_t last = 0;
+    bool announced = false, first_rx = false;
+    unsigned polls = 0;
+    osd_log("M10 ECM: DEVICE FOUND");
+    while (g_ecm && g_ecm_epoch == epoch) {
+        /* Linux gadget may not emit a carrier notification before traffic.
+         * Try the normal notification first, then arm after one second.
+         * No speculative kill/toggle sweeps of a live USB endpoint. */
+        if (g_netif_ready && !g_rearm_done && (g_carrier_up || polls >= 2)) {
             eth_rearm_rx_path();
-        } else if (g_rearm_done && g_eth_rx == 0 && g_tog_sweeps < 1) {
-            /* Disambiguate toggle-mismatch from a dead bulk-IN WITHOUT the
-             * repeated-kill confound (this EHCI's async kill/re-arm path is
-             * fragile). Leave toggle 0 armed and UNTOUCHED for ~5s; if still no
-             * real frame, do EXACTLY ONE flip to toggle 1 and then leave that
-             * armed indefinitely (g_tog_sweeps<1 gate => no further kills). So:
-             * toggle0 for 5s, then toggle1 forever. If neither delivers real
-             * data (l stays <=0), it is NOT a toggle issue. */
-            if (++sweep_div >= 10) { sweep_div = 0; eth_toggle_sweep(); }
-        }
-        uint32_t ip = netif_ip4_addr(netif)->addr;
-        if (ip != 0) {
-            if (ip != last) {
-                last = ip;
-                const uint8_t *o = (const uint8_t *)&ip;
-                char line[24];
-                snprintf(line, sizeof(line), "ETH IP %u.%u.%u.%u", o[0], o[1], o[2], o[3]);
-                eth_status(line);
+            if (!announced) {
+                osd_log("M10 ECM: RX ARM %d NTF %u", g_eth_armret, (unsigned)g_carrier_up);
+                announced = true;
             }
-        } else {
-            char line[40];
-            /* tg=host bulk-IN toggle  sw=toggle flips  bn=completions (incl.
-             * kill-cancels)  rx=real frames  l=last nbytes (<0 err/cancel, 0 ZLP,
-             * >0 data) */
-            snprintf(line, sizeof(line), "tg%d sw%lu bn%lu rx%lu l%d",
-                     g_force_toggle, (unsigned long)g_tog_sweeps,
-                     (unsigned long)g_eth_bn, (unsigned long)g_eth_rx, g_eth_last);
-            eth_status(line);
-            fpga_spi_reg_write(DBG_COUNTER, (uint8_t)(++iter)); /* heartbeat */
         }
+        if (!first_rx && g_eth_rx) {
+            first_rx = true;
+            osd_log("M10 ECM: FIRST RX FRAME");
+        }
+        uint32_t ip = netif_ip4_addr(&g_ecm_netif)->addr;
+        if (g_netif_ready && ip != last) {
+            last = ip;
+            const uint8_t *o = (const uint8_t *)&ip;
+            osd_log("M10 ECM IP %u.%u.%u.%u", o[0], o[1], o[2], o[3]);
+        }
+        if (polls < 3) ++polls;
         usb_osal_msleep(500);
     }
+    usb_osal_thread_delete(NULL);
 }
 
 void usbh_cdc_ecm_run(struct usbh_cdc_ecm *ecm)
 {
+    ++g_ecm_epoch;
     g_ecm = ecm;
     g_eth_tx = g_eth_bn = g_eth_rx = g_eth_nh = 0;
+    g_eth_bulkin_urb.data_toggle = 0;
     if (ecm) {
         ecm->connect_status = true;   /* unblock stock TX; do NOT gate RX on it */
         if (ecm->bulkin)  { g_bi_addr = ecm->bulkin->bEndpointAddress;  g_bi_mps = ecm->bulkin->wMaxPacketSize; }
@@ -710,17 +687,27 @@ void usbh_cdc_ecm_run(struct usbh_cdc_ecm *ecm)
     }
 
     usb_osal_thread_create("ecm_ip", 1024, CONFIG_USBHOST_PSC_PRIO + 1,
-                           ecm_ip_report_thread, &g_ecm_netif);
+                           ecm_ip_report_thread, (void *)(uintptr_t)g_ecm_epoch);
+}
+
+static void ecm_netif_teardown_cb(void *ctx)
+{
+    (void)ctx;
+    if (!g_ecm_added) return;
+    dhcp_stop(&g_ecm_netif);
+    netif_set_down(&g_ecm_netif);
+    netif_remove(&g_ecm_netif);
+    g_ecm_added = false;
 }
 
 void usbh_cdc_ecm_stop(struct usbh_cdc_ecm *ecm)
 {
     (void)ecm;
+    ++g_ecm_epoch;
     g_net_active = false;
     g_netif_ready = false;
     g_ecm = NULL;   /* stop callbacks from re-arming */
-    netif_set_down(&g_ecm_netif);
-    dhcp_stop(&g_ecm_netif);
+    tcpip_callback(ecm_netif_teardown_cb, NULL);
 }
 
 /* ===================== USB-Ethernet (RTL8152) glue ========================
@@ -804,7 +791,7 @@ static void rtl_netif_setup_cb(void *ctx)
     if (settings()->dhcp_enable)
         dhcp_start(&g_rtl_netif);
     else
-        net_apply_static(&g_rtl_netif);
+        net_apply_static(&g_rtl_netif, true);
 }
 
 /* Shared USB-Ethernet status overlay (used by every adapter's glue). Spawned by
@@ -1095,7 +1082,7 @@ static void asix_netif_setup_cb(void *ctx)
     if (settings()->dhcp_enable)
         dhcp_start(&g_asix_netif);
     else
-        net_apply_static(&g_asix_netif);
+        net_apply_static(&g_asix_netif, true);
 }
 
 static void asix_netif_teardown_cb(void *ctx)
@@ -1134,7 +1121,7 @@ void usbh_asix_stop(struct usbh_asix *class)
 
 /* Apply the static address from settings to a netif (DHCP off). A zero IP
  * means "not configured" and leaves the interface unaddressed. */
-static void net_apply_static(struct netif *nif)
+static void net_apply_static(struct netif *nif, bool in_tcpip_thread)
 {
     const a2_settings_t *st = settings();
     if (!nif)
@@ -1149,7 +1136,9 @@ static void net_apply_static(struct netif *nif)
                     st->static_mask[2], st->static_mask[3]);
     IP4_ADDR(&gw,   st->static_gw[0],   st->static_gw[1],
                     st->static_gw[2],   st->static_gw[3]);
-    netifapi_netif_set_addr(nif, &ip, &mask, &gw);
+    /* netifapi waits for tcpip_thread: calling it from its own callback deadlocks. */
+    if (in_tcpip_thread) netif_set_addr(nif, &ip, &mask, &gw);
+    else netifapi_netif_set_addr(nif, &ip, &mask, &gw);
 }
 
 /* Menu hook: apply DHCP/static settings to the live default interface. */
@@ -1162,7 +1151,7 @@ void menu_hook_net_apply(void)
         netifapi_dhcp_start(nif);
     } else {
         netifapi_dhcp_stop(nif);
-        net_apply_static(nif);
+        net_apply_static(nif, false);
     }
 }
 

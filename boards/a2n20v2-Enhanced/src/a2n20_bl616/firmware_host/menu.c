@@ -24,6 +24,7 @@
 #include "fpgaupdate.h"
 #include "menu.h"
 #include "instrument_bank.h"
+#include "pi_link.h"
 
 /* Button mapping by PAD LABEL: the 8BitDo SN30-style pads (our reference
  * controller) use SNES button positions, so the button PRINTED "A" reports as
@@ -902,6 +903,31 @@ static void fmt_ip(char *out, int cap, const uint8_t ip[4])
     snprintf(out, cap, "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
 }
 
+/* Explicit bench preset: never apply automatically at boot or on attach.
+ * Use local input; changing the live IP will disconnect remote Telnet. */
+static void pi_direct_preset(int id)
+{
+    (void)id;
+    a2_settings_t *st = settings();
+    const uint8_t ip[4]={192,168,77,2}, mask[4]={255,255,255,0}, gw[4]={0,0,0,0};
+    st->dhcp_enable=0;
+    memcpy(st->static_ip,ip,4);
+    memcpy(st->static_mask,mask,4);
+    memcpy(st->static_gw,gw,4);
+    if (!settings_save()) {
+        set_status(" PI IP SAVE FAILED (RAM ONLY)");
+    } else {
+        menu_hook_net_apply();
+        set_status(" PI IP SAVED: 192.168.77.2");
+    }
+    screen_refresh();
+}
+static void pi_test_action(int id)
+{
+    (void)id;
+    if (pi_link_start()) set_status(" PI TEST STARTED - Y FOR CONSOLE");
+    else set_status(" PI TEST BUSY OR TASK UNAVAILABLE");
+}
 static void net_build(void)
 {
     a2_settings_t *st = settings();
@@ -923,6 +949,11 @@ static void net_build(void)
     m = mi_add(MI_ACTION, "APPLY NOW", "");
     m->action = net_apply;
     mi_add(MI_INFO, "(ALSO APPLIES AT NEXT BOOT)", "");
+    m = mi_add(MI_ACTION, "PI DIRECT IP (SAVE + APPLY)", "");
+    m->action = pi_direct_preset;
+    m = mi_add(MI_ACTION, "PI LINK TEST (1 MIB EACH WAY)", "");
+    m->action = pi_test_action;
+    mi_add(MI_INFO, "PI 192.168.77.1  TCP 19777", "");
     mi_add(MI_INFO, "", "");
 
     char lines[6][41];

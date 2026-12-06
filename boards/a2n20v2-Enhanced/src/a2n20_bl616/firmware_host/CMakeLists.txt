@@ -109,6 +109,7 @@ target_sources(app PRIVATE
     telnetd.c
     sscbridge.c
     ftpd.c
+    pi_link.c
     lwip_alloc_guard.c
     boot_timeline.c
     ../firmware/gcr_dsk.c
