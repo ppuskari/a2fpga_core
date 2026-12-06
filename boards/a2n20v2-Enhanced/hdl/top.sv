@@ -112,8 +112,9 @@ module top #(
 
     // Videx VideoTerm 80-column card: framebuffer (_fb) builds only, and
     // only ever in slot 3 of an Apple ][+ (enforced in videx_card).
-    parameter bit VIDEX_ENABLE = 0, // M4: defer until slot-3 ownership is explicit
+    parameter bit VIDEX_ENABLE = 1, // M8: exclusive slot-3 selection
     parameter bit [7:0] VIDEX_ID = 7,
+    parameter bit [7:0] MEDIA_MAILBOX_ID = 8,
 
     parameter bit ENSONIQ_ENABLE = 1,
     parameter bit ENSONIQ_MONO_MIX = 0, // If true, mono mix is used instead of stereo
@@ -662,8 +663,8 @@ module top #(
     wire [7:0] hdmi_meter_clip_history_w;
     wire hdmi_meter_valid_w;
 
-    // Physically-installed A2FPGA slot-3 ROMless Media Mailbox. This
-    // doesn't depend on slotmaker or the current A3 audio personality.
+    // ROMless slot-3 Media Mailbox, selected explicitly in slotmaker.
+    // It is independent of the current audio personality.
     wire media_spi_wr_w,media_spi_rd_w,media_spi_rd_valid_w;
     wire [23:0] media_spi_wr_addr_w,media_spi_rd_addr_w;
     wire [7:0] media_spi_wr_data_w,media_spi_rd_data_w;
@@ -1830,11 +1831,13 @@ wire [7:0] doc_128k_status_w;
     // No C300 ROM, no C800 expansion ROM, no IRQ, no slot-4 mouse claim.
     // m2sel_n is a real bus-selection qualifier on the IIgs, and the
     // existing apple_bus forces it active on the IIe (as slotmaker does).
-    // Unlike the IIe-only native DOC port, this is enabled in both modes
-    // and across every A3 audio personality.
+    // Slot 3 has exactly one owner. The mailbox must never respond to
+    // Videx CRTC or Uthernet II accesses in the same address range.
     wire media_slot3_sel_w =
         !a2bus_if.m2sel_n && a2bus_if.phi0 &&
-        (a2bus_if.addr[15:4] == 12'hC0B);
+        (a2bus_if.addr[15:4] == 12'hC0B) &&
+        !slot_if.dev_select_n && slot_if.config_select_n &&
+        (slot_if.slot == 3'd3) && (slot_if.card_id == MEDIA_MAILBOX_ID);
     media_mailbox_slot3 media_mailbox (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w), // Apple /RESET must not clear audio/transfer
