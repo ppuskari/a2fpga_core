@@ -1404,6 +1404,60 @@ static void instrument_builtin(int id)
     set_status(ok ? "BUILT-IN PIANO RESTORED" : "RESTORE FAILED - CHECK AUDIO MODE");
     screen_refresh();
 }
+static const char *instrument_profile_name(int p)
+{
+    switch(p) {
+        case 0: return "AUTO";
+        case 1: return "SUSTAIN ONLY";
+        case 2: return "ATK+SUSTAIN";
+        default: return "LEGACY";
+    }
+}
+static void instrument_type_change(int id,int dir)
+{
+    (void)id;
+    int p=instrument_bank_profile();
+    if (p<0 || instrument_bank_busy()) return;
+    for (unsigned i=0;i<3u;++i) {
+        p=(p+(dir<0?2:1))%3;
+        if (instrument_bank_profile_allowed((unsigned)p)) {
+            bool ok=instrument_bank_set_profile((unsigned)p);
+            set_status(ok ? "INSTRUMENT TYPE APPLIED" : "TYPE CHANGE FAILED");
+            screen_refresh(); return;
+        }
+    }
+}
+static void instrument_build(void)
+{
+    if (instrument_bank_busy()) {
+        mi_add(MI_INFO,"INSTRUMENT LOAD IN PROGRESS","");
+        mi_add(MI_INFO,instrument_bank_status(),"");
+        return;
+    }
+    mi_add(MI_INFO,"ACTIVE INSTRUMENT FILE","");
+    mi_add(MI_INFO,instrument_bank_name(),"");
+    unsigned bytes=instrument_bank_size();
+    char size[16];
+    if (bytes) snprintf(size,sizeof(size),"%lu B",(unsigned long)bytes);
+    else snprintf(size,sizeof(size),"--");
+    mi_add(MI_INFO,"WAVEFORM SIZE",size);
+    mi_add(MI_INFO,"FILE CAPABILITY",instrument_bank_type());
+    int p=instrument_bank_profile();
+    menu_item_t *m=mi_add(p>=0?MI_CHOICE:MI_INFO,"INSTRUMENT TYPE",instrument_profile_name(p));
+    if (p>=0) m->on_change=instrument_type_change;
+    m=mi_add(MI_ACTION,"SELECT INSTRUMENT FILE (.A2I)","");
+    m->action=instrument_pick;
+    m=mi_add(MI_ACTION,"RESTORE BUILT-IN PIANO","");
+    m->action=instrument_builtin;
+    mi_add(MI_INFO,"AUTO USES FILE'S ZONE CAPABILITIES","");
+    mi_add(MI_INFO,"STOP MUSIC BEFORE CHANGING TYPE","");
+}
+static const menu_screen_t SCR_INSTRUMENT = {"INSTRUMENT SELECT",instrument_build};
+static void instrument_enter(int id)
+{
+    (void)id;
+    screen_push(&SCR_INSTRUMENT);
+}
 /* Read only on explicit screen open/refresh, never in the audio polling loop.
  * Probe signature before issuing any writes so older FPGA local RAM is safe. */
 #define RT_DIAG_ADDR 0x800400u
@@ -1607,10 +1661,8 @@ static void audio_build(void)
         mi_add(MI_INFO, "REFLASH FPGA .BIN FOR AUDIO ROUTE", "");
     }
     mi_add(MI_INFO, "AFTER SAVE: MODE APPLIES IMMEDIATELY", "");
-    m = mi_add(MI_ACTION, "LOAD INSTRUMENT (.A2I)", "");
-    m->action = instrument_pick;
-    m = mi_add(MI_ACTION, "RESTORE BUILT-IN PIANO", "");
-    m->action = instrument_builtin;
+    m = mi_add(MI_SUBMENU, "INSTRUMENT TYPE + FILE", "");
+    m->action = instrument_enter;
     m = mi_add(MI_ACTION, "NOTE RETRIGGER DIAGNOSTICS", "");
     m->action = rt_diag_enter;
     mi_add(MI_INFO, "STOP MUSIC BEFORE CHANGING INSTRUMENT", "");
