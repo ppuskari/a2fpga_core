@@ -88,6 +88,7 @@ const char *instrument_bank_type(void)
 {
     int bank=bank_read();
     if (bank==0) return "BUILT-IN";
+    if (bank<0) return "UNAVAILABLE";
     if (bank!=loaded_bank) return "UNKNOWN";
     if (!(bank&4)) return "LEGACY LOOP";
     switch (loaded_flags) {
