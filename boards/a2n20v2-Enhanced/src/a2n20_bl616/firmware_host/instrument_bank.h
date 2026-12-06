@@ -8,4 +8,10 @@ void instrument_bank_poll(void);
 bool instrument_bank_busy(void);
 const char *instrument_bank_status(void);
 bool instrument_bank_builtin(void);
+int instrument_bank_profile(void);
+bool instrument_bank_profile_allowed(unsigned profile);
+bool instrument_bank_set_profile(unsigned profile);
+const char *instrument_bank_name(void);
+const char *instrument_bank_type(void);
+unsigned instrument_bank_size(void);
 #endif
