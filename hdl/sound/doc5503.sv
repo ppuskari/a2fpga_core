@@ -208,6 +208,7 @@ module doc5503 #(
     input reset_n_i,
     input clk_en_i,
     input mb_half_loop_enable_i,
+    input mb_sustain_only_i, // Enhanced external bank only
 
     input cs_n_i,
     input we_n_i,
@@ -2109,7 +2110,13 @@ if (!halt_w) begin
             // Create pointer to wave table with ignored bits masked out
             automatic logic [15:0] ptr_w = {ptr_hi_mask_w & curr_wtp_r, 8'b0};
             // 
-            automatic logic [15:0] addr_w = curr_wave_addr_w | ptr_w;
+            // In sustain-only mode retain the original table size, phase
+            // increment and bank. Force its half-table address bit, so
+            // even a freshly reset accumulator fetches the stable loop.
+            automatic logic [15:0] addr_w = curr_wave_addr_w | ptr_w |
+                ((ENABLE_MB_HALF_LOOP && mb_half_loop_enable_i &&
+                  mb_sustain_only_i && curr_osc_r < 5'd8 && curr_rts_r[7]) ?
+                 (16'h0080 << curr_wts_w) : 16'h0000);
 
             // Read next byte from SDRAM.
             //
