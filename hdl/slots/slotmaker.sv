@@ -33,6 +33,23 @@ module slotmaker #(parameter bit SPLIT_MAP = 1'b0) (
 
     reg [7:0] slot_cards[0:7];
 	initial $readmemh("slots.hex", slot_cards);
+    // Separate staging and active maps for Enhanced only. MCU readback
+    // verifies staging writes; a single reconfig pulse publishes all
+    // assignments together. Failed partial updates cannot change decode.
+    reg [7:0] active_slots[0:7];
+    generate if (SPLIT_MAP) begin : gen_split_active
+        initial $readmemh("slots.hex", active_slots);
+        always @(posedge a2bus_if.clk_logic) begin
+            if (cfg_if.reconfig)
+                for (int k=0; k<8; k=k+1)
+                    active_slots[k] <= slot_cards[k];
+        end
+    end else begin : gen_legacy_active
+        for (genvar k=0; k<8; k=k+1) begin : gen_legacy_slot
+            assign active_slots[k] = slot_cards[k];
+        end
+    end endgenerate
+
 
     //assign cfg_if.card_o = 8'd0;
 
@@ -116,7 +133,7 @@ module slotmaker #(parameter bit SPLIT_MAP = 1'b0) (
 
     reg [7:0] slot_card;
     always @(posedge a2bus_if.clk_logic) begin
-        slot_card <= owner(slot_cards[slot_sel], slot_config ? config_io_plane : io_sel);
+        slot_card <= owner(active_slots[slot_sel], slot_config ? config_io_plane : io_sel);
     end
 
     reg [31:0] slot_config_data;
