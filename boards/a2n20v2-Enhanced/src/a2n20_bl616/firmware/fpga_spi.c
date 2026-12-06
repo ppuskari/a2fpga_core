@@ -193,6 +193,37 @@ void fpga_spi_lock_for_restart(void)
     spi_lock_take();
 }
 
+/* Terminal installer owns the SPI mutex and has disabled interrupts.
+ * Do not try to acquire the RTOS mutex again during FPGA reconfiguration. */
+uint8_t fpga_spi_reg_read_raw(uint8_t reg)
+{
+    cs_assert();
+    spi_xchg_byte(0x80u | (reg & 0x7Fu));
+    uint8_t v=spi_xchg_byte(0xFFu);
+    cs_deassert();
+    return v;
+}
+
+bool fpga_spi_wait_ready_raw(uint32_t timeout_ms)
+{
+    uint64_t deadline=bflb_mtimer_get_time_ms()+timeout_ms;
+    unsigned good=0;
+    while(bflb_mtimer_get_time_ms()<deadline) {
+        bool id=fpga_spi_reg_read_raw(0)=='A' &&
+                fpga_spi_reg_read_raw(1)=='2' &&
+                fpga_spi_reg_read_raw(2)=='F' &&
+                fpga_spi_reg_read_raw(3)=='P';
+        uint8_t status=fpga_spi_reg_read_raw(0x06);
+        bool ready=id && !(status & 0x1Cu) &&
+                   (status & FPGA_STATUS_FPGA_CONFIGURED) &&
+                   (status & FPGA_STATUS_SDRAM_READY);
+        good=ready ? good+1u : 0u;
+        if(good>=2u) return true;
+        bflb_mtimer_delay_ms(10);
+    }
+    return false;
+}
+
 /* Build the 7-byte XFER header at the start of spi_tx_scratch.
  * SUB0 format: { 0, RES=0, CRC_EN=0, INC=1, SPACE[2:0], DIR } */
 static inline void build_xfer_header(uint8_t space, uint32_t addr, uint16_t chunk, uint8_t dir)
