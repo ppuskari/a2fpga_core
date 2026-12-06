@@ -373,6 +373,8 @@ module top #(
 `ifdef ENSONIQ
     localparam [PORT_ADDR_WIDTH-1:0] ENSONIQ_WORD_BASE = 21'h010000;  // 128KB
 `endif
+    // Native DOC $040000-$05FFFF; external instrument A/B at
+    // $080000-$09FFFF / $0A0000-$0BFFFF (byte addresses).
     // Disk II track windows: 2 drives x 8KB, one resident track each. Lives in
     // free SDRAM at byte 0x200000 (word 0x080000). The MCU streams a track here
     // via XFER SPACE 1; drive d's window is byte 0x200000 + d*0x2000.
@@ -638,6 +640,7 @@ module top #(
     wire [1:0] mcu_audio_mode_w;
     wire [1:0] mcu_instrument_bank_w;
     wire mcu_instrument_a2_w;
+    wire [1:0] mcu_instrument_profile_w;
     wire [3:0] instrument_zone_w;
     wire [63:0] instrument_desc_w;
     wire [159:0] mb_retrigger_counts_w;
@@ -878,6 +881,7 @@ module top #(
         .audio_mode_o(mcu_audio_mode_w),
         .instrument_bank_o(mcu_instrument_bank_w),
         .instrument_a2_o(mcu_instrument_a2_w),
+        .instrument_profile_o(mcu_instrument_profile_w),
         .instrument_zone_i(instrument_zone_w),
         .instrument_desc_o(instrument_desc_w),
         .retrigger_counts_i(mb_retrigger_counts_w),
@@ -982,6 +986,7 @@ module top #(
     assign mcu_audio_mode_w = 2'd0; // legacy Enhanced personality without MCU
     assign mcu_instrument_bank_w = 2'd0;
     assign mcu_instrument_a2_w = 1'b0;
+    assign mcu_instrument_profile_w = 2'd0;
     assign instrument_desc_w = 64'd0;
     assign mb_retrigger_clear_w = 1'b0;
     assign mb_trace_mode_w = 2'd0;
@@ -1907,12 +1912,14 @@ wire [7:0] doc_128k_status_w;
         // Locked after reset. Only the explicit A2FP protocol enables
         // $C03C bit 4 and oscillator RTS bit 6 as bank selectors.
         .ENABLE_128K_EXTENSION(1'b1),
-        .ENABLE_MB_EXTERNAL_BANK(1'b1)
+        .ENABLE_MB_EXTERNAL_BANK(1'b1),
+        .ENABLE_MB_128K_BANKS(1'b1)
        // .MONO_MIX(1'b1) // If true, mono mix is used instead of stereo
     ) sg (
         .a2bus_if(a2bus_if),
         .audio_mode_i(mcu_audio_mode_w),
         .mb_instrument_bank_i(mcu_instrument_bank_w),
+        .mb_instrument_profile_i(mcu_instrument_profile_w),
         .native_slot_sel_i(native_doc_slot_w),
 
         .mb_doc_wr_i(mb_doc_wr_w),
@@ -2392,6 +2399,7 @@ wire [7:0] doc_128k_status_w;
                 .sdram_ready_i(sdram_init_complete),
                 .external_instrument_i(mcu_instrument_bank_w == 2'd1 || mcu_instrument_bank_w == 2'd2),
                 .instrument_a2_i(mcu_instrument_a2_w),
+                .instrument_profile_i(mcu_instrument_profile_w),
                 .instrument_zone_o(instrument_zone_w),
                 .instrument_desc_i(instrument_desc_w),
                 .phi_tick_i(a2bus_if.phi1_negedge),
