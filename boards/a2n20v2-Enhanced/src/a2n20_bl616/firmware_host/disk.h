@@ -46,6 +46,9 @@ bool disk_backend_is_usb(void);
 
 /* True while a requested remount has not finished yet. */
 bool disk_remount_pending(void);
+/* Disk-task only: refuse active external file sessions and sync images
+ * before an FPGA update that will stop all device services. */
+bool disk_prepare_fpga_update(void);
 
 /* Async directory listing (FatFS is NOT re-entrant — FF_FS_REENTRANT=0 — so
  * all filesystem access must run in the disk thread). Begin posts a request
