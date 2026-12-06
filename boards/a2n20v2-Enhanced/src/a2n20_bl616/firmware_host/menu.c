@@ -656,10 +656,11 @@ static void picker_choose(int id)
                 set_status("SONG SELECTED - MCU LOADING");
             else
                 set_status("INVALID .MOD FILE PATH");
-        } else if (s_pick_fpga)
-            fpgaupdate_request(full);
-        else
-            fwupdate_request(full);
+        } else if (s_pick_fpga) {
+            if (!fpgaupdate_request(full)) osd_log("FPGA: OTA STAGING BUSY - CANCEL OTHER UPDATE");
+        } else {
+            if (!fwupdate_request(full)) osd_log("MCU: OTA STAGING BUSY - CANCEL OTHER UPDATE");
+        }
         screen_pop();                          /* back to the parent screen */
         return;
     }
@@ -1139,30 +1140,6 @@ static void fpga_pick(int id)
     screen_push(&SCR_PICKER);
 }
 
-static void fpga_install(int id)
-{
-    (void)id;
-    /* Same freeze-frame pattern as the MCU installer, but here the SCREEN
-     * ITSELF dies (the running bitstream is erased before the config flash
-     * becomes writable), so this page is the last thing visible. */
-    s_fw_installing = true;
-    fpga_screen_clear();
-    put_row(0,  "           UPDATING FPGA CORE           ", true);
-    put_row(4,  "  THE SCREEN WILL GO COMPLETELY DARK    ", false);
-    put_row(5,  "  FOR ONE TO TWO MINUTES WHILE THE      ", false);
-    put_row(6,  "  NEW CORE IS WRITTEN. THIS IS NORMAL.  ", false);
-    put_row(9,  "  THE BOARD THEN RESTARTS BY ITSELF     ", false);
-    put_row(10, "  INTO THE NEW CORE.                    ", false);
-    put_row(13, "  IF NOTHING APPEARS AFTER THREE        ", false);
-    put_row(14, "  MINUTES, POWER OFF AND ON. IF STILL   ", false);
-    put_row(15, "  DARK, RE-FLASH THE FPGA FROM A PC     ", false);
-    put_row(16, "  (SEE THE BOARD README).               ", false);
-    put_row(23, "            DO NOT POWER OFF            ", true);
-    fpga_spi_reg_write(REG_TEXT_MODE, 1);
-    fpga_spi_reg_write(REG_VIDEO_ENABLE, 1);
-    fpgaupdate_commit();   /* the disk thread takes it from here */
-}
-
 static void fpga_cancel(int id)
 {
     (void)id;
@@ -1215,13 +1192,15 @@ static void fpga_build(void)
         m->action = fpga_pick;
         break;
     case FPU_CHECKING:
+    case FPU_STAGING:
+    case FPU_VERIFYING:
         mi_add(MI_INFO, fpgaupdate_message(), "");
+        mi_add(MI_INFO, "RUNNING FPGA REMAINS ACTIVE", "");
         break;
     case FPU_READY:
         mi_add(MI_INFO, fpgaupdate_message(), "");
         mi_add(MI_INFO, "", "");
-        m = mi_add(MI_ACTION, "INSTALL NOW", "");
-        m->action = fpga_install;
+        mi_add(MI_INFO, "A2 CHECKPOINT: STAGING ONLY - NO FPGA ERASE", "");
         m = mi_add(MI_ACTION, "CANCEL", "");
         m->action = fpga_cancel;
         break;
@@ -1235,11 +1214,9 @@ static void fpga_build(void)
         break;
     }
     mi_add(MI_INFO, "", "");
-    mi_add(MI_INFO, "USE THE .BIN FROM THE BUILD'S", "");
-    mi_add(MI_INFO, "IMPL/PNR DIRECTORY. THE FILE IS", "");
-    mi_add(MI_INFO, "VERIFIED BEFORE ANYTHING IS ERASED.", "");
-    mi_add(MI_INFO, "INSTALL BLANKS THE SCREEN FOR 1-2", "");
-    mi_add(MI_INFO, "MINUTES - DO NOT POWER OFF.", "");
+    mi_add(MI_INFO, "USE THE GOWIN RAW .BIN FROM IMPL/PNR", "");
+    mi_add(MI_INFO, "SD OR USB SOURCE - CRC VERIFIED IN MCU OTA FLASH", "");
+    mi_add(MI_INFO, "CANCEL TO RELEASE THE SHARED OTA STAGING AREA", "");
 }
 
 static const menu_screen_t SCR_FPGAUPDATE = { "FPGA UPDATE", fpga_build };
