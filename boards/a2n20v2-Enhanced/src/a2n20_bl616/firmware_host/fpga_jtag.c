@@ -21,7 +21,7 @@
 #include <string.h>
 
 #include "bflb_gpio.h"
-#include "usb_osal.h"
+#include "bflb_mtimer.h"
 #include "fpga_spi.h"
 #include "fpga_jtag.h"
 
@@ -233,7 +233,7 @@ bool fpga_jtag_flash_enter(void)
     /* erase runs on RTI clocks; give it time and clocks */
     for (int i = 0; i < 4000; i++)
         jtag_clk(0, 0);
-    usb_osal_msleep(20);
+    bflb_mtimer_delay_ms(20); /* terminal installer: no scheduler dependency */
     wait_status(GWSTAT_MEMORY_ERASE, GWSTAT_MEMORY_ERASE, 1000);
     fpga_jtag_ir(0x09);                  /* XFER_DONE */
     fpga_jtag_ir(GWIR_NOOP);
