@@ -9,7 +9,9 @@
 
 typedef enum {
     FPU_IDLE = 0,
-    FPU_CHECKING,     /* validating the picked .bin (disk thread) */
+    FPU_CHECKING,     /* validating size/layout and opening source */
+    FPU_STAGING,      /* copy source to reserved MCU OTA flash */
+    FPU_VERIFYING,    /* CRC readback of staged image */
     FPU_READY,        /* verified, ready to install               */
     FPU_INSTALL_REQ,  /* install requested; disk thread runs it   */
     FPU_ERROR,
@@ -18,11 +20,12 @@ typedef enum {
 /* Begin validating a bitstream file (path relative to the volume root). */
 bool fpgaupdate_request(const char *path);
 
-/* Erase + program + verify + reload + MCU restart. Only valid in READY.
- * The screen goes dark for the duration (~1-2 min). */
+/* A2 checkpoint: FPGA install is intentionally disabled. */
 void fpgaupdate_commit(void);
 
 void fpgaupdate_cancel(void);
+/* True while the shared OTA staging partition is owned by FPGA staging. */
+bool fpgaupdate_owns_stage(void);
 
 fpu_state_t fpgaupdate_state(void);
 const char *fpgaupdate_message(void);
