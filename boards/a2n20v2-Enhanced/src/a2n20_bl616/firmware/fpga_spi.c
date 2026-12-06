@@ -186,6 +186,13 @@ void fpga_spi_reg_write_raw(uint8_t reg, uint8_t val)
     cs_deassert();
 }
 
+/* The terminal commit caller owns the normal SPI mutex before switching
+ * to lock-free TCM writes. This prevents a preempted XFER/CS collision. */
+void fpga_spi_lock_for_restart(void)
+{
+    spi_lock_take();
+}
+
 /* Build the 7-byte XFER header at the start of spi_tx_scratch.
  * SUB0 format: { 0, RES=0, CRC_EN=0, INC=1, SPACE[2:0], DIR } */
 static inline void build_xfer_header(uint8_t space, uint32_t addr, uint16_t chunk, uint8_t dir)
