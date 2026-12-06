@@ -186,6 +186,39 @@ void fpga_spi_reg_write_raw(uint8_t reg, uint8_t val)
     cs_deassert();
 }
 
+/* Fatal diagnostics on the normal 80-column OSD, not DebugOverlay.
+ * The fault may have interrupted a normal transfer; reset CS framing.
+ * Use static data/bytewise exchange and whole aligned SDRAM words. */
+void fpga_spi_fatal_row(unsigned row,const char *message)
+{
+    if(!spi0 || !gpio_dev || !message || row>=24u) return;
+    static uint8_t frame[87];
+    uint32_t addr=0x020800u+0x50u*(row>>3)+((row&7u)<<8);
+    frame[0]=0x7f; frame[1]=0x12;
+    frame[2]=(uint8_t)addr; frame[3]=(uint8_t)(addr>>8);
+    frame[4]=(uint8_t)(addr>>16); frame[5]=80; frame[6]=0;
+    bool end=false;
+    for(unsigned i=0;i<80u;++i) {
+        uint8_t ch=' ';
+        if(!end) {
+            ch=(uint8_t)*message;
+            if(ch) ++message;
+            else { end=true; ch=' '; }
+        }
+        if(ch>='a' && ch<='z') ch-=32;
+        if(ch<32 || ch>126) ch=' ';
+        frame[7+(i^1u)]=(uint8_t)(ch+128u);
+    }
+    cs_deassert();
+    bflb_mtimer_delay_us(3);
+    cs_assert();
+    for(unsigned i=0;i<87u;++i) spi_xchg_byte(frame[i]);
+    cs_deassert();
+    fpga_spi_reg_write_raw(0x11,1);
+    fpga_spi_reg_write_raw(0x17,1);
+    fpga_spi_reg_write_raw(0x10,1);
+}
+
 /* The terminal commit caller owns the normal SPI mutex before switching
  * to lock-free TCM writes. This prevents a preempted XFER/CS collision. */
 void fpga_spi_lock_for_restart(void)
