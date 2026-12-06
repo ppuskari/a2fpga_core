@@ -22,6 +22,7 @@
 #include "osd_console.h"
 #include "fwupdate.h"
 #include "fpgaupdate.h"
+#include "fpga_spi.h"
 
 /* Flash layout (4 MB part; settings live in the last 4 KB sector):
  *   0x000000  Sipeed Stage-1 bootloader (never touched)
@@ -96,6 +97,50 @@ static uint8_t  s_buf[FWU_CHUNK];
 
 static struct bflb_device_s *s_spi0;  /* cached before commit_tcm starts */
 
+/* Prepack these frames into RAM BEFORE rewriting XIP flash. The TCM
+ * commit writer uses no strings, formatting, heap, or screen library.
+ * Existing MCU 80-column OSD uses adjacent byte lanes swapped (1,0,3,2).
+ * Row 19: SDRAM 0x020800 + 0x50*2 + (3<<8) = 0x020BA0.
+ * Exactly 80 bytes, aligned full SDRAM words, existing bytewise SPI path. */
+enum { FWU_ROW_COPY, FWU_ROW_VERIFY, FWU_ROW_OK, FWU_ROW_FAIL,
+       FWU_ROW_TRAP, FWU_ROW_COUNT };
+static uint8_t s_commit_rows[FWU_ROW_COUNT][87];
+
+static void prepare_commit_rows(void)
+{
+    static const char *const messages[FWU_ROW_COUNT] = {
+        "MCU FLASH: PROGRAMMING APPLICATION - DO NOT POWER OFF",
+        "MCU FLASH: VERIFYING APPLICATION - DO NOT POWER OFF",
+        "MCU FLASH: CRC OK - RESTARTING; IF STUCK, POWER CYCLE",
+        "MCU FLASH: VERIFY FAILED - RECOVER WITH PC STAGE2 FLASH",
+        "MCU FLASH: CPU EXCEPTION - RECOVER WITH PC STAGE2 FLASH"
+    };
+    for (unsigned row=0;row<FWU_ROW_COUNT;++row) {
+        uint8_t *p=s_commit_rows[row];
+        p[0]=0x7f; p[1]=0x12; /* XFER INC, SDRAM space 1, write */
+        p[2]=0xa0; p[3]=0x0b; p[4]=0x02;
+        p[5]=80; p[6]=0;
+        unsigned n=(unsigned)strlen(messages[row]);
+        for(unsigned i=0;i<80u;++i) {
+            unsigned logical=i^1u;
+            p[7+i]=(uint8_t)(0x80u+(logical<n ? messages[row][logical] : ' '));
+        }
+    }
+}
+
+/* Only called with interrupts off and the SPI bus reserved. No calls to
+ * flash-resident code. The SDK SPI exchange is already used by fwu_beacon. */
+__attribute__((noinline))
+static void ATTR_TCM_SECTION fwu_screen_row(unsigned row)
+{
+    if (!s_spi0 || row>=FWU_ROW_COUNT) return;
+    uint8_t rx;
+    *(volatile uint32_t *)(FWU_GLB_BASE + FWU_GPIO_CLR_OFF) = 1u << FWU_SPI_CS_PIN;
+    for(unsigned i=0;i<87u;++i)
+        bflb_spi_poll_exchange(s_spi0,&s_commit_rows[row][i],&rx,1);
+    *(volatile uint32_t *)(FWU_GLB_BASE + FWU_GPIO_SET_OFF) = 1u << FWU_SPI_CS_PIN;
+}
+
 /* Lock-free scratch-register write, same contract as fpga_spi_reg_write_raw
  * (all other contexts stopped) but TCM-clean: CS by direct GLB poke, data
  * via the TCM-resident bflb_spi_poll_exchange. */
@@ -119,6 +164,9 @@ static void ATTR_TCM_SECTION fwu_trap_tcm(void)
     unsigned long mcause, mepc;
     __asm volatile ("csrr %0, mcause" : "=r"(mcause));
     __asm volatile ("csrr %0, mepc"   : "=r"(mepc));
+    /* End a possibly interrupted transaction before emitting the error. */
+    *(volatile uint32_t *)(FWU_GLB_BASE + FWU_GPIO_SET_OFF) = 1u << FWU_SPI_CS_PIN;
+    fwu_screen_row(FWU_ROW_TRAP);
     fwu_beacon(0x07, 0xEE);
     fwu_beacon(0x0C, (uint8_t)mcause);
     fwu_beacon(0x0D, (uint8_t)(mepc >> 16));
@@ -177,6 +225,7 @@ void ATTR_TCM_SECTION fwupdate_restart_app(void)
     bflb_l1c_dcache_clean_all();
     bflb_l1c_dcache_invalidate_all();
     bflb_l1c_icache_invalid_all();
+    __asm volatile ("fence iorw, iorw\\n\\tfence.i" ::: "memory");
 
     ((void (*)(void))FWU_APP_ENTRY)();
     while (1) { }
@@ -205,6 +254,7 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
     bool ok = false;
 
     for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+        fwu_screen_row(FWU_ROW_COPY);
         fwu_beacon(0x0F, (uint8_t)attempt);
         fwu_beacon(0x0D, nchunks);
         for (uint32_t off = 0; off < len; off += FWU_CHUNK) {
@@ -226,6 +276,7 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
             }
         }
         /* verify */
+        fwu_screen_row(FWU_ROW_VERIFY);
         uint32_t crc = 0xFFFFFFFFu;
         for (uint32_t off = 0; off < len; off += FWU_CHUNK) {
             uint32_t n = len - off;
@@ -242,6 +293,7 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
     (void)flags;
     if (ok) {
         fwu_beacon(0x07, 0xF9);
+        fwu_screen_row(FWU_ROW_OK);
         fwupdate_restart_app();
     }
 
@@ -250,6 +302,7 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
      * into an unfetchable handler and freezes with no trace. Halt visibly
      * instead; recovery is the UPDATE-button boot mode + --stage2, exactly
      * as for a mid-commit power loss. */
+    fwu_screen_row(FWU_ROW_FAIL);
     fwu_beacon(0x07, 0xED);
     fwu_beacon(0x0C, 0xE3);
     fwu_beacon(0x0D, 0xE3);
@@ -321,6 +374,22 @@ bool fwupdate_dirty(void)
     return d;
 }
 
+/* Both warm-restart entry points use the same full VBUS discharge.
+ * No class-driver teardown: a stuck URB could block it indefinitely. */
+static void prepare_usb_restart(void)
+{
+    bflb_irq_disable(BL616_IRQ_USB);
+    volatile uint32_t *otg=(volatile uint32_t *)0x20072080u;
+    uint32_t v=*otg;
+    v |= (1u<<5); /* USB_A_BUS_DROP_HOV */
+    v &= ~(1u<<4); /* USB_A_BUS_REQ_HOV */
+    *otg=v;
+    usb_osal_msleep(1000);
+    GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_EXT_USB);
+    PDS_Turn_Off_USB();
+    HBN_Set_User_Boot_Config(0);
+}
+
 /* ---- disk-thread state machine ------------------------------------------ */
 void fwupdate_poll(void)
 {
@@ -329,34 +398,8 @@ void fwupdate_poll(void)
     if (s_restart_req && s_state != FWU_COMMIT_REQ) {
         osd_log("FWUPDATE: RESTARTING");
         usb_osal_msleep(200);
-        /* Hard teardown only — usbh_deinitialize() can block forever on a
-         * stuck class driver (see FWU_COMMIT_REQ below). Mask the IRQ; the
-         * VBUS drop + GLB reset + PDS power-off below do the real work. */
-        bflb_irq_disable(BL616_IRQ_USB);
-        /* Drop VBUS and hold it low so the (bus-powered) hub and devices
-         * get a REAL power cycle, not the ~10 ms brownout of the driver's
-         * init dance — a brownout zombies the hub's port controller (EP0
-         * answers, ports report unpowered, SET PORT_POWER is a no-op).
-         * The relaunched app's usb_hc_low_level_init restores VBUS. */
-        {
-            volatile uint32_t *otg = (volatile uint32_t *)(0x20072080u);
-            uint32_t v = *otg;
-            v |= (1u << 5);            /* USB_A_BUS_DROP_HOV */
-            v &= ~(1u << 4);           /* USB_A_BUS_REQ_HOV  */
-            *otg = v;
-            usb_osal_msleep(1000);
-        }
-        /* Hardware-reset the USB block (peripheral-level GLB reset — works
-         * regardless of the fused chip-reset situation). The relaunched
-         * app's usb_hc_low_level_init assumes power-on PHY/OTG state; a
-         * soft usbh_deinitialize alone leaves the port unable to detect
-         * devices. Also chops any in-flight EHCI DMA before RAM is reused. */
-        GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_EXT_USB);
-        /* Power the PHY off (PDS domain — untouched by the GLB reset).
-         * bflb_usb_phy_init only ORs the power bits in, so unless they
-         * start at 0 the "power-up" is a no-op and the port never detects
-         * devices after a restart. */
-        PDS_Turn_Off_USB();
+        prepare_usb_restart();
+        fpga_spi_lock_for_restart();
         fwupdate_restart_app();
     }
 
@@ -444,28 +487,17 @@ void fwupdate_poll(void)
 
     case FWU_COMMIT_REQ:
         osd_log("FWUPDATE: INSTALLING - DO NOT POWER OFF");
-        /* Let the menu finish painting its final instructions, then prepare
-         * the warm-boot environment. HARD USB teardown only: the polite
-         * usbh_deinitialize() walks every class driver and can block forever
-         * on a URB that never completes (observed 2026-07-09: install stuck
-         * at INSTALLING with USB torn half-down, commit never entered —
-         * LED green, flash untouched). It buys nothing here anyway: we are
-         * about to jump into a fresh image that re-initializes USB from
-         * power-on state. Mask the USB IRQ so no ISR fires into the dying
-         * block, then the GLB block reset chops any in-flight EHCI DMA and
-         * PDS powers the PHY off (bflb_usb_phy_init only ORs its power bits
-         * in, so the relaunched app needs them at 0). Clear the HBN
-         * user-boot override — the HBN domain survives warm resets and a
-         * stale boot-config there redirects the BootROM away from flash
-         * boot. */
+        /* Save everything needed before the terminal SPI lock. The app
+         * base comes from the running image's XIP mapping. */
         usb_osal_msleep(500);
-        bflb_irq_disable(BL616_IRQ_USB);
-        GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_EXT_USB);
-        PDS_Turn_Off_USB();
-        HBN_Set_User_Boot_Config(0);
-        s_spi0 = bflb_device_get_by_name("spi0");   /* for fwu_beacon */
-        s_state = FWU_IDLE;   /* moot — commit_tcm never returns */
-        commit_tcm(fwupdate_app_base(), s_size, s_file_crc);
+        prepare_commit_rows();
+        s_spi0 = bflb_device_get_by_name("spi0");
+        uint32_t base = fwupdate_app_base();
+        prepare_usb_restart();
+        fpga_spi_lock_for_restart();
+        /* commit_tcm disables interrupts first; no normal SPI users can
+         * interleave with its raw beacons/OSD writes. Never returns. */
+        commit_tcm(base, s_size, s_file_crc);
         break;
 
     default:
