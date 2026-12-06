@@ -371,7 +371,7 @@ module top #(
     // SDRAM regions in words 0x8000-0xFFFF.
     localparam [PORT_ADDR_WIDTH-1:0] SHADOW_WORD_BASE  = 21'h000000;  // 0MB
 `ifdef ENSONIQ
-    localparam [PORT_ADDR_WIDTH-1:0] ENSONIQ_WORD_BASE = 21'h010000;  // 128KB
+    localparam [PORT_ADDR_WIDTH-1:0] ENSONIQ_WORD_BASE = 21'h010000;  // byte $040000
 `endif
     // Native DOC $040000-$05FFFF; external instrument A/B at
     // $080000-$09FFFF / $0A0000-$0BFFFF (byte addresses).
@@ -2392,6 +2392,7 @@ wire [7:0] doc_128k_status_w;
                 .BASS_SUSTAIN_ENABLE(1'b1),
                 .HYBRID_FORCE_AY_MASK(MB_HYBRID_FORCE_AY_MASK),
                 .DECLICK_ENABLE(MB_DOC_DECLICK_ENABLE),
+                .INSTRUMENT_PROFILES_ENABLE(1'b1),
                 .COHERENT_PUBLISH_ENABLE(MB_DOC_COHERENT_PUBLISH_ENABLE)
             ) bridge (
                 .clk_i(clk_logic_w),
