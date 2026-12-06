@@ -1297,6 +1297,8 @@ module bl616_spi_connector #(
             7'h74: reg_rdata = fifo_rdata[15:8];
             7'h75: reg_rdata = fifo_rdata[23:16];
             7'h76: reg_rdata = fifo_rdata[31:24];
+            // Read capability + IIgs DIP; writes still FIFO_POP.
+            7'h77: reg_rdata = {7'b1011000, a2bus_if.sw_gs};
             7'h78: reg_rdata = {5'b0, capture_mode_o};
             7'h79: reg_rdata = {7'b0, capture_enable_o};
 
