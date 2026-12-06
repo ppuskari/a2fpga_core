@@ -59,6 +59,9 @@ void fpga_spi_reg_write_raw(uint8_t reg, uint8_t val);
  * immediately disable interrupts before any lock-free TCM SPI access.
  * NEVER call on a path that returns to normal service. */
 void fpga_spi_lock_for_restart(void);
+/* Terminal FPGA installer only, with SPI ownership and IRQs disabled. */
+uint8_t fpga_spi_reg_read_raw(uint8_t reg);
+bool fpga_spi_wait_ready_raw(uint32_t timeout_ms);
 
 /* XFER write: send data to FPGA memory space */
 void fpga_spi_xfer_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len);
