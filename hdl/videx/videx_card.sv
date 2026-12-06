@@ -86,7 +86,9 @@ module videx_card #(
         end
     end
 
-    wire live = card_enable;
+    // The physical IIgs DIP setting is authoritative. Do not infer IIe vs
+    // ][+ from softswitch accesses (upstream CP/M compatibility).
+    wire live = card_enable && !a2bus_if.sw_gs;
 
     wire card_sel       = live && (slot_if.card_id == ID) && a2bus_if.phi0;
     wire card_dev_sel   = card_sel && !slot_if.dev_select_n;   // $C0Bx
