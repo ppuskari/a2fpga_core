@@ -983,7 +983,7 @@ void disk_poll(void)
                 if (!slots_ok && audio_ok && !bt_reset_released()) {
                     slots_ok = true;
                     for (int i = 0; i < 8; i++) {
-                        uint8_t c = settings_slot_effective(i);
+                        uint8_t c = settings_slot_wire(i);
                         bool good = false;
                         for (int a = 0; a < 5 && !good; a++) {
                             fpga_spi_reg_write((uint8_t)(0x60 + i), c);
