@@ -183,7 +183,7 @@ static fs_req_t fs;
 static bool pending, failed, opened;
 static TickType_t deadline_start;
 static char path_copy[SETTINGS_NAME_LEN];
-static char status[41]="INSTRUMENT: READY";
+static char status[80]="INSTRUMENT: READY";
 static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
 static uint8_t meta[INST_META_BYTES];
 static bool a2_format, a3_format;
@@ -222,6 +222,7 @@ static void finish(void)
         memcpy(loaded_path,path_copy,strlen(path_copy)+1u);
         snprintf(status,sizeof(status),"INST LOADED %lu BYTES",(unsigned long)sample_bytes);
         osd_log("INST: BANK %u CRC %08lX OK",next_bank,(unsigned long)(crc^0xffffffffu));
+        osd_log("INST: ACTIVE - %lu WAVEFORM BYTES",(unsigned long)sample_bytes);
         if (total_retries) osd_log("INST: RECOVERED RETRIES %u",total_retries);
     }
     phase(I_IDLE);
@@ -243,6 +244,7 @@ bool instrument_bank_load(const char *path)
     crc=0xffffffffu;
     memset(h,0,sizeof(h));
     snprintf(status,sizeof(status),"INST: CHECKING FPGA");
+    osd_log("%s",status);
     phase(I_PROBE);
     return true;
 }
@@ -432,8 +434,14 @@ void instrument_bank_poll(void)
             close_or_finish(); return;
         }
         off+=INST_CHUNK;
-        if ((off % (a2_format?2048u:512u))==0u || off==sample_bytes)
-            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%lu",(unsigned long)off,(unsigned long)sample_bytes);
+        /* Report only readback-verified waveform bytes; logging is buffered
+         * and the existing OSD service coalesces console redraws. */
+        if ((off % (a2_format?2048u:512u))==0u || off==sample_bytes) {
+            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%lu B (%lu%%)",
+                     (unsigned long)off,(unsigned long)sample_bytes,
+                     (unsigned long)((off*100u)/sample_bytes));
+            osd_log("%s",status);
+        }
         if(off==sample_bytes) {
             if ((crc^0xffffffffu)!=le32(h+8)) inst_fail("PAYLOAD CRC");
             close_or_finish();
@@ -449,6 +457,7 @@ void instrument_bank_poll(void)
         opened=false;
         if(failed) { finish(); return; }
         snprintf(status,sizeof(status),"INST: COMMITTING BANK");
+        osd_log("%s",status);
         phase(I_COMMIT);
         return;
     case I_COMMIT:
