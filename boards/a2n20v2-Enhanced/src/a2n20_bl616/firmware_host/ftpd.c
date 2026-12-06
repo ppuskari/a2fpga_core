@@ -1,5 +1,5 @@
 /*
- * ftpd — minimal FTP server for the storage volume (port 21, one client).
+ * ftpd — LAN-only FTP server for the storage volume (port 21, two workers).
  *
  * Purpose: copy disk images on/off the USB stick over the LAN with a
  * mature client (Cyberduck, FileZilla, lftp) instead of shuttling the
@@ -25,6 +25,8 @@
 #include "lwip/netif.h"
 #include "usb_osal.h"
 #include "usb_config.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include "disk.h"
 #include "osd_console.h"
@@ -38,24 +40,50 @@
  * so a single-client server times out their uploads. Small session pool;
  * the FS proxy has exactly one FIL/DIR, so open->close operation groups
  * are serialized with s_fslock. */
-#define MAX_SESSIONS 3
+#define MAX_SESSIONS 2
+#define FTP_STACK_BYTES 4096u
 
 typedef struct {
     int     ctl;                      /* control connection        */
     int     pasv;                     /* passive listener          */
     char    cwd[CWD_MAX];             /* "" = volume root          */
     char    rnfr[CWD_MAX];            /* pending RNFR source       */
-    uint8_t xbuf[XFER_CHUNK];
+    TaskHandle_t worker;
+    StaticTask_t task;
+    StackType_t stack[FTP_STACK_BYTES/sizeof(StackType_t)];
     volatile bool in_use;
 } ftps_t;
 
 static ftps_t s_sess[MAX_SESSIONS];
 static usb_osal_mutex_t s_fslock;
+/* Transfers own s_fslock, so both workers can share one buffer. */
+static uint8_t s_xbuf[XFER_CHUNK];
 
-static void reply(ftps_t *fs, const char *s)
+static bool send_all(int fd,const void *buf,size_t n)
 {
-    lwip_send(fs->ctl, s, (int)strlen(s), 0);
-    lwip_send(fs->ctl, "\r\n", 2, 0);
+    const uint8_t *p=buf;
+    while(n) {
+        int sent=lwip_send(fd,p,n,0);
+        if(sent<=0) return false;
+        p+=sent;
+        n-=(size_t)sent;
+    }
+    return true;
+}
+
+static void socket_timeouts(int fd,unsigned recv_sec,unsigned send_sec)
+{
+    struct timeval rv={.tv_sec=recv_sec,.tv_usec=0};
+    struct timeval sv={.tv_sec=send_sec,.tv_usec=0};
+    lwip_setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&rv,sizeof(rv));
+    lwip_setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&sv,sizeof(sv));
+}
+
+static void reply(ftps_t *fs,const char *s)
+{
+    char line[192];
+    int n=snprintf(line,sizeof(line),"%s\r\n",s);
+    if(n>0 && (size_t)n<sizeof(line)) send_all(fs->ctl,line,(size_t)n);
 }
 
 static void replyf(ftps_t *fs, const char *fmt, ...)
@@ -223,14 +251,14 @@ static void do_retr(ftps_t *fs, const char *path)
     }
     bool ok = true;
     for (;;) {
-        fs_req_t rd = { .op = FSOP_READ, .buf = fs->xbuf, .len = XFER_CHUNK };
+        fs_req_t rd = { .op = FSOP_READ, .buf = s_xbuf, .len = XFER_CHUNK };
         if (disk_fs_request(&rd) != 0) {
             ok = false;
             break;
         }
         if (rd.out == 0)
             break;
-        if (lwip_send(dfd, fs->xbuf, (int)rd.out, 0) < 0) {
+        if (lwip_send(dfd, s_xbuf, (int)rd.out, 0) < 0) {
             ok = false;
             break;
         }
@@ -268,14 +296,14 @@ static void do_stor(ftps_t *fs, const char *path)
     }
     bool ok = true;
     for (;;) {
-        int r = lwip_recv(dfd, fs->xbuf, XFER_CHUNK, 0);
+        int r = lwip_recv(dfd, s_xbuf, XFER_CHUNK, 0);
         if (r == 0)
             break;
         if (r < 0) {
             ok = false;
             break;
         }
-        fs_req_t wr = { .op = FSOP_WRITE, .buf = fs->xbuf, .len = (uint32_t)r };
+        fs_req_t wr = { .op = FSOP_WRITE, .buf = s_xbuf, .len = (uint32_t)r };
         if (disk_fs_request(&wr) != 0 || wr.out != (uint32_t)r) {
             ok = false;               /* volume full? */
             break;
@@ -323,9 +351,11 @@ static void session(ftps_t *fs)
             for (char *p = line; *p; p++)
                 *p = (char)toupper((unsigned char)*p);
 
+            /* Do not log USER/PASS arguments. */
+            osd_log("FTP: CMD %.16s",line);
             char path[CWD_MAX];
             if (!strcmp(line, "USER")) {
-                reply(fs, "331 Any password will do.");
+                reply(fs, "230 Logged in.");
             } else if (!strcmp(line, "PASS")) {
                 reply(fs, "230 Logged in.");
             } else if (!strcmp(line, "SYST")) {
@@ -335,6 +365,10 @@ static void session(ftps_t *fs)
                 reply(fs, " SIZE");
                 reply(fs, " PASV");
                 reply(fs, "211 End");
+            } else if (!strcmp(line,"AUTH")) {
+                reply(fs,"534 TLS not available; plain FTP only.");
+            } else if (!strcmp(line,"OPTS") || !strcmp(line,"CLNT")) {
+                reply(fs,"200 OK.");
             } else if (!strcmp(line, "TYPE")) {
                 reply(fs, "200 Type set.");
             } else if (!strcmp(line, "NOOP")) {
@@ -461,13 +495,24 @@ static void session(ftps_t *fs)
 static void session_thread(void *arg)
 {
     ftps_t *fs = (ftps_t *)arg;
-    session(fs);
-    pasv_close(fs);
-    lwip_close(fs->ctl);
-    fs->ctl = -1;
-    fs->in_use = false;
-    osd_log("FTP: CLIENT DISCONNECTED");
-    usb_osal_thread_delete(NULL);
+    /* Persistent static workers: no task allocation when clients connect.
+     * SDK usb_osal_thread_create spins forever on allocation failure. */
+    for(;;) {
+        ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+        socket_timeouts(fs->ctl,300,15);
+        int one=1,idle=30,intvl=10,cnt=3;
+        lwip_setsockopt(fs->ctl,SOL_SOCKET,SO_KEEPALIVE,&one,sizeof(one));
+        lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPIDLE,&idle,sizeof(idle));
+        lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPINTVL,&intvl,sizeof(intvl));
+        lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPCNT,&cnt,sizeof(cnt));
+        osd_log("FTP: WORKER READY - SENDING 220");
+        session(fs);
+        pasv_close(fs);
+        lwip_close(fs->ctl);
+        fs->ctl=-1;
+        __atomic_store_n(&fs->in_use,false,__ATOMIC_RELEASE);
+        osd_log("FTP: CLIENT DISCONNECTED");
+    }
 }
 
 static void ftpd_thread(void *arg)
@@ -486,9 +531,9 @@ static void ftpd_thread(void *arg)
     sa.sin_addr.s_addr = PP_HTONL(INADDR_ANY);
     int one = 1;
     lwip_setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (lwip_bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) < 0)
-        return;
-    lwip_listen(lfd, MAX_SESSIONS);
+    if(lwip_bind(lfd,(struct sockaddr *)&sa,sizeof(sa))<0 || lwip_listen(lfd,MAX_SESSIONS)<0) {
+        osd_log("FTP: BIND/LISTEN FAILED"); lwip_close(lfd); return;
+    }
     osd_log("FTP: LISTENING ON PORT 21");
 
     for (;;) {
@@ -499,7 +544,7 @@ static void ftpd_thread(void *arg)
         }
         ftps_t *fs = NULL;
         for (int i = 0; i < MAX_SESSIONS; i++) {
-            if (!s_sess[i].in_use) {
+            if (s_sess[i].worker && !__atomic_load_n(&s_sess[i].in_use,__ATOMIC_ACQUIRE)) {
                 fs = &s_sess[i];
                 break;
             }
@@ -510,18 +555,23 @@ static void ftpd_thread(void *arg)
             lwip_close(fd);
             continue;
         }
-        fs->in_use = true;
-        fs->ctl = fd;
-        fs->pasv = -1;
+        fs->ctl=fd;
+        fs->pasv=-1;
+        __atomic_store_n(&fs->in_use,true,__ATOMIC_RELEASE);
         osd_log("FTP: CLIENT CONNECTED");
-        usb_osal_thread_create("ftps", 3072, CONFIG_USBHOST_PSC_PRIO + 1,
-                               session_thread, fs);
+        xTaskNotifyGive(fs->worker);
     }
 }
 
 void ftpd_init(void)
 {
     s_fslock = usb_osal_mutex_create();
+    for(unsigned i=0;i<MAX_SESSIONS;++i) {
+        ftps_t *fs=&s_sess[i];
+        fs->ctl=fs->pasv=-1;
+        fs->worker=xTaskCreateStatic(session_thread,"ftps",FTP_STACK_BYTES/sizeof(StackType_t),fs,
+            configMAX_PRIORITIES-1-(CONFIG_USBHOST_PSC_PRIO+1),fs->stack,&fs->task);
+    }
     usb_osal_thread_create("ftpd", 3072, CONFIG_USBHOST_PSC_PRIO + 1,
                            ftpd_thread, NULL);
 }
