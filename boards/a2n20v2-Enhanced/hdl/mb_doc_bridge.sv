@@ -58,6 +58,7 @@ module mb_doc_bridge #(
     input  logic        sdram_ready_i,
     input  logic        external_instrument_i, // verified bank, skip ROM preload
     input  logic        instrument_a2_i,
+    input  logic [1:0]  instrument_profile_i,
     output logic [3:0]  instrument_zone_o,
     input  logic [63:0] instrument_desc_i,
     input  logic        phi_tick_i, // same Apple PHI1 falling-edge tick as YM2149
@@ -153,7 +154,7 @@ module mb_doc_bridge #(
     logic [3:0] prev_amp_r [0:5];
     logic [3:0] prev_zone_r [0:5];
     logic prev_one_shot_r [0:5];
-    logic voice_one_shot_r, voice_half_loop_r;
+    logic voice_one_shot_r, voice_half_loop_r, voice_release_r;
     // Three logical primaries and one rotating spare per stereo side.
     // Swap ownership, not DOC state, so the old note keeps its exact phase.
     logic [2:0] primary_osc_r [0:5];
@@ -214,6 +215,8 @@ module mb_doc_bridge #(
             ((a == 8'h90) || (a == 8'hB0));
     endfunction
     wire voice_ind_w = independent_amp(voice_amp_r);
+    wire sustain_only_w = a2_bank_w && (instrument_profile_i == 2'd1 ||
+        (!voice_one_shot_r && !voice_half_loop_r));
     // Preserve one-shot banks, explicit note tokens and hardware YM envelopes.
     // The floor affects the envelope multiplier, not the requested AY level.
     wire fixed_loop_floor_w = PIANO_ENVELOPE_ENABLE &&
@@ -338,9 +341,9 @@ module mb_doc_bridge #(
     // Preserve the existing glide threshold and non-tagged AY behavior.
     wire note_restart_w = selected_note_active_w &&
         (!prev_active_r[voice_r] || (voice_ind_w != prev_ind_r[voice_r]) ||
-         selected_zone_w != prev_zone_r[voice_r] || note_step_w ||
+         selected_zone_w != prev_zone_r[voice_r] || (!sustain_only_w && note_step_w) ||
          (voice_ind_w ? (voice_amp_r[5] != prev_amp_r[voice_r][0]) :
-                        (amp_attack_w || (sampled_retrigger_w && voice_native_attack_r))));
+                        (!sustain_only_w && (amp_attack_w || (sampled_retrigger_w && voice_native_attack_r)))));
 
     // Fade the old note to zero before HALT/retrigger, retaining its
     // shadow registers until the new note is safe to start.
@@ -846,6 +849,7 @@ module mb_doc_bridge #(
             voice_rts_r <= 8'd0;
             voice_one_shot_r <= 1'b0;
             voice_half_loop_r <= 1'b0;
+            voice_release_r <= 1'b0;
             voice_tail_swap_r <= 1'b0;
             tail_init_r <= 1'b1;
             tail_step_r <= 3'd0;
@@ -952,6 +956,7 @@ module mb_doc_bridge #(
                     instrument_zone_o <= 4'd0;
                     voice_one_shot_r <= 1'b0;
                     voice_half_loop_r <= 1'b0;
+                    voice_release_r <= 1'b0;
                     state_r <= a2_bank_w ? ZONE_FETCH : DIVIDE;
                 end
 
@@ -967,8 +972,12 @@ module mb_doc_bridge #(
                         // Bit 6 is still zero: native bank selection unchanged.
                         voice_rts_r <= {instrument_desc_i[57],instrument_desc_i[30:24]};
                         dividend_r <= instrument_desc_i[55:32];
-                        voice_one_shot_r <= instrument_desc_i[56];
+                        // 0=loop, 1=attack-only, 2=attack+sustain with
+                        // generated release, 3=attack+sustain no tail.
+                        voice_one_shot_r <= instrument_desc_i[57:56] == 2'd1;
                         voice_half_loop_r <= instrument_desc_i[57];
+                        voice_release_r <= instrument_desc_i[57:56] == 2'd2 &&
+                            instrument_profile_i == 2'd0;
                         division_count_r <= 5'd24;
                         state_r <= DIVIDE;
                     end else begin
@@ -1019,7 +1028,8 @@ module mb_doc_bridge #(
                                 ind_done_r[voice_r] <= 1'b1;
                             prev_zone_r[voice_r] <= voice_zone_r;
                             prev_one_shot_r[voice_r] <= a2_bank_w && voice_one_shot_r;
-                            prev_half_loop_r[voice_r] <= a2_bank_w && voice_half_loop_r;
+                            // History bit qualifies generated release (tail or slow mute).
+                            prev_half_loop_r[voice_r] <= a2_bank_w && voice_release_r;
                             if (!selected_note_active_w) begin
                                 piano_env_r[voice_r] <= 8'd0;
                                 piano_tick_r[voice_r] <= 5'd0;
@@ -1060,7 +1070,7 @@ module mb_doc_bridge #(
                             ((piano_env_r[voice_r] < piano_floor_w) ?
                                 piano_floor_w : piano_env_r[voice_r]);
                         voice_level_direct_r <= voice_amp_r[4] ||
-                                                !PIANO_ENVELOPE_ENABLE;
+                                                !PIANO_ENVELOPE_ENABLE || sustain_only_w;
                         voice_level_active_r <= selected_note_active_w;
                     end
                     if (division_count_r == 5'd14) begin
