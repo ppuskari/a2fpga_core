@@ -629,8 +629,8 @@ wire doc_mem_rd_w;
             assign doc_mem_if.wr = '0;
             assign doc_mem_if.data = '0;
             assign doc_mem_if.byte_en = 4'b1111;
-            // Relative to physical DOC base $040000. External A/B
-            // occupy $060000/$070000; native bank 0/1 stay unchanged.
+            // Relative to physical DOC base $040000. Legacy external A/B
+            // occupy $060000/$070000 when the new mapping is disabled.
             wire external_bank_w = ENABLE_MB_EXTERNAL_BANK && mb_owner_w &&
                 (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2);
             // New external 128KiB slots: byte $080000-$09FFFF and
@@ -846,7 +846,8 @@ assign debug_internal_ctrl_data_o =
     wire [1:0] doc_mb_run_w;
     assign debug_mb_run_o = mb_owner_w ? doc_mb_run_w : 2'b00;
     doc5503 #(
-        .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK)
+        .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK),
+        .ENABLE_MB_SUSTAIN_ONLY(ENABLE_MB_128K_BANKS)
     ) doc5503 (
         .clk_i(a2bus_if.clk_logic),
         .reset_n_i(a2bus_if.system_reset_n),
