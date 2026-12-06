@@ -43,6 +43,11 @@ typedef enum {
     FWU_ERROR,
 } fwu_state_t;
 
+/* One-shot warm-boot receipt in FPGA scratch registers. The commit
+ * publishes it only after application CRC passes; main consumes it
+ * before writing normal startup debug codes. No settings flash writes. */
+bool fwupdate_consume_boot_receipt(void);
+
 /* Begin staging a firmware file (path relative to the volume root, no
  * "0:/" prefix). Returns false if an update is already in progress. */
 bool fwupdate_request(const char *path);
