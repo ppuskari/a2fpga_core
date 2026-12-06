@@ -45,6 +45,7 @@ module mb_doc_bridge #(
     // MCS writes registers 0..14 in sequence, interleaving both chips,
     // at ~79 Apple CPU cycles per register (~77us). A 200us idle
     // fallback also accommodates individual-register software.
+    parameter bit INSTRUMENT_PROFILES_ENABLE = 1'b0,
     parameter bit COHERENT_PUBLISH_ENABLE = 1'b0,
     parameter int COHERENT_IDLE_CYCLES = 10800,
     parameter logic [7:0] DECLICK_ATTACK_STEP = 8'd16,
@@ -215,8 +216,9 @@ module mb_doc_bridge #(
             ((a == 8'h90) || (a == 8'hB0));
     endfunction
     wire voice_ind_w = independent_amp(voice_amp_r);
-    wire sustain_only_w = a2_bank_w && (instrument_profile_i == 2'd1 ||
-        (!voice_one_shot_r && !voice_half_loop_r));
+    wire [1:0] instrument_profile_w = INSTRUMENT_PROFILES_ENABLE ? instrument_profile_i : 2'd0;
+    wire sustain_only_w = INSTRUMENT_PROFILES_ENABLE && (instrument_profile_w == 2'd1 ||
+        (a2_bank_w && !voice_one_shot_r && !voice_half_loop_r));
     // Preserve one-shot banks, explicit note tokens and hardware YM envelopes.
     // The floor affects the envelope multiplier, not the requested AY level.
     wire fixed_loop_floor_w = PIANO_ENVELOPE_ENABLE &&
@@ -969,7 +971,7 @@ module mb_doc_bridge #(
                         voice_zone_r <= instrument_zone_o;
                         voice_wtp_r <= instrument_desc_i[23:16];
                         // Private RTS bit 7 marks attack then second-half loop.
-                        // Bit 6 is still zero: native bank selection unchanged.
+                        // RTS bit 6 selects the upper 64KiB in A2I3 banks.
                         voice_rts_r <= {instrument_desc_i[57],instrument_desc_i[30:24]};
                         dividend_r <= instrument_desc_i[55:32];
                         // 0=loop, 1=attack-only, 2=attack+sustain with
@@ -977,7 +979,7 @@ module mb_doc_bridge #(
                         voice_one_shot_r <= instrument_desc_i[57:56] == 2'd1;
                         voice_half_loop_r <= instrument_desc_i[57];
                         voice_release_r <= instrument_desc_i[57:56] == 2'd2 &&
-                            instrument_profile_i == 2'd0;
+                            instrument_profile_w == 2'd0;
                         division_count_r <= 5'd24;
                         state_r <= DIVIDE;
                     end else begin
