@@ -53,6 +53,8 @@ sdk_add_compile_definitions(-DSSI263_DIAG_COUNTERS=${SSI263_DIAG_COUNTERS})
 sdk_add_link_options(-Wl,--wrap=exception_entry)
 # Upstream: recovered EHCI completions (SDK v2.3.27 CherryUSB).
 sdk_add_link_options(-Wl,--wrap=usbh_submit_urb)
+# lwIP explicitly handles ERR_MEM for socket mailboxes/semaphores.
+sdk_add_link_options(-Wl,--wrap=sys_mbox_new -Wl,--wrap=sys_sem_new -Wl,--wrap=sys_assert)
 
 # The host build routes FatFS disk_* between SD and USB in diskio_host.c, so
 # sdmm.c must export its SD logic as mmc_disk_* instead of owning disk_*.
@@ -107,6 +109,7 @@ target_sources(app PRIVATE
     telnetd.c
     sscbridge.c
     ftpd.c
+    lwip_alloc_guard.c
     boot_timeline.c
     ../firmware/gcr_dsk.c
     ../firmware/fpga_spi.c
