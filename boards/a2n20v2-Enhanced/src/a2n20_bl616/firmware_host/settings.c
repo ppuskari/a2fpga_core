@@ -9,17 +9,26 @@
 
 #define SETTINGS_SECTOR_BYTES 4096u
 
-/* MUST MATCH hdl/slots/slots.hex (slot 0..7). */
-const uint8_t settings_slot_hw_defaults[8] = { 0, 0, 3, 5, 2, 4, 6, 1 };
+/* MUST MATCH this Enhanced board's hdl/slots/slots.hex (slot 0..7).
+ * Slot 3 used to claim Uthernet in the map while the mailbox actually
+ * intercepted its registers. Preserve the proven mailbox as DEFAULT.
+ * Explicit Uthernet, EMPTY, or Videx assignments now mean what they say.
+ */
+const uint8_t settings_slot_hw_defaults[8] = { 0, 0, 3, 8, 2, 4, 6, 0 };
+
+uint8_t settings_slot_resolve(uint8_t c,int i)
+{
+    if(i<0 || i>=8) return 0;
+    if(c==0xFF) c=settings_slot_hw_defaults[i];
+    if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && i!=3) return 0;
+    if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
+    return c;
+}
 
 uint8_t settings_slot_effective(int i)
 {
-    uint8_t c = settings()->slot_cards[i];
-    if (c == 0xFF)
-        c = settings_slot_hw_defaults[i];
-    if (c == CARD_VIDEX && i != CARD_VIDEX_SLOT)
-        c = 0;
-    return c;
+    if(i<0 || i>=8) return 0;
+    return settings_slot_resolve(settings()->slot_cards[i],i);
 }
 
 static a2_settings_t s_cfg;
