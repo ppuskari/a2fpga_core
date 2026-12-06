@@ -54,6 +54,12 @@ void fpga_spi_reg_write(uint8_t reg, uint8_t val);
 /* Lock-free register write for FATAL error paths only (interrupts must be off). */
 void fpga_spi_reg_write_raw(uint8_t reg, uint8_t val);
 
+/* Terminal restart/commit only: wait for the current FPGA SPI transaction
+ * to finish, then retain ownership until the app restarts. Caller must
+ * immediately disable interrupts before any lock-free TCM SPI access.
+ * NEVER call on a path that returns to normal service. */
+void fpga_spi_lock_for_restart(void);
+
 /* XFER write: send data to FPGA memory space */
 void fpga_spi_xfer_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len);
 
