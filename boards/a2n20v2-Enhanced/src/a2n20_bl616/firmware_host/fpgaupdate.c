@@ -420,8 +420,13 @@ fpu_boot_result_t fpgaupdate_consume_boot_receipt(void)
 static void reload_and_restart(uint8_t code)
 {
     fpga_jtag_reload();
-    if(fpga_spi_wait_ready_raw(12000u))
+    if(fpga_spi_wait_ready_raw(12000u)) {
+        /* Let the new core know an MCU is present before the standalone
+         * fallback can boot the Apple with the default slot map. Main
+         * repeats this during normal startup. */
+        fpga_spi_reg_write_raw(0x30u,1u);
         publish_receipt(code);
+    }
     /* A timeout must NOT claim success. Startup also waits for FPGA ready. */
     fwupdate_restart_app();
     for(;;) { }
