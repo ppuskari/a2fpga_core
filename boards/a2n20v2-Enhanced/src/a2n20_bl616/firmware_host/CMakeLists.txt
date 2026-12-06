@@ -51,6 +51,8 @@ sdk_add_compile_definitions(-DSSI263_DIAG_COUNTERS=${SSI263_DIAG_COUNTERS})
 # DIAGNOSTIC: intercept the SDK's exception_entry (it only printf's the fault to a
 # UART we can't see) so __wrap_exception_entry can paint mcause/mepc on the overlay.
 sdk_add_link_options(-Wl,--wrap=exception_entry)
+# Upstream: recovered EHCI completions (SDK v2.3.27 CherryUSB).
+sdk_add_link_options(-Wl,--wrap=usbh_submit_urb)
 
 # The host build routes FatFS disk_* between SD and USB in diskio_host.c, so
 # sdmm.c must export its SD logic as mmc_disk_* instead of owning disk_*.
@@ -76,6 +78,7 @@ sdk_add_compile_definitions(-DHXCMOD_MAXCHANNELS=8)
 target_sources(app PRIVATE
     usbh_xinput.c
     usbh_hidinput.c
+    usb_urbfix.c
     ssi263_spi_bench.c
     ssi263_hybrid.c
     ../../../../../reference/ssi263/pico-v1.0.1/ssi263.c
