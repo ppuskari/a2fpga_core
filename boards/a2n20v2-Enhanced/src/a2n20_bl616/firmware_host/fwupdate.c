@@ -225,7 +225,7 @@ void ATTR_TCM_SECTION fwupdate_restart_app(void)
     bflb_l1c_dcache_clean_all();
     bflb_l1c_dcache_invalidate_all();
     bflb_l1c_icache_invalid_all();
-    __asm volatile ("fence iorw, iorw\\n\\tfence.i" ::: "memory");
+    __asm volatile ("fence iorw, iorw\n\tfence.i" ::: "memory");
 
     ((void (*)(void))FWU_APP_ENTRY)();
     while (1) { }
