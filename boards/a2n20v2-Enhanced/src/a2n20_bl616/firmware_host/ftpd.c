@@ -6,7 +6,7 @@
  * stick between machines. Plaintext, LAN-threat-model; any USER/PASS is
  * accepted. PASV and EPSV supported; active mode is not supported.
  *
- * Implemented: USER PASS SYST FEAT PWD CWD CDUP TYPE PASV LIST NLST RETR
+ * Implemented: USER PASS SYST FEAT PWD CWD CDUP TYPE PASV EPSV LIST NLST RETR
  * STOR DELE MKD RMD RNFR RNTO SIZE NOOP QUIT. Transfers stream through
  * the disk thread's FS proxy (disk_fs_request) in 4 KB steps, so Disk II
  * track serving never misses its cadence, and the currently MOUNTED
@@ -101,12 +101,15 @@ static void replyf(ftps_t *fs, const char *fmt, ...)
 static bool resolve(ftps_t *fs, const char *arg, char *out, size_t cap)
 {
     char tmp[CWD_MAX * 2];
+    int written;
+    if (strchr(arg,':') || strchr(arg,'\\')) return false;
     if (arg[0] == '/')
-        snprintf(tmp, sizeof(tmp), "%s", arg + 1);
+        written=snprintf(tmp, sizeof(tmp), "%s", arg + 1);
     else if (fs->cwd[0])
-        snprintf(tmp, sizeof(tmp), "%s/%s", fs->cwd, arg);
+        written=snprintf(tmp, sizeof(tmp), "%s/%s", fs->cwd, arg);
     else
-        snprintf(tmp, sizeof(tmp), "%s", arg);
+        written=snprintf(tmp, sizeof(tmp), "%s", arg);
+    if(written<0 || (size_t)written>=sizeof(tmp)) return false;
 
     /* normalize component by component */
     char comp[CWD_MAX];
@@ -295,7 +298,7 @@ static void do_retr(ftps_t *fs, const char *path)
             break;
     }
     fs_req_t c = { .op = FSOP_CLOSE };
-    disk_fs_request(&c);
+    if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
@@ -303,24 +306,20 @@ static void do_retr(ftps_t *fs, const char *path)
 
 static void do_stor(ftps_t *fs, const char *path)
 {
-    if (disk_path_mounted(path)) {
-        reply(fs, "550 File is a mounted disk image; eject it first.");
+    if(disk_path_mounted(path)) {
+        reply(fs,"550 File is a mounted disk image; eject it first.");
         return;
     }
+    /* Do not truncate an existing file unless the data socket connected. */
+    reply(fs,"150 Opening data connection.");
+    int dfd=data_accept(fs);
+    if(dfd<0) { reply(fs,"425 No data connection."); return; }
     usb_osal_mutex_take(s_fslock);
-    fs_req_t o = { .op = FSOP_OPEN_W, .path = path };
-    if (disk_fs_request(&o) != 0) {
+    fs_req_t o={.op=FSOP_OPEN_W,.path=path};
+    if(disk_path_mounted(path) || disk_fs_request(&o)!=0) {
         usb_osal_mutex_give(s_fslock);
-        reply(fs, "550 Cannot create file.");
-        return;
-    }
-    reply(fs, "150 Opening data connection.");
-    int dfd = data_accept(fs);
-    if (dfd < 0) {
-        fs_req_t c = { .op = FSOP_CLOSE };
-        disk_fs_request(&c);
-        usb_osal_mutex_give(s_fslock);
-        reply(fs, "425 No data connection.");
+        lwip_close(dfd);
+        reply(fs,"550 Cannot create file.");
         return;
     }
     bool ok = true;
@@ -339,7 +338,7 @@ static void do_stor(ftps_t *fs, const char *path)
         }
     }
     fs_req_t c = { .op = FSOP_CLOSE };
-    disk_fs_request(&c);
+    if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
@@ -352,6 +351,7 @@ static void session(ftps_t *fs)
 {
     char line[256];
     int  len = 0;
+    bool overflow=false;
     fs->cwd[0] = 0;
     fs->rnfr[0] = 0;
 
@@ -365,6 +365,7 @@ static void session(ftps_t *fs)
         if (c == '\n') {
             line[len] = 0;
             len = 0;
+            if(overflow) { overflow=false; reply(fs,"500 Command too long."); continue; }
             /* strip CR */
             char *cr = strchr(line, '\r');
             if (cr)
@@ -520,7 +521,7 @@ static void session(ftps_t *fs)
             }
         } else if (len < (int)sizeof(line) - 1) {
             line[len++] = c;
-        }
+        } else overflow=true;
     }
 }
 
