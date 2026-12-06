@@ -663,7 +663,7 @@ module top #(
     wire [7:0] hdmi_meter_clip_history_w;
     wire hdmi_meter_valid_w;
 
-    // ROMless slot-3 Media Mailbox, selected explicitly in slotmaker.
+    // ROMless relocatable Media Mailbox, selected explicitly in slotmaker.
     // It is independent of the current audio personality.
     wire media_spi_wr_w,media_spi_rd_w,media_spi_rd_valid_w;
     wire [23:0] media_spi_wr_addr_w,media_spi_rd_addr_w;
@@ -671,7 +671,7 @@ module top #(
     wire media_apple_rd_w;
     wire [7:0] media_apple_data_w;
 
-    slotmaker slotmaker (
+    slotmaker #(.SPLIT_MAP(1'b1)) slotmaker (
         .a2bus_if(a2bus_if),
         .a2mem_if(a2mem_if),
 
@@ -1827,17 +1827,13 @@ wire [7:0] doc_128k_status_w;
         !a2bus_if.sw_gs && !slot_if.dev_select_n &&
         (slot_if.card_id == MOCKINGBOARD_ID) && a2bus_if.phi0;
 
-    // M1 ROMless Apple slot-3 service, $C0B0-$C0BF on IIe and IIgs.
-    // No C300 ROM, no C800 expansion ROM, no IRQ, no slot-4 mouse claim.
-    // m2sel_n is a real bus-selection qualifier on the IIgs, and the
-    // existing apple_bus forces it active on the IIe (as slotmaker does).
-    // Slot 3 has exactly one owner. The mailbox must never respond to
-    // Videx CRTC or Uthernet II accesses in the same address range.
+    // ROMless mailbox on any selected DEVSEL slot 1..7. No slot ROM,
+    // expansion ROM or IRQ. Retain IIgs M2SEL qualification.
     wire media_slot3_sel_w =
         !a2bus_if.m2sel_n && a2bus_if.phi0 &&
-        (a2bus_if.addr[15:4] == 12'hC0B) &&
+        (a2bus_if.addr[15:7] == 9'b110000001) &&
         !slot_if.dev_select_n && slot_if.config_select_n &&
-        (slot_if.slot == 3'd3) && (slot_if.card_id == MEDIA_MAILBOX_ID);
+        (slot_if.slot != 3'd0) && (slot_if.card_id == MEDIA_MAILBOX_ID);
     media_mailbox_slot3 media_mailbox (
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w), // Apple /RESET must not clear audio/transfer
