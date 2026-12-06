@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build DOC A2I2 banks from WAV/FLAC samples. Requires numpy/scipy/soundfile.
+"""Build DOC A2I2/A2I3 banks from WAV/FLAC samples. Requires numpy/scipy/soundfile.
 
 Each zone is a single DOC wavetable, either one-shot or a prepared full-table
 loop. PCM gain is baked into the wave, preserving the established FPGA gain.
@@ -20,6 +20,7 @@ DOC_FRAME = 7159090.0 / 80.0
 HEADER = struct.Struct("<4sIII")
 TABLE_BYTES = 128
 SAMPLE_MAX = 65536
+SAMPLE_MAX_V3 = 131072
 SALAMANDER_URL = "https://raw.githubusercontent.com/sfzinstruments/SalamanderGrandPiano/master/Samples/"
 CREDITS = """Salamander Grand Piano V3, Alexander Holm (Yamaha C5).
 Source: https://github.com/sfzinstruments/SalamanderGrandPiano
@@ -45,10 +46,11 @@ def hz(midi):
 
 def descriptor(limit, address, size, res, k, one_shot):
     wts = int(math.log2(size))-8
-    return struct.pack("<HBB", limit, address>>8, (wts<<3)|res) + k.to_bytes(3,"little") + bytes([int(one_shot)])
+    return struct.pack("<HBB", limit, (address>>8)&255, ((address>>16)<<6)|(wts<<3)|res) + k.to_bytes(3,"little") + bytes([int(one_shot)])
 
-def validate(payload):
-    if len(payload) <= TABLE_BYTES or len(payload)>TABLE_BYTES+SAMPLE_MAX:
+def validate(payload, layout=2):
+    if layout not in (2,3): raise ValueError("unsupported layout")
+    if len(payload) <= TABLE_BYTES or len(payload)>TABLE_BYTES+(SAMPLE_MAX_V3 if layout==3 else SAMPLE_MAX):
         raise ValueError("payload size")
     waves=payload[TABLE_BYTES:]
     if len(waves)%256 or 0 in waves:
@@ -60,9 +62,11 @@ def validate(payload):
         limit,wtp,rts=struct.unpack("<HBB",d[:4])
         k=int.from_bytes(d[4:7],"little")
         size=256<<((rts>>3)&7)
-        addr=wtp<<8
+        addr=(wtp<<8)|((rts&0x40)<<10)
         low=prev+1 if prev else 2
-        if not max(2,prev)<=limit<=4095 or rts&0xc0 or addr%size or addr+size>len(waves) or d[7]>2 or not k or k//limit==0:
+        if (not max(2,prev)<=limit<=4095 or rts&(0x80 if layout==3 else 0xc0)
+                or addr%size or addr+size>len(waves) or (addr&65535)+size>65536
+                or d[7]>(3 if layout==3 else 2) or not k or k//limit==0):
             raise ValueError(f"invalid descriptor {i}")
         if limit==prev:
             if d!=last: raise ValueError("duplicate bound must repeat descriptor")
@@ -72,7 +76,7 @@ def validate(payload):
     if prev!=4095: raise ValueError("zone table does not cover all periods")
     return payload
 
-def encode(zones, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
+def encode(zones, ay_hz=AY_HZ, doc_frame=DOC_FRAME, layout=2):
     """Zones: dicts with midi or root_hz, rate, size, pcm, one_shot."""
     if not 1<=len(zones)<=16:
         raise ValueError("1 to 16 zones required")
@@ -90,8 +94,8 @@ def encode(zones, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
     for z in sorted(zones,key=lambda z:-z["size"]):
         z["address"]=len(image)
         image.extend(z["pcm"])
-    if len(image)>SAMPLE_MAX:
-        raise ValueError("waveforms exceed 64 KiB")
+    if layout not in (2,3) or len(image)>(SAMPLE_MAX_V3 if layout==3 else SAMPLE_MAX):
+        raise ValueError("waveforms exceed bank capacity")
     zones.sort(key=lambda z:-z["root"])
     if any(a["root"]<=b["root"] for a,b in zip(zones,zones[1:])):
         raise ValueError("root frequencies must be unique")
@@ -113,8 +117,8 @@ def encode(zones, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
         print(f"{root:8.2f} Hz  P {low:4d}-{limit:4d}  0x{z['address']:04X}  {z['size']:5d} B  {z['rate']:5d} Hz  RES {res}  K {k}")
         prev=limit
     table.extend([table[-1]]*(16-len(table)))
-    payload=validate(b"".join(table)+image)
-    return HEADER.pack(b"A2I2",len(payload),zlib.crc32(payload),2)+payload
+    payload=validate(b"".join(table)+image,layout)
+    return HEADER.pack(b"A2I3" if layout==3 else b"A2I2",len(payload),zlib.crc32(payload),layout)+payload
 
 def convert(path, rate, size, one_shot, gain=0.80, start_sec=None):
     import numpy as np
@@ -325,9 +329,9 @@ def audit_bank(path, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
         raise ValueError("truncated A2I2 header")
     magic, n, crc, layout = HEADER.unpack_from(data)
     payload = data[HEADER.size:]
-    if magic != b"A2I2" or layout != 2 or n != len(payload) or zlib.crc32(payload) != crc:
-        raise ValueError("invalid A2I2 header/CRC")
-    validate(payload)
+    if (magic,layout) not in ((b"A2I2",2),(b"A2I3",3)) or n != len(payload) or zlib.crc32(payload) != crc:
+        raise ValueError("invalid A2I2/A2I3 header/CRC")
+    validate(payload,layout)
     waves = payload[TABLE_BYTES:]
     prev = 0
     print(f"{path}: {len(waves)} waveform bytes, CRC32 {crc:08X}")
@@ -339,12 +343,12 @@ def audit_bank(path, ay_hz=AY_HZ, doc_frame=DOC_FRAME):
             continue
         low = prev+1 if prev else 2
         prev = limit
-        if d[7] != 2:
+        if d[7] not in (2,3):
             print(f"{low:4d}-{limit:4d}: non-half-loop flag {d[7]}, skipped")
             continue
         k = int.from_bytes(d[4:7],"little")
         wts, res = (rts>>3)&7, rts&7
-        size, addr = 256<<wts, wtp<<8
+        size, addr = 256<<wts, (wtp<<8)|((rts&0x40)<<10)
         half = size//2
         shift = 9+res-wts
         expected_cycles = half * 2**shift * (ay_hz/16) / (doc_frame*k)
@@ -410,7 +414,19 @@ def self_test():
     assert len(loop_result) == len(result)
     assert all(loop_result[16 + 8*i + 7] == 2 for i in range(16))
     validate(loop_result[16:])
-    print("A2I2 structural self-test passed (synthetic PCM, not audio or RTL simulation)")
+    zs128=[dict(z,size=z["size"]*2,pcm=bytes([128])*(z["size"]*2)) for z in zs]
+    large=encode(zs128,layout=3)
+    assert len(large)==16+128+131072
+    assert HEADER.unpack_from(large)[:1]==(b"A2I3",)
+    assert any(large[16+8*i+3]&0x40 for i in range(16))
+    assert any(not (large[16+8*i+3]&0x40) for i in range(16))
+    validate(large[16:],3)
+    try: validate(large[16:],2)
+    except ValueError: pass
+    else: raise AssertionError("128 KiB data accepted as A2I2")
+    for z in zs128: z["one_shot"]=3
+    validate(encode(zs128,layout=3)[16:],3)
+    print("A2I2/A2I3 structural self-test passed (synthetic PCM, not audio or RTL simulation)")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -426,6 +442,8 @@ def main():
     p.add_argument("--bass-root-ratio",type=float,default=.5,help="Transparent bass root / strongest upper harmonic (0..1; .25 reproduces A1)")
     p.add_argument("--audit-bank",type=pathlib.Path,help="Inspect existing A2I2 half-loop root energy and nominal pitch mapping")
     p.add_argument("--download",action="store_true",help="fetch only the selected original FLACs")
+    p.add_argument("--bank-kib",type=int,choices=(64,128),default=64,help="128 doubles Salamander zone bytes and increases source rate up to 44.1kHz; emits A2I3")
+    p.add_argument("--no-release",action="store_true",help="Mark attack+sustain zones as flag 3 (no synthesized release; A2I3)")
     p.add_argument("--layer",type=int,default=8,choices=range(1,17))
     p.add_argument("--gain",type=float,default=.8)
     p.add_argument("--ay-hz",type=float,default=AY_HZ)
@@ -442,17 +460,21 @@ def main():
         p.error("output and --salamander, --manifest or --diagnostic required")
     if a.sustain and not a.salamander:
         p.error('--sustain requires --salamander')
+    if a.no_release and not a.sustain:
+        p.error('--no-release requires a sustain preset')
+    layout=3 if a.bank_kib==128 or a.no_release else 2
+    preset=[(n,m,s*2,min(r*2,44100)) for n,m,s,r in PRESET] if a.bank_kib==128 else PRESET
     zones=[]
     if a.diagnostic:
         if not 0<a.gain<=1: p.error("gain must be >0 and <=1")
-        for name,midi,size,rate in PRESET:
+        for name,midi,size,rate in preset:
             root=hz(midi)
             pcm=bytes(128+round(127*a.gain*math.sin(2*math.pi*root*i/rate)*
                 math.exp(-3*i/rate)*min(1,(size-1-i)/max(1,rate*.025)))
                 for i in range(size))
             zones.append(dict(midi=midi,size=size,rate=rate,one_shot=True,pcm=pcm))
     elif a.salamander:
-        for name,midi,size,rate in PRESET:
+        for name,midi,size,rate in preset:
             zones.append(dict(file=locate(a.salamander,name,a.layer,a.download),midi=midi,size=size,rate=rate,one_shot=True,gain=a.gain))
     else:
         for z in json.loads(a.manifest.read_text(encoding="utf-8"))["zones"]:
@@ -469,10 +491,16 @@ def main():
                 if a.transparent_sustain and z["midi"] <= 54:
                     kwargs["fundamental_ratio"] = a.bass_root_ratio
                 z["pcm"], z["rate"] = converter(z["file"],int(z["rate"]),int(z["size"]),hz(z["midi"]),z["gain"],**kwargs)
-                z["one_shot"] = 2  # descriptor flag: attack then second-half loop
+                z["one_shot"] = 3 if a.no_release else 2
+            elif int(z["one_shot"]) in (2,3):
+                # Manifest half-loop declarations must actually generate
+                # a stable loop, not relabel one-shot PCM as a loop.
+                root=float(z.get("root_hz",hz(z.get("midi",69))))
+                z["pcm"],z["rate"]=convert_stable_sustain(
+                    z["file"],int(z["rate"]),int(z["size"]),root,z["gain"])
             else:
                 z["pcm"]=convert(z["file"],int(z["rate"]),int(z["size"]),z["one_shot"],z["gain"],z.get("start_sec"))
-    result=encode(zones,a.ay_hz,a.doc_frame)
+    result=encode(zones,a.ay_hz,a.doc_frame,layout)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_bytes(result)
     if a.salamander:
