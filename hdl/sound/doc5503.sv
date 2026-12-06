@@ -201,7 +201,8 @@ module doc5503 #(
     // An oscillator whose DOC volume register is zero
     // must contribute exactly zero to every mixer.
     parameter bit FORCE_ZERO_VOLUME_MUTE = 1'b1,
-    parameter bit ENABLE_MB_HALF_LOOP = 1'b0
+    parameter bit ENABLE_MB_HALF_LOOP = 1'b0,
+    parameter bit ENABLE_MB_SUSTAIN_ONLY = 1'b0
 
 ) (
     input clk_i,
@@ -2114,7 +2115,7 @@ if (!halt_w) begin
             // increment and bank. Force its half-table address bit, so
             // even a freshly reset accumulator fetches the stable loop.
             automatic logic [15:0] addr_w = curr_wave_addr_w | ptr_w |
-                ((ENABLE_MB_HALF_LOOP && mb_half_loop_enable_i &&
+                ((ENABLE_MB_SUSTAIN_ONLY && ENABLE_MB_HALF_LOOP && mb_half_loop_enable_i &&
                   mb_sustain_only_i && curr_osc_r < 5'd8 && curr_rts_r[7]) ?
                  (16'h0080 << curr_wts_w) : 16'h0000);
 
