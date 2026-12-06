@@ -54,6 +54,7 @@ bool g_slots_applied_early = false;
 #include "osd_console.h"    /* shared boot/status console */
 #include "settings.h"       /* persisted preferences (flash) */
 #include "menu.h"
+#include "fwupdate.h"
 #include "telnetd.h"
 #include "sscbridge.h"
 #include "ftpd.h"           /* gamepad menu system */
@@ -1196,8 +1197,7 @@ int main(void)
 
     /* SPI link to the FPGA works regardless of USB role. */
     fpga_spi_init();
-    dbg_stage(STG_SPI_INIT);
-    dbg_set(F_SPI_INIT);
+    /* Do not overwrite the previous app\'s update receipt yet. */
 
     /* From a cold power-up the FPGA is still loading its bitstream (~2.9 s at
      * the 2.5 MHz MSPI rate) long after the BL616 reaches main(). Every
@@ -1205,6 +1205,9 @@ int main(void)
      * issued before config-done, so wait for a genuine answer (device ID +
      * status, see fpga_spi_wait_ready) with generous margin over the load. */
     bool ready = fpga_spi_wait_ready(8000);
+    const bool updated = ready && fwupdate_consume_boot_receipt();
+    dbg_stage(STG_SPI_INIT);
+    dbg_set(F_SPI_INIT);
     dbg_stage(STG_FPGA_READY);
     if (ready) dbg_set(F_FPGA_READY);
     else printf("FPGA SPI: not ready after 8 s -- continuing degraded\r\n");
@@ -1222,6 +1225,10 @@ int main(void)
     /* Persisted preferences, then the gamepad menu that edits them. */
     settings_init();
     menu_init();
+    if (updated) {
+        osd_log("MCU UPDATE: CRC VERIFIED - NEW FIRMWARE BOOTED");
+        menu_request_update_success();
+    }
 #ifdef SSI263_HYBRID_SPI_BENCH
     /* Optional SPI throughput probe; do NOT run in ordinary firmware. */
     if (ready) {
