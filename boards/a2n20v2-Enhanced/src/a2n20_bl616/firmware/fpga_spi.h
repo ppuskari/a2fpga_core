@@ -53,6 +53,8 @@ void fpga_spi_reg_write(uint8_t reg, uint8_t val);
 
 /* Lock-free register write for FATAL error paths only (interrupts must be off). */
 void fpga_spi_reg_write_raw(uint8_t reg, uint8_t val);
+/* Best-effort fatal display, no locks/heap; IRQs must already be off. */
+void fpga_spi_fatal_row(unsigned row,const char *message);
 
 /* Terminal restart/commit only: wait for the current FPGA SPI transaction
  * to finish, then retain ownership until the app restarts. Caller must
