@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent
 MARKER = b"// EDU: "
 manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
 annotated = {}
-for index in ("fpga-annotations.json", "mcu-annotations.json", "integration-annotations.json"):
+for index in ("fpga-annotations.json", "mcu-annotations.json", "integration-annotations.json", "support-annotations.json", "audio-support-annotations.json"):
     for entry in json.loads((ROOT / index).read_text(encoding="utf-8")):
         annotated[entry["path"]] = entry
 failed = []

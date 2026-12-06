@@ -1,3 +1,13 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/ssc/super_serial_card.sv
+// EDU: Original blob: 1b7245e6948584673c35a43da765677060f62165
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Bus-visible 6551 UART and 2 KiB firmware ROM. Cnxx exposes slot firmware, DEVSEL UART registers, and
+// EDU: selected expansion ROM uses shared C800 space. Pair both slot ownership planes. Physical serial
+// EDU: wires connect to BL616 UART for Hayes/TCP bridge; baud control is exported to MCU. IRQ support is
+// EDU: parameterized; prevent a deselected virtual SSC from asserting an interrupt.
+// EDU: Original code and notices follow.
 // Super Serial Card
 //
 // The Super Serial Card is a serial card for the Apple II. It has a 6551 UART and a 2k ROM.

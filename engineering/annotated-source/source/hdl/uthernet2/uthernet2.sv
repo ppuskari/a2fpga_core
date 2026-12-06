@@ -1,3 +1,16 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/uthernet2/uthernet2.sv
+// EDU: Original blob: 2ea15ce3eafb9b354274c1e7e0f8dfa45c838400
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Hardware register front end of Uthernet II: W5100 indirect mode MR, address high, address low, data;
+// EDU: four registers mirrored across the 16-byte DEVSEL window. A2FPGA stores register space 0000-07FF and
+// EDU: TX/RX buffers 4000-7FFF in compressed 18 KiB BSRAM rather than allocating the entire sparse 32 KiB
+// EDU: address range. Apple accesses port A at bus timing, BL616 uses port B through SPI space 3. Socket
+// EDU: command writes ring a doorbell for MCU processing. The card has no Cnxx ROM requirement; M8 can
+// EDU: share logical slot 4 with Mockingboard IOSEL. This does not by itself verify MACRAW/IP65 on the
+// EDU: Apple.
+// EDU: Original code and notices follow.
 //
 // Uthernet II (WIZnet W5100) virtual card for the A2FPGA multicard bus
 //

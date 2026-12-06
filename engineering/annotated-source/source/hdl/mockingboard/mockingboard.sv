@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/mockingboard/mockingboard.sv
+// EDU: Original blob: b4b306995eaf3c3f89455f76939166efaa69c8e6
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Original compatibility path is two VIA 6522 controllers and two AY/YM-compatible PSGs. The Apple
+// EDU: software drives VIA ports and control lines rather than talking directly to the sound generator.
+// EDU: Capture of AY register writes feeds Enhanced translator without bypassing the native PSG envelope/FX
+// EDU: machinery. Runtime enable gates bus response and IRQ according to personality. SSI263 socket/front
+// EDU: end provides speech register and request behavior. The original module stays instantiated even
+// EDU: though the top's legacy MB enable parameter is zero, because AUDIO_MODE_MB_DOC enables it.
+// EDU: Original code and notices follow.
 //
 // Mockingboard clone for the Apple II
 // Model A: two AY-3-8913 chips for six audio channels

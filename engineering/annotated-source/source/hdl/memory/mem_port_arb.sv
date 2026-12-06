@@ -1,3 +1,16 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/memory/mem_port_arb.sv
+// EDU: Original blob: 3d7acf59af7483e28b43be947edc09a15c253fb9
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Small latch-and-replay arbiter combines lower-bandwidth storage clients into one SDRAM controller
+// EDU: port. Each client is allowed one outstanding request. Requests are latched, lowest index wins, and
+// EDU: controller request remains held until ready. Add per-client word-address base only at grant. An idle
+// EDU: gap between transactions allows the downstream edge detector to see a fresh request. The reason for
+// EDU: a hierarchical arbiter is physical timing: an ever-wider 108 MHz priority/mux cone failed above
+// EDU: seven controller ports. Fixed priority can starve a lower-priority client if higher-priority traffic
+// EDU: never yields.
+// EDU: Original code and notices follow.
 //
 // Memory port arbiter — N pulse-and-wait clients share one controller port
 //

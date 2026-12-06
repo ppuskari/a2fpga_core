@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/mockingboard/ssi263_p9_output_fir.sv
+// EDU: Original blob: 58d78f99205f3c2e73e204da0188d86e16665bd7
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Experimental output reconstruction: integrate held analog-like PCM to 4x oversampling and apply a
+// EDU: 193-tap Hamming FIR. A single multiplier is reused over 193 logic cycles per host sample rather than
+// EDU: 193 parallel DSP blocks. Q15 coefficients and a rounded reciprocal for area integration avoid
+// EDU: floating-point division. Wide signed accumulation before downshift prevents premature truncation.
+// EDU: The 54 MHz clock gives roughly 1224 cycles per 44.1 kHz output, permitting this serial schedule. P9
+// EDU: is a historical reference path, not current MCU hybrid output.
+// EDU: Original code and notices follow.
 // P9 reconstruction: physical switched-capacitor hold -> 4x PCM area
 // integration -> 193-tap Hamming FIR -> 44.1 kHz mono PCM.
 // Coefficients are re-derived from the MIT Pico SSI263 ssi263.c firwin.

@@ -1,3 +1,14 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/video/framebuffer_writer.sv
+// EDU: Original blob: dafb27f3d479cec5332ca5fb8eec12f158cf368f
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Thin adapter between pixel_stream_if generator and SDRAM framebuffer. Supplies hsync/vsync/scanline
+// EDU: and a 1-in-GAP_CYCLES pixel enable, then captures RGB at the appropriate cycle and writes
+// EDU: framebuffer data. Optional SuperSprite compositing is external to the base video generator; it
+// EDU: remains disabled in M8. The extra stage permits combinational overlay propagation without coupling
+// EDU: every generator to HDMI output timing.
+// EDU: Original code and notices follow.
 `timescale 1ns / 1ps
 //
 // Framebuffer Writer — Pixel Stream to Framebuffer Adapter

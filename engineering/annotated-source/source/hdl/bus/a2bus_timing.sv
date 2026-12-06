@@ -1,3 +1,13 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/bus/a2bus_timing.sv
+// EDU: Original blob: 7f7facc275dbb69bd07a2a02b5259e6bb45de2d9
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Synchronize Apple phase, Q3 and 7 MHz signals into the logic clock and generate edge enables.
+// EDU: Selecting cdc_denoise trades additional latency for resistance to glitches; sample timing must
+// EDU: account for that delay. These are clock-enable strobes for synchronous logic, not new unconstrained
+// EDU: clocks for arbitrary peripheral state machines.
+// EDU: Original code and notices follow.
 module a2bus_timing #(
     parameter int CLOCK_SPEED_HZ = 54_000_000,                      // 18.52 ns
     parameter int APPLE_HZ = 14_318_181,

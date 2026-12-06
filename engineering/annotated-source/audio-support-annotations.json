@@ -1,0 +1,14 @@
+[
+  {
+    "path": "hdl/sound/audio_timing.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "af135de458e5cc26beef767f2f8f7a4aae994a46"
+  },
+  {
+    "path": "hdl/sound/audio_out.v",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "1212c4d5d381e86dd2b2def67959c70c49664c9d"
+  }
+]

@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/sound/audio_out.v
+// EDU: Original blob: 1212c4d5d381e86dd2b2def67959c70c49664c9d
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Shared audio filter/DC-removal stage. Input is held after stable sampling, filter coefficient and
+// EDU: rate configuration control IIR processing, and output is delivered on the audio sample enable. Band
+// EDU: limiting reduces high-rate source energy that could fold into sampled output; DC blocking removes
+// EDU: steady offsets that would consume headroom. Fixed-point implementation and shared arithmetic suit
+// EDU: FPGA DSP resources. In this fork, MOD PCM is mixed independently at the final calibrated stage
+// EDU: rather than being sent through this native filter path.
+// EDU: Original code and notices follow.
 
 module audio_out
 #(

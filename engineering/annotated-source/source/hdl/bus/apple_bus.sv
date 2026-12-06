@@ -1,3 +1,16 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/bus/apple_bus.sv
+// EDU: Original blob: 6d82762f6c13469f8a6081c4fd6651248672a784
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Physical boundary between Apple bus and FPGA. The CPLD multiplexes address/data/control onto a small
+// EDU: set of pins; this RTL samples those values at the relevant phase and asserts read/write strobes. Use
+// EDU: timing-qualified captured address and data rather than treating physical bus values as synchronous
+// EDU: 54 MHz signals. Data-drive enable must be asserted only for a selected readable peripheral to avoid
+// EDU: contention with motherboard or physical cards. IIgs M2SEL/M2B0 and phase timing matter especially
+// EDU: for fast-mode access. The MCU ready/reset hold controls startup, not unrestricted CPU halt or DMA.
+// EDU: Board/device reset and Apple system reset have different purposes.
+// EDU: Original code and notices follow.
 // A2N20 Version 2 - Apple II Bus Interface (a2bridge CPLD boards)
 //
 // (c) 2023,2024,2025,2026 Ed Anuff <ed@a2fpga.com>

@@ -1,3 +1,14 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/sound/audio_timing.sv
+// EDU: Original blob: af135de458e5cc26beef767f2f8f7a4aae994a46
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Fractional-N sample cadence. Each accumulator adds the desired event frequency; when it crosses
+// EDU: input-clock frequency, subtract the modulus and emit one tick. Unlike integer division, this
+// EDU: produces the correct long-term average even when 27 MHz is not an integer multiple of 44.1 kHz, with
+// EDU: bounded clock-interval jitter. Separate accumulators produce LRCLK and BCLK edges. Preserve the HDMI
+// EDU: sample clock enable as the common consumption reference for independent audio streams.
+// EDU: Original code and notices follow.
 // audio_timing.sv
 // Fractional-N timing generator using $clog2-sized accumulators.
 // Generates exact-average AUDIO fs, I2S BCLK, and LRCLK from fast clk.

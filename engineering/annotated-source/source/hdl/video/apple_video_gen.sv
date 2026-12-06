@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/video/apple_video_gen.sv
+// EDU: Original blob: 4ae7bc000a3cd824608fd19f2094d1cf254c2832
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Apple video generator uses pixel clock enable inside the logic domain. Chunk-based fetch expands
+// EDU: 28-pixel groups, with mode-specific bit expansion, palette/artifact lookup and interleaved Apple row
+// EDU: addresses. Reusing the existing rendering algorithms behind pixel_stream_if permits either
+// EDU: framebuffer or direct output without duplicating video logic. Synchronous VRAM fetch and
+// EDU: deterministic priming are separate from pixel advancement. Correct 80-column lane ordering is
+// EDU: important; raw character bytes cannot simply be sent as sequential screen pixels.
+// EDU: Original code and notices follow.
 `timescale 1ns / 1ps
 //
 // Apple II Unified Video Generator
@@ -98,6 +110,8 @@ module apple_video_gen #(
     // ----------------------------------------------------------------------------------------------------------------
 
     // Regular Hires
+// EDU: Expand ordinary high-resolution bit patterns, including the extra boundary context used by artifact
+// EDU: color calculation.
     function automatic bit [28:0] expandHires40([31:0] vd);
         reg [28:0] vs;
         case ({vd[23],vd[7]})
@@ -146,6 +160,7 @@ module apple_video_gen #(
     endfunction
 
     // Double Hires
+// EDU: Expand double-hires data from the combined memory-bank word into a pixel chunk.
     function automatic bit [27:0] expandHires80([31:0] vd);
         reg [27:0] vs;
         vs = {
@@ -158,6 +173,7 @@ module apple_video_gen #(
     endfunction
 
     // Text expansion (character ROM byte -> 14 doubled pixels)
+// EDU: Expand a text glyph horizontally for the ordinary 40-column display.
     function automatic bit [13:0] expandText40([7:0] vd);
         reg [13:0] vs;
         vs = {
@@ -173,6 +189,7 @@ module apple_video_gen #(
     endfunction
 
     // Regular Lores
+// EDU: Expand selected low-resolution color nibbles into a chunk.
     function automatic bit [27:0] expandLores40([31:0] vd, bit seg);
         reg [27:0] vs;
         case (seg)
@@ -199,6 +216,7 @@ module apple_video_gen #(
     endfunction
 
     // Double Lores
+// EDU: Expand double-lores bank data with the corresponding color selection.
     function automatic bit [27:0] expandLores80([31:0] vd, bit seg);
         reg [27:0] vs;
         case (seg)
@@ -225,6 +243,7 @@ module apple_video_gen #(
     endfunction
 
     // Memory address generation, per Sather
+// EDU: Calculate the non-linear Apple text/graphics scanline memory address.
     function automatic bit [15:0] lineaddr([9:0] y, input gr);
         reg [15:0] a;
         a[2:0] = 4'b0;
@@ -321,6 +340,7 @@ module apple_video_gen #(
     // Nibble helper
     // ----------------------------------------------------------------------------------------------------------------
 
+// EDU: Derive the lookup index for artifact-color interpretation from pixel neighborhood/context.
     function automatic bit [3:0] calcNibble(
         input [PIX_HISTORY_SIZE-1:0] hist,
         input is_lores,
@@ -348,6 +368,7 @@ module apple_video_gen #(
     // Character ROM address helper
     // ----------------------------------------------------------------------------------------------------------------
 
+// EDU: Choose glyph ROM address from screen code, font state and scanline context.
     function automatic bit [11:0] charRomAddr(
         input [7:0] char_byte,
         input [2:0] line

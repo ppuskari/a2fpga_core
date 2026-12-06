@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/memory/apple_memory_sdram.sv
+// EDU: Original blob: 97a86df30c253b07de4977c29a7ba2092787a91b
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Shadow writes from the physical Apple memory bus to FPGA SDRAM so video can be rendered without
+// EDU: replacing motherboard RAM. The video reader sees a separate port. Main text/hires use SDRAM to
+// EDU: conserve BSRAM; VGC aux can be BSRAM or pre-interleaved SDRAM depending on elaboration. Bank and
+// EDU: softswitch interpretation is essential for IIe 80-column, double-hires and IIgs SHR. A bounded write
+// EDU: queue absorbs memory-service delay. A drop counter is evidence of lost shadow data, not a recovery
+// EDU: mechanism. Do not assume the shadow is CPU-accessible expansion RAM.
+// EDU: Original code and notices follow.
 // Tang Nano 20K SDRAM implementation of Apple II memory
 //
 // (c) 2023,2024,2025,2026 Ed Anuff <ed@a2fpga.com>
@@ -255,6 +267,8 @@ module apple_memory_sdram #(
 
     wire [31:0] hires_data_aux;
 
+// EDU: Combine byte lanes from the two memory banks for the generator's fetch order; pre-interleaving is an
+// EDU: alternative that trades SDRAM layout for fewer local RAM reads.
     function automatic [31:0] interleave_mux(input hi, input [31:0] data_a, input [31:0] data_b);
         logic [31:0] result = 0;
         if (hi) result = {data_b[31:24], data_a[31:24], data_b[23:16], data_a[23:16]};

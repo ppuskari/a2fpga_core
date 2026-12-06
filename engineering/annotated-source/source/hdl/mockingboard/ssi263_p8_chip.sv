@@ -1,3 +1,14 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/mockingboard/ssi263_p8_chip.sv
+// EDU: Original blob: 87abfadde5e87d2096e1dee7a68eb9741474fa86
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Historical experimental full-FPGA speech path, not enabled as the current production renderer.
+// EDU: Includes register/timing state, coefficient/parameter ROMs, glottal and noise excitation,
+// EDU: time-varying vocal-tract stages and output filtering. Fixed-point arithmetic and staged operations
+// EDU: limit hardware cost. Preserve as a reference for fidelity comparisons; enabling it would change
+// EDU: synthesis resources and cannot be considered a tested drop-in replacement for the BL616 hybrid.
+// EDU: Original code and notices follow.
 // SSI-263 P8 full-chip RTL architecture (bring-up / reference equivalence target).
 // Copyright (c) 2026, project contributors. MIT reference data and math from
 // Tamas Geczy ssi263-speech, pinned under reference/ssi263/pico-v1.0.1.
@@ -156,6 +167,7 @@ module ssi263_p8_chip #(
     assign phoneme_o=r0[5:0];
     assign r3_debug_o=r3;
 
+// EDU: Convert register parameters into XCK duration.
     function automatic [19:0] duration_ticks(
        input [7:0] ph, input [7:0] rate, input [1:0] md
     );
@@ -166,6 +178,7 @@ module ssi263_p8_chip #(
                                  (20'd4-{18'd0,ph[7:6]}));
        end
     endfunction
+// EDU: Clamp wide signed DSP result before narrowing.
     function automatic signed [31:0] clip32(input signed [63:0] v);
        begin
           if(v>64'sd2147483647) clip32=32'sh7fffffff;
@@ -173,6 +186,7 @@ module ssi263_p8_chip #(
           else clip32=v[31:0];
        end
     endfunction
+// EDU: Clamp at PCM16 endpoints rather than wrap.
     function automatic signed [15:0] clip16(input signed [63:0] v);
        begin
           if(v>64'sd32767) clip16=16'sh7fff;
@@ -180,6 +194,7 @@ module ssi263_p8_chip #(
           else clip16=v[15:0];
        end
     endfunction
+// EDU: Move a parameter toward its target to approximate speech transitions.
     function automatic [11:0] approach(
        input [11:0] value, input [11:0] dest,input [11:0] step
     );
@@ -205,6 +220,7 @@ module ssi263_p8_chip #(
     //        (4096*(16-RATE)); VA/FA use the 6x amp multiplier.
     // F1 alone uses the 2.25x field-speed factor from the pinned model.
     // Use a small 16-entry 1/(16-RATE) table, no runtime divider.
+// EDU: Look up fixed-point inverse rate factor rather than divide at every DSP tick.
     function automatic [12:0] rate_inv_q12(input [3:0] rate);
       case (rate)
         4'd0: rate_inv_q12=13'd256;
@@ -225,6 +241,7 @@ module ssi263_p8_chip #(
         default:rate_inv_q12=13'd4096;
       endcase
     endfunction
+// EDU: Convert articulation code into a fixed-point transition-rate factor.
     function automatic [14:0] art_rate_q12(input [2:0] a);
       case (a)
         3'd0:art_rate_q12=15'd5734;
@@ -259,6 +276,7 @@ module ssi263_p8_chip #(
        (amp_step_base_w >> 2);
     // R1 glide code table from pinned SSI263 params (Q12):
     // modes 1/2 are immediate; mode 3 applies step/FC tick.
+// EDU: Convert glide code into a bounded Q12 multiplier.
     function automatic [13:0] glide_mult_q12(input [2:0] code);
       case (code)
         3'd0:glide_mult_q12=14'd4096;

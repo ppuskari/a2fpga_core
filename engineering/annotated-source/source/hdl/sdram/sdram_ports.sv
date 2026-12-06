@@ -1,3 +1,13 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/sdram/sdram_ports.sv
+// EDU: Original blob: 83dd006b72524ca6b5ad20742b323541bf120317
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Wrapper maps SystemVerilog interface arrays to controller ports and parameterizes physical SDRAM
+// EDU: geometry and timing. Keep address units straight (word versus byte) and match burst length to
+// EDU: consumers. Timing values in ns must be translated to enough clock cycles; rounding down can violate
+// EDU: memory specifications. The wrapper exists to isolate clients from pin-level SDRAM commands.
+// EDU: Original code and notices follow.
 //
 // SystemVerilog port interfaces for the SDRAM module
 //

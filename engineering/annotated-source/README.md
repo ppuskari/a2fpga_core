@@ -8,11 +8,13 @@ This is the companion to the engineering history. It is a source-reading library
 
 ## Coverage
 
-The manifest contains 219 source/reference files from the framebuffer Gowin project, BL616 host/shared/device source, SSI263 reference, and license. 46 core files have manually authored educational overviews and 434 in-place explanations of selected functions, hardware states, and expressions; the remaining source files are exact reference copies, not yet individually annotated. A few notes with ambiguous source anchors are at the top of their files. This is a substantial first edition, not an exhaustive explanation of every line, helper, or imported algorithm. The three annotation indexes explicitly enumerate reviewed files.
+The manifest contains 219 source/reference files from the framebuffer Gowin project, BL616 host/shared/device source, SSI263 reference, and license. 66 core files have manually authored educational overviews and 458 in-place explanations of selected functions, hardware states, and expressions; the remaining source files are exact reference copies, not yet individually annotated. A few notes with ambiguous source anchors are at the top of their files. This is a substantial first edition, not an exhaustive explanation of every line, helper, or imported algorithm. The five annotation indexes explicitly enumerate reviewed files.
 
 - [FPGA annotation index](fpga-annotations.json)
 - [MCU annotation index](mcu-annotations.json)
 - [Integration annotation index](integration-annotations.json)
+- [Bus, video, memory and support annotations](support-annotations.json)
+- [Audio timing and output annotations](audio-support-annotations.json)
 - [Complete source inventory and original Git blobs](manifest.json)
 - [Reading guide and design invariants](READING-GUIDE.md)
 

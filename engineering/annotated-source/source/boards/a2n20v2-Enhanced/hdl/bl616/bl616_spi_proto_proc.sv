@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_proto_proc.sv
+// EDU: Original blob: 0a1d9217120a0c42f4f1383a3fe816619e7d18c9
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: SPI Mode 1 samples MOSI on falling SCLK and shifts MISO on rising SCLK. Byte assembly happens in
+// EDU: SCLK domain, parser in system-clock domain using toggle-based CDC. A toggle survives chip-select
+// EDU: boundaries; resetting it on every CS edge could look like a new received byte. Transfer header
+// EDU: includes space, address and length followed by direction-specific payload. Memory reads require
+// EDU: valid response; sender must obey byte cadence/handshake assumptions. Fast bursts can expose missed
+// EDU: CDC events or latency constraints, so preserve validated per-space transport modes.
+// EDU: Original code and notices follow.
 // BL616 4-Wire SPI Protocol Processor (Mode 1: CPOL=0, CPHA=1)
 // Uses SCLK as direct clock for shift registers (matches mcu_spi.v design)
 // with toggle-based CDC to hand off bytes to the system clock domain FSM.
@@ -221,6 +233,7 @@ module bl616_spi_proto_proc #(
 
                 if (byte_rx_stb) begin
                     case (st)
+// EDU: Recognize transaction opcode and select register or extended memory parser.
                         ST_IDLE: begin
                             status_ok     <= 1'b1;
                             status_crcerr <= 1'b0;
@@ -246,6 +259,7 @@ module bl616_spi_proto_proc #(
                             end
                         end
 
+// EDU: Service register payload/response.
                         ST_REG_RW: begin
                             if (op_is_read) begin
                                 reg_rd_req <= 1'b1;
@@ -279,6 +293,7 @@ module bl616_spi_proto_proc #(
                         end
 
                         // XFER subheader
+// EDU: Decode extended-transfer control field.
                         ST_X0: begin
                             sub0      <= spi_rx_byte;
                             sub_dir   <= spi_rx_byte[0];
@@ -293,6 +308,7 @@ module bl616_spi_proto_proc #(
                         ST_XA1: begin addr[15:8]  <= spi_rx_byte; st <= ST_XA2; end
                         ST_XA2: begin addr[23:16] <= spi_rx_byte; st <= ST_XL0; end
                         ST_XL0: begin len[7:0]    <= spi_rx_byte; st <= ST_XL1; end
+// EDU: Complete length field and enter the appropriate read/write path.
                         ST_XL1: begin
                             len[15:8]    <= spi_rx_byte;
                             len_cnt      <= {spi_rx_byte, len[7:0]};
@@ -307,6 +323,7 @@ module bl616_spi_proto_proc #(
                         end
 
                         // WRITE payload
+// EDU: Accept streamed write bytes, increment address and decrement remaining length.
                         ST_XPAY_WR: begin
                             if (len_cnt == 16'd0) begin
                                 st <= ST_DONE;
@@ -321,6 +338,7 @@ module bl616_spi_proto_proc #(
                         end
 
                         // READ payload (dummy byte first)
+// EDU: Handle initial dummy/latency phase of read transfer.
                         ST_XPAY_RD_DMY: begin
                             mem_rd_addr <= addr;
                             mem_rd_req  <= 1'b1;
@@ -328,6 +346,7 @@ module bl616_spi_proto_proc #(
                             st <= ST_XPAY_RD;
                         end
 
+// EDU: Return requested bytes and advance transaction state according to valid response.
                         ST_XPAY_RD: begin
                             if (len_cnt == 16'd0) begin
                                 tx_byte <= status_byte;

@@ -1,3 +1,14 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/video/vgc_gen.sv
+// EDU: Original blob: 2dad1b827ec831acd06f577e2bfd49f18aebdbaf
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: IIgs super-hires video generator for the pixel-stream pipeline. Read scanline control/palette and
+// EDU: pixel bytes using the VGC memory interface; convert the indexed color representation into RGB
+// EDU: output. The 320/640 modes have different pixel encoding and palette interpretation. Framebuffer
+// EDU: integration decouples Apple display timing from the fixed HDMI raster. Verify mode transitions and
+// EDU: IIgs bank-qualified writes on hardware; presence in netlist is not full visual parity.
+// EDU: Original code and notices follow.
 `timescale 1ns / 1ps
 //
 // Apple IIgs Video Graphics Controller — Unified Generator

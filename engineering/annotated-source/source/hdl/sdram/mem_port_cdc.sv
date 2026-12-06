@@ -1,3 +1,15 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/sdram/mem_port_cdc.sv
+// EDU: Original blob: 080f8962b5474b9ea5244f6157bfa655be212ce4
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Bridge 54 MHz client and 108 MHz SDRAM clocks. Capture the entire request bundle on a shared 108 MHz
+// EDU: edge; register availability back in the client domain. A 108 MHz ready pulse is too short for naive
+// EDU: 54 MHz sampling, especially two consecutive beats. An eight-entry Gray-pointer FIFO buffers
+// EDU: responses. Gray coding limits adjacent pointer transitions to one bit; synchronizers and FIFO
+// EDU: capacity still matter. Keep the related clock assumptions and constraints when porting to another
+// EDU: board.
+// EDU: Original code and notices follow.
 //
 // CDC wrapper for mem_port_if — bridges 54 MHz clients to 108 MHz SDRAM
 //

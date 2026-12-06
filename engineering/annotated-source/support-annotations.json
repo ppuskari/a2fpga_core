@@ -1,0 +1,110 @@
+[
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_proto_proc.sv",
+    "inline": 7,
+    "overviewFallback": 0,
+    "originalBlob": "0a1d9217120a0c42f4f1383a3fe816619e7d18c9"
+  },
+  {
+    "path": "hdl/bus/a2bus_timing.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "7f7facc275dbb69bd07a2a02b5259e6bb45de2d9"
+  },
+  {
+    "path": "hdl/bus/apple_bus.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "6d82762f6c13469f8a6081c4fd6651248672a784"
+  },
+  {
+    "path": "hdl/memory/apple_memory_sdram.sv",
+    "inline": 1,
+    "overviewFallback": 0,
+    "originalBlob": "97a86df30c253b07de4977c29a7ba2092787a91b"
+  },
+  {
+    "path": "hdl/memory/mem_port_arb.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "3d7acf59af7483e28b43be947edc09a15c253fb9"
+  },
+  {
+    "path": "hdl/mockingboard/mockingboard.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "b4b306995eaf3c3f89455f76939166efaa69c8e6"
+  },
+  {
+    "path": "hdl/mockingboard/ssi263_control.sv",
+    "inline": 1,
+    "overviewFallback": 0,
+    "originalBlob": "df75205d7fbf62f4eaa7ff6cc88ae3cea88a4de3"
+  },
+  {
+    "path": "hdl/mockingboard/ssi263_p8_chip.sv",
+    "inline": 7,
+    "overviewFallback": 0,
+    "originalBlob": "87abfadde5e87d2096e1dee7a68eb9741474fa86"
+  },
+  {
+    "path": "hdl/mockingboard/ssi263_p9_output_fir.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "58d78f99205f3c2e73e204da0188d86e16665bd7"
+  },
+  {
+    "path": "hdl/sdram/mem_port_cdc.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "080f8962b5474b9ea5244f6157bfa655be212ce4"
+  },
+  {
+    "path": "hdl/sdram/sdram_ports.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "83dd006b72524ca6b5ad20742b323541bf120317"
+  },
+  {
+    "path": "hdl/ssc/super_serial_card.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "1b7245e6948584673c35a43da765677060f62165"
+  },
+  {
+    "path": "hdl/support/cdc_fifo.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "0dfc8636fe7781b1e07c8ed8849b01f8c30868aa"
+  },
+  {
+    "path": "hdl/support/cdc_sampling.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "d68c8670e6e49883555e1605cd806a34f01ba165"
+  },
+  {
+    "path": "hdl/uthernet2/uthernet2.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "2ea15ce3eafb9b354274c1e7e0f8dfa45c838400"
+  },
+  {
+    "path": "hdl/video/apple_video_gen.sv",
+    "inline": 8,
+    "overviewFallback": 0,
+    "originalBlob": "4ae7bc000a3cd824608fd19f2094d1cf254c2832"
+  },
+  {
+    "path": "hdl/video/framebuffer_writer.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "dafb27f3d479cec5332ca5fb8eec12f158cf368f"
+  },
+  {
+    "path": "hdl/video/vgc_gen.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "2dad1b827ec831acd06f577e2bfd49f18aebdbaf"
+  }
+]

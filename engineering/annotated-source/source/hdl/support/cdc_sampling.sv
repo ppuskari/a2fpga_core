@@ -1,3 +1,14 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/support/cdc_sampling.sv
+// EDU: Original blob: d68c8670e6e49883555e1605cd806a34f01ba165
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Register in the fast domain, then two sampling registers in the slow domain. This reduces
+// EDU: metastability risk for a slowly changing signal. For a multi-bit word, two independent flip-flop
+// EDU: stages alone do not guarantee a coherent transaction; this design relies on the relevant data
+// EDU: stability/clock relationship. Do not substitute it for a request/ack or asynchronous FIFO for
+// EDU: arbitrary changing buses.
+// EDU: Original code and notices follow.
 module cdc_sampling #(
     parameter WIDTH = 8
 )(

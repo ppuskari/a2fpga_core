@@ -1,3 +1,13 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/mockingboard/ssi263_control.sv
+// EDU: Original blob: df75205d7fbf62f4eaa7ff6cc88ae3cea88a4de3
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Register/handshake approximation for SSI263. Five CPU registers, XCK-derived phoneme duration, CTL
+// EDU: power and A/R routed to the VIA. The physical register timing is different from rendering a PCM
+// EDU: waveform. Timing based on the Apple-derived XCK avoids using MCU task scheduling as the source of
+// EDU: host-visible interrupt cadence.
+// EDU: Original code and notices follow.
 // A2FPGA SSI-263 control front-end, P1 FPGA speech experiment.
 // Implemented independently in SystemVerilog using published chip behavior.
 // References: kue-m/mockingboard-pico (MIT, Kitcat 2026) and its vendored
@@ -41,6 +51,8 @@ module ssi263_control #(
     // Operating mode 1 uses one frame; other modes use
     // (4 - duration field) frames. This matches the reference C
     // core's *timer equation*, not its early A/R lookahead heuristics.
+// EDU: Compute frame ticks = 4096*(16-rate nibble), multiplied by duration factor except in one-frame mode;
+// EDU: match reference timer equation rather than claiming analog equivalence.
     function automatic [18:0] phoneme_ticks;
         input [7:0] phoneme_reg;
         input [7:0] rate_reg;
