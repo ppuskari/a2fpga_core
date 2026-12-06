@@ -656,10 +656,16 @@ static void picker_choose(int id)
                 set_status("SONG SELECTED - MCU LOADING");
             else
                 set_status("INVALID .MOD FILE PATH");
-        } else if (s_pick_fpga) {
-            if (!fpgaupdate_request(full)) osd_log("FPGA: OTA STAGING BUSY - CANCEL OTHER UPDATE");
-        } else {
-            if (!fwupdate_request(full)) osd_log("MCU: OTA STAGING BUSY - CANCEL OTHER UPDATE");
+        } else if (s_pick_fpga || s_pick_fw) {
+            /* Return to the owning updater, never silently switch targets.
+             * Publish feedback after screen_pop(), which clears the status. */
+            bool ok = s_pick_fpga ? fpgaupdate_request(full) : fwupdate_request(full);
+            bool fpga = s_pick_fpga;
+            screen_pop();
+            set_status(ok ? (fpga ? "FPGA IMAGE SELECTED" : "MCU IMAGE SELECTED")
+                          : "UPDATE NOT ACCEPTED - CANCEL OTHER STAGED IMAGE FIRST");
+            if (!ok) osd_log("%s: UPDATE REQUEST REJECTED", fpga ? "FPGA" : "MCU");
+            return;
         }
         screen_pop();                          /* back to the parent screen */
         return;
@@ -1046,20 +1052,25 @@ static bool s_fw_installing;   /* freeze the UI: the install page owns it */
 static void fw_install(int id)
 {
     (void)id;
+    if (fwupdate_state() != FWU_STAGED || fpgaupdate_owns_stage()) {
+        set_status("MCU IMAGE NOT READY - CANCEL FPGA UPDATE FIRST");
+        screen_refresh();
+        return;
+    }
     /* Paint a dedicated page and freeze the UI on it: the commit stops the
      * MCU (interrupts off) for the ~minute of flash writing, then the new
      * firmware restarts itself, so this frame is the instruction sheet for
      * the frozen period. */
     s_fw_installing = true;
     fpga_screen_clear();
-    put_row(0,  "          INSTALLING FIRMWARE           ", true);
+    put_row(0,  "          INSTALLING MCU FIRMWARE       ", true);
     put_row(4,  "  THE SCREEN WILL FREEZE FOR ABOUT A    ", false);
     put_row(5,  "  MINUTE WHILE THE UPDATE IS WRITTEN    ", false);
     put_row(6,  "  TO FLASH. THIS IS NORMAL.             ", false);
     put_row(9,  "  THE BOARD THEN RESTARTS BY ITSELF.    ", false);
     put_row(12, "  IF IT HAS NOT COME BACK AFTER TWO     ", false);
     put_row(13, "  MINUTES, POWER THE SYSTEM OFF AND ON. ", false);
-    put_row(16, "  THE FIRMWARE UPDATE SCREEN WILL SHOW  ", false);
+    put_row(16, "  THE MCU UPDATE SCREEN WILL SHOW       ", false);
     put_row(17, "  THE NEW BUILD TIME AFTERWARDS.        ", false);
     put_row(23, "            DO NOT POWER OFF            ", true);
     fpga_spi_reg_write(REG_TEXT_MODE, 1);
@@ -1087,9 +1098,14 @@ static void fw_build(void)
     }
     mi_add(MI_INFO, "", "");
 
+    if (fpgaupdate_owns_stage()) {
+        mi_add(MI_INFO, "FPGA UPDATE OWNS THE SHARED OTA STAGING AREA", "");
+        mi_add(MI_INFO, "RETURN TO FPGA UPDATE AND SELECT CANCEL WHEN READY", "");
+        return;
+    }
     switch (fwupdate_state()) {
     case FWU_IDLE:
-        m = mi_add(MI_ACTION, "CHOOSE FIRMWARE FILE (.BIN)", "");
+        m = mi_add(MI_ACTION, "CHOOSE MCU FIRMWARE FILE (.BIN)", "");
         m->action = fw_pick;
         break;
     case FWU_STAGING:
@@ -1100,14 +1116,14 @@ static void fw_build(void)
     case FWU_STAGED:
         mi_add(MI_INFO, fwupdate_message(), "");
         mi_add(MI_INFO, "", "");
-        m = mi_add(MI_ACTION, "INSTALL NOW", "");
+        m = mi_add(MI_ACTION, "INSTALL MCU FIRMWARE NOW", "");
         m->action = fw_install;
         m = mi_add(MI_ACTION, "CANCEL", "");
         m->action = fw_cancel;
         break;
     case FWU_ERROR:
         mi_add(MI_INFO, fwupdate_message(), "");
-        m = mi_add(MI_ACTION, "CHOOSE FIRMWARE FILE (.BIN)", "");
+        m = mi_add(MI_ACTION, "CHOOSE MCU FIRMWARE FILE (.BIN)", "");
         m->action = fw_pick;
         break;
     default:
@@ -1123,7 +1139,7 @@ static void fw_build(void)
     mi_add(MI_INFO, "BOOT MODE).", "");
 }
 
-static const menu_screen_t SCR_FWUPDATE = { "FIRMWARE UPDATE", fw_build };
+static const menu_screen_t SCR_FWUPDATE = { "MCU UPDATE", fw_build };
 
 /* ======================= SCREEN: FPGA UPDATE ============================== */
 static void fpga_pick(int id)
@@ -1187,6 +1203,12 @@ static void fpga_build(void)
         mi_add(MI_INFO, line, "");
         mi_add(MI_INFO, "", "");
     }
+    fwu_state_t fw = fwupdate_state();
+    if (fw != FWU_IDLE && fw != FWU_ERROR) {
+        mi_add(MI_INFO, "MCU UPDATE OWNS THE SHARED OTA STAGING AREA", "");
+        mi_add(MI_INFO, "RETURN TO MCU UPDATE AND SELECT CANCEL WHEN READY", "");
+        return;
+    }
     switch (fpgaupdate_state()) {
     case FPU_IDLE:
         m = mi_add(MI_ACTION, "CHOOSE CORE FILE (.BINX / .FS / .BIN)", "");
@@ -1222,6 +1244,37 @@ static void fpga_build(void)
 }
 
 static const menu_screen_t SCR_FPGAUPDATE = { "FPGA UPDATE", fpga_build };
+
+/* Single update hub: MCU stage2 and FPGA configuration have independent
+ * file pickers, validators and commit paths, but share the OTA scratch. */
+static void update_enter(int id)
+{
+    if (id == 0) screen_push(&SCR_FWUPDATE);
+    else if (id == 1) screen_push(&SCR_FPGAUPDATE);
+}
+
+static void update_build(void)
+{
+    menu_item_t *m = mi_add(MI_SUBMENU, "MCU UPDATE (BL616 STAGE2)", "");
+    m->action = update_enter;
+    m->id = 0;
+    m = mi_add(MI_SUBMENU, "FPGA UPDATE (GOWIN CORE)", "");
+    m->action = update_enter;
+    m->id = 1;
+    mi_add(MI_INFO, "", "");
+    mi_add(MI_INFO, "MCU: BL616 FIRMWARE .BIN - STAGE, VERIFY, INSTALL", "");
+    mi_add(MI_INFO, "FPGA: .BINX / .FS / RAW .BIN - STAGE AND VERIFY", "");
+    mi_add(MI_INFO, "ONLY ONE UPDATE MAY OWN THE SHARED STAGING AREA", "");
+    mi_add(MI_INFO, "CANCEL A STAGED IMAGE BEFORE SWITCHING TARGETS", "");
+    if (fpgaupdate_owns_stage())
+        mi_add(MI_INFO, "STAGING AREA OWNER: FPGA", "");
+    else if (fwupdate_state() != FWU_IDLE && fwupdate_state() != FWU_ERROR)
+        mi_add(MI_INFO, "STAGING AREA OWNER: MCU", "");
+    else
+        mi_add(MI_INFO, "STAGING AREA: AVAILABLE", "");
+}
+
+static const menu_screen_t SCR_UPDATE_HUB = { "FIRMWARE UPDATE", update_build };
 
 /* ======================= SCREEN: AUDIO CONFIG ============================== */
 /* Persist the audio personality and apply it LIVE through A3 0x6F;
@@ -1883,10 +1936,9 @@ static void root_enter(int id)
     case 3: screen_push(&SCR_STORAGE);    break;
     case 4: screen_push(&SCR_NETWORK);    break;
     case 5: screen_push(&SCR_USB);        break;
-    case 6: screen_push(&SCR_FWUPDATE);   break;
-    case 7: screen_push(&SCR_FPGAUPDATE); break;
-    case 8: screen_push(&SCR_MOD_LIBRARY); break;
-    case 9: screen_push(&SCR_MEDIA_MAILBOX); break;
+    case 6: screen_push(&SCR_UPDATE_HUB); break;
+    case 7: screen_push(&SCR_MOD_LIBRARY); break;
+    case 8: screen_push(&SCR_MEDIA_MAILBOX); break;
     }
 }
 
@@ -1917,10 +1969,10 @@ static void root_build(void)
 {
     static const char *const entries[] = {
         "SLOT ASSIGNMENTS", "AUDIO CONFIG", "DISK IMAGES", "STORAGE",
-        "NETWORK", "USB DEVICES", "FIRMWARE UPDATE", "FPGA UPDATE",
+        "NETWORK", "USB DEVICES", "FIRMWARE UPDATE",
         "MCU MOD PLAYER", "MEDIA MAILBOX"
     };
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < (int)(sizeof(entries)/sizeof(entries[0])); i++) {
         menu_item_t *m = mi_add(MI_SUBMENU, entries[i], "");
         m->action = root_enter;
         m->id = i;
