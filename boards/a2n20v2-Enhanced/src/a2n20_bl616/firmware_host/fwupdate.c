@@ -397,7 +397,7 @@ bool fwupdate_dirty(void)
 
 /* Both warm-restart entry points use the same full VBUS discharge.
  * No class-driver teardown: a stuck URB could block it indefinitely. */
-static void prepare_usb_restart(void)
+void fwupdate_prepare_usb_restart(void)
 {
     bflb_irq_disable(BL616_IRQ_USB);
     volatile uint32_t *otg=(volatile uint32_t *)0x20072080u;
@@ -419,7 +419,7 @@ void fwupdate_poll(void)
     if (s_restart_req && s_state != FWU_COMMIT_REQ) {
         osd_log("FWUPDATE: RESTARTING");
         usb_osal_msleep(200);
-        prepare_usb_restart();
+        fwupdate_prepare_usb_restart();
         fpga_spi_lock_for_restart();
         fwupdate_restart_app();
     }
@@ -514,7 +514,7 @@ void fwupdate_poll(void)
         prepare_commit_rows();
         s_spi0 = bflb_device_get_by_name("spi0");
         uint32_t base = fwupdate_app_base();
-        prepare_usb_restart();
+        fwupdate_prepare_usb_restart();
         fpga_spi_lock_for_restart();
         /* commit_tcm disables interrupts first; no normal SPI users can
          * interleave with its raw beacons/OSD writes. Never returns. */
