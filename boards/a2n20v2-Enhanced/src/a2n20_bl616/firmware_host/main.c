@@ -447,39 +447,23 @@ static volatile uint16_t g_bi_mps = 0;     /* bulk-IN max packet size */
 static volatile uint8_t  g_data_an = 0;    /* data interface altsetting_num */
 static volatile int      g_si_ret = -1;    /* our SET_INTERFACE(data) return */
 
-/* Carrier-gated RX re-arm (Linux usbnet parity). Linux only submits RX URBs
- * AFTER netif_carrier_on(), which fires when the interrupt-IN status reports
- * NETWORK_CONNECTION=connected. CherryUSB arms RX at connect() time, before the
- * notification, and never re-arms. We replicate Linux: defer the first bulk-IN
- * submit until carrier-up, then re-assert SET_INTERFACE(alt) + packet filter and
- * only then queue the read. See agent line-by-line analysis (2026-06-18). */
-static volatile bool g_carrier_up   = false; /* set by intin_cb on link-up */
-static volatile bool g_rearm_done   = false; /* re-arm performed once */
-/* Host bulk-IN data toggle. CherryUSB v1.5.3 stores the toggle per-URB and only
- * advances it on a COMPLETED transfer; SET_INTERFACE resets the DEVICE toggle
- * but not the host's. If they disagree, EHCI silently drops every IN packet and
- * the qTD stays Active forever (bn=0, no error). We own g_eth_bulkin_urb, and
- * usbh_bulk_urb_fill does not clear data_toggle, so we drive it directly and
- * sweep 0<->1 until the first frame lands; after that the HC carries it forward. */
+/* M10: prefer carrier notification, but allow bounded initial RX arm even
+ * if the gadget does not notify. Do not reset the toggle on each retry. */
+static volatile bool g_carrier_up = false;
+static volatile bool g_rearm_done = false;
 
 USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_inbuf[1600];
 USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_ntbuf[16];
 static struct usbh_urb g_eth_bulkin_urb;
 static struct usbh_urb g_eth_intin_urb;
 
-/* One-line status on the Apple II text screen (persists; not overwritten by the
- * xinput search loop, which only touches the overlay). */
-static void eth_status(const char *msg)
-{
-    osd_log("%s", msg);
-}
-
 /* netif->linkoutput: stock TX (works). */
 static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
 {
     (void)netif;
+    if (!g_ecm) return ERR_IF;
     uint8_t *txbuf = usbh_cdc_ecm_get_eth_txbuf();
-    if (!g_ecm || txbuf == NULL || p->tot_len > 1514) {
+    if (txbuf == NULL || p->tot_len > 1514) {
         return ERR_BUF;
     }
     uint8_t *q = txbuf;

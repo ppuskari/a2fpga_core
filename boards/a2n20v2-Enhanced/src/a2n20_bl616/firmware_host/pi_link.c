@@ -43,8 +43,10 @@ static void pack(uint8_t h[12], uint8_t op, uint32_t n)
 }
 static bool wait_ready(int fd, bool write, uint64_t deadline)
 {
-    while (now_us()<deadline) {
-        uint64_t left=deadline-now_us();
+    for (;;) {
+        uint64_t now=now_us();
+        if(now>=deadline) return false;
+        uint64_t left=deadline-now;
         if(left>1000000u) left=1000000u;
         struct timeval tv={.tv_sec=(long)(left/1000000u),.tv_usec=(long)(left%1000000u)};
         fd_set f; FD_ZERO(&f); FD_SET(fd,&f);
@@ -52,7 +54,6 @@ static bool wait_ready(int fd, bool write, uint64_t deadline)
         if(rc>0) return true;
         if(rc<0 && errno!=EINTR) return false;
     }
-    return false;
 }
 static bool transfer(int fd, uint8_t *p, size_t n, bool write, uint64_t deadline)
 {
@@ -81,6 +82,9 @@ static int connect_pi(void)
     if(fd<0)return -1;
     uint32_t one=1;
     if(lwip_ioctl(fd,FIONBIO,&one)<0) goto fail;
+    /* Avoid Nagle/delayed-ACK dominating small request RTT measurements. */
+    int nodelay=1;
+    (void)lwip_setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof nodelay);
     struct sockaddr_in sa;
     memset(&sa,0,sizeof sa);
     sa.sin_family=AF_INET;sa.sin_port=PP_HTONS(PI_PORT);

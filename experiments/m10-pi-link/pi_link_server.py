@@ -65,7 +65,8 @@ def session(sock):
             raise ValueError("unknown operation")
         if op != 1:
             elapsed = max(time.monotonic() - start, 1e-6)
-            print(f"op={op} bytes={n} {n/elapsed/1024:.1f} KiB/s verified on receiving side", flush=True)
+            detail = "verified upload" if op == 3 else "download sent; MCU checks bytes"
+            print(f"op={op} bytes={n} {n/elapsed/1024:.1f} KiB/s {detail}", flush=True)
 
 def main():
     ap = argparse.ArgumentParser()
@@ -81,6 +82,7 @@ def main():
             conn, addr = listener.accept()
             print("client", addr, flush=True)
             with conn:
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 try:
                     session(conn)
                 except EOFError:

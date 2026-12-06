@@ -18,7 +18,7 @@ fi
 if [[ -d "$g" ]]; then
     echo "Our gadget already exists; run $0 down before recreating"; exit 1
 fi
-if lsmod | grep -q '^g_ether '; then
+if [[ -d /sys/module/g_ether ]]; then
     echo "g_ether already loaded; disable legacy gadget before using ECM-only script"; exit 1
 fi
 for f in "$root"/*/UDC; do
@@ -40,7 +40,7 @@ echo "M10 ECM link" > "$g/strings/0x409/product"
 mkdir "$g/configs/c.1"
 mkdir "$g/configs/c.1/strings/0x409"
 echo ECM > "$g/configs/c.1/strings/0x409/configuration"
-# Self-powered bench: use a powered USB hub; no second unisolated supply.
+# Bus-powered descriptor: use an adequately powered USB hub; no second unisolated supply.
 echo 0x80 > "$g/configs/c.1/bmAttributes"
 echo 500 > "$g/configs/c.1/MaxPower"
 mkdir "$g/functions/ecm.usb0"
