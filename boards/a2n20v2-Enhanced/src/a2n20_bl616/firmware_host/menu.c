@@ -1048,6 +1048,8 @@ static void fw_pick(int id)
 }
 
 static bool s_fw_installing;   /* freeze the UI: the install page owns it */
+static bool s_fw_boot_success;
+static bool s_fw_success_pending;
 
 static void fw_install(int id)
 {
@@ -1096,6 +1098,8 @@ static void fw_build(void)
                  (unsigned long)fwupdate_app_base());
         mi_add(MI_INFO, b, "");
     }
+    if (s_fw_boot_success)
+        mi_add(MI_INFO, "MCU UPDATE SUCCESSFUL - NEW FIRMWARE BOOTED", "");
     mi_add(MI_INFO, "", "");
 
     if (fpgaupdate_owns_stage()) {
@@ -2126,6 +2130,12 @@ void menu_request_menu_view(void)
     s_req_menu_view = true;
 }
 
+void menu_request_update_success(void)
+{
+    s_fw_boot_success = true;
+    s_fw_success_pending = true;
+}
+
 void menu_input(uint16_t buttons)
 {
     if (s_fw_installing)
@@ -2152,6 +2162,18 @@ void menu_input(uint16_t buttons)
     uint16_t inj = s_inject;
     s_inject = 0;
     buttons |= inj;
+
+    /* The FPGA may retain the old install screen across an MCU jump.
+     * Restore both the logical view and the actual HDMI owner together,
+     * on the first normal menu tick, after all startup tasks are created. */
+    if (s_fw_success_pending) {
+        s_fw_success_pending = false;
+        screen_push(&SCR_UPDATE_HUB);
+        screen_push(&SCR_FWUPDATE);
+        enter_view(VIEW_MENU);
+        set_status("UPDATE SUCCESSFUL - TAB: APPLE VIDEO  Y: CONSOLE");
+        paint();
+    }
 
     if (s_req_menu_view) {
         s_req_menu_view = false;
