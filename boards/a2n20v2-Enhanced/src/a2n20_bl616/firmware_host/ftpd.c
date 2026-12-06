@@ -4,8 +4,7 @@
  * Purpose: copy disk images on/off the USB stick over the LAN with a
  * mature client (Cyberduck, FileZilla, lftp) instead of shuttling the
  * stick between machines. Plaintext, LAN-threat-model; any USER/PASS is
- * accepted. Passive mode only (every modern client defaults to PASV;
- * PORT gets 502).
+ * accepted. PASV and EPSV supported; active mode is not supported.
  *
  * Implemented: USER PASS SYST FEAT PWD CWD CDUP TYPE PASV LIST NLST RETR
  * STOR DELE MKD RMD RNFR RNTO SIZE NOOP QUIT. Transfers stream through
@@ -152,7 +151,7 @@ static void pasv_close(ftps_t *fs)
     }
 }
 
-static void cmd_pasv(ftps_t *fs)
+static void cmd_pasv(ftps_t *fs,bool extended)
 {
     pasv_close(fs);
     fs->pasv = lwip_socket(AF_INET, SOCK_STREAM, 0);
@@ -172,12 +171,30 @@ static void cmd_pasv(ftps_t *fs)
         return;
     }
     socklen_t sl = sizeof(sa);
-    lwip_getsockname(fs->pasv, (struct sockaddr *)&sa, &sl);
-    uint16_t port = lwip_ntohs(sa.sin_port);
-    uint32_t ip = netif_default ? netif_ip4_addr(netif_default)->addr : 0;
-    const uint8_t *o = (const uint8_t *)&ip;
-    replyf(fs, "227 Entering Passive Mode (%u,%u,%u,%u,%u,%u)",
-           o[0], o[1], o[2], o[3], port >> 8, port & 0xFF);
+    if(lwip_getsockname(fs->pasv,(struct sockaddr *)&sa,&sl)<0 || !sa.sin_port) {
+        pasv_close(fs);
+        reply(fs,"425 Cannot determine data port.");
+        return;
+    }
+    uint16_t port=lwip_ntohs(sa.sin_port);
+    osd_log("FTP: %s PORT %u",extended?"EPSV":"PASV",(unsigned)port);
+    if(extended) {
+        replyf(fs,"229 Entering Extended Passive Mode (|||%u|)",(unsigned)port);
+        return;
+    }
+    /* Use the local address of THIS control connection. */
+    struct sockaddr_in local;
+    socklen_t ll=sizeof(local);
+    memset(&local,0,sizeof(local));
+    if(lwip_getsockname(fs->ctl,(struct sockaddr *)&local,&ll)<0 ||
+       !local.sin_addr.s_addr) {
+        pasv_close(fs);
+        reply(fs,"425 Cannot determine local IP.");
+        return;
+    }
+    const uint8_t *o=(const uint8_t *)&local.sin_addr.s_addr;
+    replyf(fs,"227 Entering Passive Mode (%u,%u,%u,%u,%u,%u)",
+           o[0],o[1],o[2],o[3],port>>8,port&0xff);
 }
 
 /* Accept the queued data connection (client connects after the 227). */
@@ -185,10 +202,13 @@ static int data_accept(ftps_t *fs)
 {
     if (fs->pasv < 0)
         return -1;
-    struct timeval tv = { .tv_sec = 10, .tv_usec = 0 };
-    lwip_setsockopt(fs->pasv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    int fd = lwip_accept(fs->pasv, NULL, NULL);
-    pasv_close(fs);                   /* one transfer per PASV */
+    socket_timeouts(fs->pasv,15,15);
+    int fd=lwip_accept(fs->pasv,NULL,NULL);
+    pasv_close(fs);
+    if(fd>=0) {
+        socket_timeouts(fd,30,30);
+        osd_log("FTP: DATA CONNECTED");
+    } else osd_log("FTP: DATA ACCEPT FAILED/TIMEOUT");
     return fd;
 }
 
@@ -196,19 +216,23 @@ static int data_accept(ftps_t *fs)
 static const char *k_mon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
-static void send_list(int dfd, const char *path, bool names_only)
+static bool send_list(int dfd, const char *path, bool names_only)
 {
     usb_osal_mutex_take(s_fslock);
     fs_req_t r = { .op = FSOP_LIST_OPEN, .path = path };
-    if (disk_fs_request(&r) != 0) {
+    int fr=disk_fs_request(&r);
+    if(fr!=0) {
         usb_osal_mutex_give(s_fslock);
-        return;
+        osd_log("FTP: LIST OPEN FR=%d",fr);
+        return false;
     }
+    bool ok=true;
     for (;;) {
         fs_req_t e = { .op = FSOP_LIST_NEXT };
-        if (disk_fs_request(&e) != 0 || !e.name[0])
-            break;
-        char line[128];
+        fr=disk_fs_request(&e);
+        if(fr!=0) { ok=false; osd_log("FTP: LIST NEXT FR=%d",fr); break; }
+        if(!e.name[0]) break;
+        char line[256];
         int n;
         if (names_only) {
             n = snprintf(line, sizeof(line), "%s\r\n", e.name);
@@ -223,11 +247,16 @@ static void send_list(int dfd, const char *path, bool names_only)
                          (e.attr & 0x10) ? 'd' : '-',   /* AM_DIR */
                          (unsigned long)e.size, k_mon[mo - 1], dy, yr, e.name);
         }
-        lwip_send(dfd, line, n, 0);
+        if(n<0 || (size_t)n>=sizeof(line) || !send_all(dfd,line,(size_t)n)) {
+            ok=false;
+            break;
+        }
     }
     fs_req_t c = { .op = FSOP_LIST_CLOSE };
-    disk_fs_request(&c);
+    if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
+    osd_log("FTP: LIST %s",ok?"OK":"FAILED");
+    return ok;
 }
 
 /* ---- transfers ------------------------------------------------------------ */
@@ -258,7 +287,7 @@ static void do_retr(ftps_t *fs, const char *path)
         }
         if (rd.out == 0)
             break;
-        if (lwip_send(dfd, s_xbuf, (int)rd.out, 0) < 0) {
+        if (!send_all(dfd, s_xbuf, rd.out)) {
             ok = false;
             break;
         }
@@ -363,7 +392,7 @@ static void session(ftps_t *fs)
             } else if (!strcmp(line, "FEAT")) {
                 reply(fs, "211-Features:");
                 reply(fs, " SIZE");
-                reply(fs, " PASV");
+                reply(fs, " EPSV");
                 reply(fs, "211 End");
             } else if (!strcmp(line,"AUTH")) {
                 reply(fs,"534 TLS not available; plain FTP only.");
@@ -395,8 +424,11 @@ static void session(ftps_t *fs)
                     fs->cwd[0] = 0;
                 replyf(fs, "250 \"/%s\"", fs->cwd);
             } else if (!strcmp(line, "PASV")) {
-                cmd_pasv(fs);
-            } else if (!strcmp(line, "PORT")) {
+                cmd_pasv(fs,false);
+            } else if (!strcmp(line,"EPSV")) {
+                if(!arg[0] || !strcmp(arg,"1")) cmd_pasv(fs,true);
+                else reply(fs,"522 Use EPSV with IPv4.");
+            } else if (!strcmp(line, "PORT") || !strcmp(line,"EPRT")) {
                 reply(fs, "502 Use passive mode.");
             } else if (!strcmp(line, "LIST") || !strcmp(line, "NLST")) {
                 bool nl = !strcmp(line, "NLST");
@@ -412,9 +444,9 @@ static void session(ftps_t *fs)
                     reply(fs, "425 No data connection.");
                     continue;
                 }
-                send_list(dfd, path, nl);
+                bool ok=send_list(dfd,path,nl);
                 lwip_close(dfd);
-                reply(fs, "226 Directory send OK.");
+                reply(fs,ok?"226 Directory send OK.":"451 Directory listing failed.");
             } else if (!strcmp(line, "SIZE")) {
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fs_req_t st = { .op = FSOP_STAT, .path = path };
