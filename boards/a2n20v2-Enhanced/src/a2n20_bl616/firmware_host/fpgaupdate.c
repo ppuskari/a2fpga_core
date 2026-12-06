@@ -17,6 +17,7 @@
 #include "fwupdate.h"
 #include "fpgaupdate.h"
 #include "gowin_fs_decode.h"
+#include "gowin_binx.h"
 
 #define FPU_STAGE_ADDR 0x200000u
 #define FPU_STAGE_END  0x3ff000u
@@ -30,7 +31,7 @@ static volatile fpu_state_t s_state=FPU_IDLE;
 static char s_path[132],s_msg[80];
 static uint32_t s_size,s_off,s_crc,s_file_crc;
 static uint32_t s_source_size,s_source_off,s_fill;
-static bool s_ascii;
+static bool s_ascii,s_binx;
 static gowin_fs_decoder_t s_decoder;
 static bool s_dirty=true,s_file_open;
 static FIL s_file;
@@ -86,8 +87,10 @@ bool fpgaupdate_request(const char *path)
     if(fpgaupdate_owns_stage() || !path || !*path ||
        strlen(path)+4u>sizeof(s_path)) return false;
     const char *ext=strrchr(path,'.');
-    if(!ext || (strcasecmp(ext,".fs") && strcasecmp(ext,".bin"))) return false;
+    if(!ext || (strcasecmp(ext,".fs") && strcasecmp(ext,".bin") &&
+                strcasecmp(ext,".binx"))) return false;
     s_ascii=!strcasecmp(ext,".fs");
+    s_binx=!strcasecmp(ext,".binx");
     snprintf(s_path,sizeof(s_path),"0:/%s",path);
     s_size=s_off=s_source_size=s_source_off=s_fill=0u;
     memset(&s_decoder,0,sizeof(s_decoder));
@@ -127,16 +130,37 @@ static void check_file(void)
     if(f_open(&s_file,s_path,FA_READ)!=FR_OK) { fail("CANNOT OPEN FILE"); return; }
     s_file_open=true;
     FSIZE_t size=f_size(&s_file);
-    if(size<(s_ascii?8u*FPU_MIN_SIZE:FPU_MIN_SIZE) ||
-       size>(s_ascii?FPU_FS_MAX:FPU_CAPACITY)) {
-        fail("SOURCE SIZE OUT OF RANGE"); return;
+    if(s_binx) {
+        uint8_t prefix[2];
+        UINT br=0;
+        uint32_t metadata,payload;
+        if(size<2u || f_read(&s_file,prefix,2u,&br)!=FR_OK || br!=2u ||
+           !gowin_binx_layout(prefix,(uint64_t)size,FPU_MIN_SIZE,
+                             FPU_CAPACITY,&metadata,&payload)) {
+            fail("INVALID BINX HEADER OR PAYLOAD SIZE"); return;
+        }
+        /* The metadata fits in the existing read buffer. After reading it
+         * the file cursor points exactly at the raw configuration payload. */
+        if(metadata>sizeof(s_input) ||
+           f_read(&s_file,s_input,metadata,&br)!=FR_OK || br!=metadata ||
+           !gowin_binx_metadata_valid(s_input,metadata)) {
+            fail("INVALID BINX METADATA"); return;
+        }
+        s_source_size=payload;
+        osd_log("FPGA BINX: HEADER %lu B PAYLOAD %lu B",
+                (unsigned long)(metadata+2u),(unsigned long)payload);
+    } else {
+        if(size<(s_ascii?8u*FPU_MIN_SIZE:FPU_MIN_SIZE) ||
+           size>(s_ascii?FPU_FS_MAX:FPU_CAPACITY)) {
+            fail("SOURCE SIZE OUT OF RANGE"); return;
+        }
+        s_source_size=(uint32_t)size;
     }
-    s_source_size=(uint32_t)size;
     s_source_off=s_off=s_fill=0u;
     s_crc=0xffffffffu;
     s_state=FPU_STAGING;
-    set_msg("%s 0%% - STAGING FPGA",s_ascii?"DECODING FS":"COPYING BIN");
-    osd_log("FPGA STAGE: %s %lu B FROM %s",s_ascii?"FS":"BIN",
+    set_msg("%s 0%% - STAGING FPGA",s_ascii?"DECODING FS":s_binx?"COPYING BINX":"COPYING BIN");
+    osd_log("FPGA STAGE: %s %lu B FROM %s",s_ascii?"FS":s_binx?"BINX":"BIN",
             (unsigned long)s_source_size,disk_backend_is_usb()?"USB":"SD");
 }
 /* Write a complete sector or the last partial sector. Only the packed
@@ -187,7 +211,7 @@ static void stage_chunk(void)
         if(s_fill==FPU_CHUNK && !flush_stage()) return;
     }
     s_source_off+=br;
-    set_msg("%s %lu%% - %lu B PACKED",s_ascii?"DECODING FS":"COPYING BIN",
+    set_msg("%s %lu%% - %lu B PACKED",s_ascii?"DECODING FS":s_binx?"COPYING BINX":"COPYING BIN",
             (unsigned long)(((uint64_t)s_source_off*100u)/s_source_size),
             (unsigned long)(s_off+s_fill));
     if(s_source_off==s_source_size) {
