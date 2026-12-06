@@ -23,7 +23,9 @@
 #define INST_META_ADDR 0x800300u
 #define INST_META_BYTES 128u
 #define INST_MAX_BYTES 131072u
-#define INST_CHUNK 128u
+#define INST_BATCH 2048u
+#define INST_SEGMENT 512u
+/* Each 2 KiB file read is staged in <=512-byte SPI segments. */
 #define INST_RETRIES 2u
 #define REG_AUDIO 0x6fu
 #define REG_ROUTE 0x6bu
@@ -184,7 +186,7 @@ static bool pending, failed, opened;
 static TickType_t deadline_start;
 static char path_copy[SETTINGS_NAME_LEN];
 static char status[80]="INSTRUMENT: READY";
-static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
+static uint8_t h[16], buf[INST_BATCH], got[INST_SEGMENT];
 static uint8_t meta[INST_META_BYTES];
 static bool a2_format, a3_format;
 static unsigned pending_flags;
@@ -193,6 +195,8 @@ static uint32_t file_size, sample_bytes;
 static int old_bank;
 static unsigned next_bank;
 static uint32_t base, off, crc;
+static unsigned batch_len, batch_pos;
+static TickType_t load_start;
 static uint8_t original_route;
 static unsigned chunk_retries, total_retries;
 
@@ -220,7 +224,9 @@ static void finish(void)
         loaded_flags=pending_flags;
         loaded_bytes=(unsigned)sample_bytes;
         memcpy(loaded_path,path_copy,strlen(path_copy)+1u);
-        snprintf(status,sizeof(status),"INST LOADED %lu BYTES",(unsigned long)sample_bytes);
+        unsigned long ms=(unsigned long)(TickType_t)(xTaskGetTickCount()-load_start)*portTICK_PERIOD_MS;
+        snprintf(status,sizeof(status),"INST LOADED %lu B IN %lu.%03lu S",(unsigned long)sample_bytes,ms/1000ul,ms%1000ul);
+        osd_log("INST: LOAD TIME %lu.%03lu S",ms/1000ul,ms%1000ul);
         osd_log("INST: BANK %u CRC %08lX OK",next_bank,(unsigned long)(crc^0xffffffffu));
         osd_log("INST: ACTIVE - %lu WAVEFORM BYTES",(unsigned long)sample_bytes);
         if (total_retries) osd_log("INST: RECOVERED RETRIES %u",total_retries);
@@ -237,6 +243,8 @@ bool instrument_bank_load(const char *path)
     memcpy(path_copy,path,strlen(path)+1u);
     failed=opened=pending=false;
     off=0;
+    batch_len=batch_pos=0;
+    load_start=xTaskGetTickCount();
     chunk_retries=total_retries=0;
     a2_format=a3_format=false;
     pending_flags=0u;
@@ -383,44 +391,60 @@ void instrument_bank_poll(void)
         phase(I_READ);
         return;
     case I_READ:
-        done=fs_step(FSOP_INST_READ,buf,INST_CHUNK,&fr);
+        // off remains unchanged until this read completes. The final batch
+        // may be shorter, including A2I1 and custom A2I2/A2I3 banks.
+        if (!pending) {
+            uint32_t remaining=sample_bytes-off;
+            batch_len=remaining>INST_BATCH ? INST_BATCH : (unsigned)remaining;
+            batch_pos=0;
+        }
+        done=fs_step(FSOP_INST_READ,buf,batch_len,&fr);
         if (!done) return;
-        if (done<0 || fr!=FR_OK || fs.out!=INST_CHUNK) inst_fail("FILE READ");
+        if (done<0 || fr!=FR_OK || fs.out!=batch_len) inst_fail("FILE READ");
         if (!failed) {
-            for(unsigned j=0;j<INST_CHUNK;++j)
+            for(unsigned j=0;j<batch_len;++j)
                 if(!buf[j]) { inst_fail("ZERO SAMPLE BYTE"); break; }
         }
         if (failed) { close_or_finish(); return; }
-        crc=crc_update(crc,buf,INST_CHUNK);
+        // Each source byte contributes exactly once, even on SPI retry.
+        crc=crc_update(crc,buf,batch_len);
         chunk_retries=0;
         phase(I_WRITE);
         return;
-    case I_WRITE:
+    case I_WRITE: {
         if (bank_read()!=old_bank ||
             fpga_spi_reg_read(REG_ROUTE)!=original_route) {
             inst_fail("AUDIO OR BANK CHANGED");
             close_or_finish(); return;
         }
-        // Do not begin a new upload while a previous SDRAM write is pending.
         if (!writes_idle()) {
             if (expired(2000)) { inst_fail("SDRAM BUSY"); close_or_finish(); }
             return;
         }
-        fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf,INST_CHUNK);
+        unsigned n=batch_len-batch_pos;
+        if(n>INST_SEGMENT) n=INST_SEGMENT;
+        fpga_spi_xfer_write(FPGA_SPACE_SDRAM,base+off,buf+batch_pos,(uint16_t)n);
         phase(I_DRAIN);
-        return;
+        // Advance immediately if the write has drained. No busy waiting.
+    }
+        /* fall through */
     case I_DRAIN:
         if (fpga_spi_read_status() & FPGA_STATUS_WR_PENDING) {
             if(expired(2000)) { inst_fail("SDRAM WRITE TIMEOUT"); close_or_finish(); }
             return;
         }
         phase(I_VERIFY);
-        return;
-    case I_VERIFY:
-        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,INST_CHUNK);
-        if (memcmp(buf,got,INST_CHUNK)) {
-            // Keep the same immutable file buffer, offset and CRC. Retry
-            // at a later poll; I_WRITE rechecks bank, route and pending.
+        /* fall through */
+    case I_VERIFY: {
+        unsigned n=batch_len-batch_pos;
+        if(n>INST_SEGMENT) n=INST_SEGMENT;
+        if (bank_read()!=old_bank || fpga_spi_reg_read(REG_ROUTE)!=original_route) {
+            inst_fail("AUDIO OR BANK CHANGED");
+            close_or_finish(); return;
+        }
+        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,base+off,got,(uint16_t)n);
+        if (memcmp(buf+batch_pos,got,n)) {
+            // Retry just this segment, keeping its bytes, offset and CRC.
             if (chunk_retries < INST_RETRIES) {
                 ++chunk_retries;
                 ++total_retries;
@@ -433,20 +457,24 @@ void instrument_bank_poll(void)
             inst_fail("SDRAM READBACK");
             close_or_finish(); return;
         }
-        off+=INST_CHUNK;
-        /* Report only readback-verified waveform bytes; logging is buffered
-         * and the existing OSD service coalesces console redraws. */
+        off+=n;
+        batch_pos+=n;
+        chunk_retries=0;
         if ((off % (a2_format?2048u:512u))==0u || off==sample_bytes) {
-            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%lu B (%lu%%)",
+            unsigned long ms=(unsigned long)(TickType_t)(xTaskGetTickCount()-load_start)*portTICK_PERIOD_MS;
+            snprintf(status,sizeof(status),"INST: VERIFIED %lu/%lu B (%lu%%) %lu.%01lu S",
                      (unsigned long)off,(unsigned long)sample_bytes,
-                     (unsigned long)((off*100u)/sample_bytes));
+                     (unsigned long)((off*100u)/sample_bytes),ms/1000ul,(ms%1000ul)/100ul);
             osd_log("%s",status);
         }
         if(off==sample_bytes) {
             if ((crc^0xffffffffu)!=le32(h+8)) inst_fail("PAYLOAD CRC");
             close_or_finish();
-        } else phase(I_READ);
+        } else if(batch_pos==batch_len) phase(I_READ);
+        else phase(I_WRITE);
+        // At most one segment is written and verified per menu poll.
         return;
+    }
     case I_CLOSE:
         done=fs_step(FSOP_INST_CLOSE,NULL,0,&fr);
         if (!done) return;
