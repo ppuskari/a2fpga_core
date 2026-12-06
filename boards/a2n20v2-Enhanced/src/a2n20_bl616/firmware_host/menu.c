@@ -2099,13 +2099,15 @@ void menu_input(uint16_t buttons)
 
     // Bounded instrument work in the existing 50Hz menu tick; no new task.
     instrument_bank_poll();
-    if (s_view == VIEW_MENU && s_stack[s_depth] == &SCR_AUDIO) {
+    if (s_view == VIEW_MENU && (s_stack[s_depth] == &SCR_AUDIO ||
+                                s_stack[s_depth] == &SCR_INSTRUMENT)) {
         static char last_inst_status[41];
         const char *now = instrument_bank_status();
         if (strcmp(last_inst_status, now)) {
             snprintf(last_inst_status, sizeof(last_inst_status), "%s", now);
             set_status(now);
-            paint();
+            if (s_stack[s_depth] == &SCR_INSTRUMENT) screen_refresh();
+            else paint();
         }
     }
 
