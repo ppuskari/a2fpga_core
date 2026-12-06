@@ -615,7 +615,7 @@ module bl616_spi_connector #(
         end else if (mem_wr_en && mem_space == 3'd0 && inst_aperture_wr &&
                      mem_wr_addr[2:0] == 3'd6 && audio_mode_r == 2'd1 &&
                      mem_wr_data[7:2] == 6'b101000 && mem_wr_data[1:0] != 2'd3 &&
-                     (mem_wr_data[1:0] == 2'd0 || instrument_a2_r)) begin
+                     (mem_wr_data[1:0] != 2'd2 || instrument_a2_r)) begin
             instrument_profile_r <= mem_wr_data[1:0];
         end
     end
