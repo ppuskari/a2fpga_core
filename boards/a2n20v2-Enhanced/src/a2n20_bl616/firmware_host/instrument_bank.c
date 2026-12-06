@@ -34,9 +34,10 @@ static char loaded_path[SETTINGS_NAME_LEN];
 
 static int bank_read(void)
 {
-    uint8_t s[5];
+    uint8_t s[6];
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL, INST_CTRL, s, sizeof(s));
-    if ((memcmp(s, "INS1", 4) && memcmp(s, "INS2", 4)) || (s[4] & 0xf8u) != 0xa0u ||
+    if (!((!memcmp(s,"INS1",4) && s[5]<=3u) || (!memcmp(s,"INS2",4) && s[5]==4u)) ||
+        (s[4] & 0xf8u) != 0xa0u ||
         (s[4] & 3u) == 3u || ((s[4] & 7u) == 4u)) return -1;
     return s[4] & 7u;
 }
@@ -60,8 +61,11 @@ bool instrument_bank_profile_allowed(unsigned p)
 {
     if (p>2u || instrument_bank_profile()<0) return false;
     if (!p) return true;
-    if (loaded_bank<0 || bank_read()!=loaded_bank || !(loaded_bank&4) || !loaded_flags)
-        return false;
+    int bank=bank_read();
+    if (bank<0) return false;
+    // Embedded and A2I1 are ordinary looping tables, not one-shots.
+    if (!(bank&4)) return p==1u;
+    if (loaded_bank<0 || bank!=loaded_bank || !loaded_flags) return false;
     // Never offer sustain for a bank with any attack-only zone.
     if (p==1u) return !(loaded_flags&2u);
     // No-release override only makes sense for an all-half-loop bank.
