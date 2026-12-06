@@ -14,27 +14,86 @@
 #include <string.h>
 
 #define INST_CTRL 0x800200u
-#define INST_BASE_A 0x060000u
-#define INST_BASE_B 0x070000u
+#define INST_LEGACY_A 0x060000u
+#define INST_LEGACY_B 0x070000u
+#define INST_BASE_A 0x080000u
+#define INST_BASE_B 0x0a0000u
 #define INST_BYTES 5632u
 #define INST_LAYOUT 1u
 #define INST_META_ADDR 0x800300u
 #define INST_META_BYTES 128u
-#define INST_MAX_BYTES 65536u
+#define INST_MAX_BYTES 131072u
 #define INST_CHUNK 128u
 #define INST_RETRIES 2u
 #define REG_AUDIO 0x6fu
 #define REG_ROUTE 0x6bu
 
+static int loaded_bank=-1;
+static unsigned loaded_flags, loaded_bytes;
+static char loaded_path[SETTINGS_NAME_LEN];
+
 static int bank_read(void)
 {
     uint8_t s[5];
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL, INST_CTRL, s, sizeof(s));
-    if (memcmp(s, "INS1", 4) || (s[4] & 0xf8u) != 0xa0u ||
+    if ((memcmp(s, "INS1", 4) && memcmp(s, "INS2", 4)) || (s[4] & 0xf8u) != 0xa0u ||
         (s[4] & 3u) == 3u || ((s[4] & 7u) == 4u)) return -1;
     return s[4] & 7u;
 }
 bool instrument_bank_supported(void) { return bank_read() >= 0; }
+static unsigned bank_capability(void)
+{
+    uint8_t s[6];
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_CTRL,s,sizeof(s));
+    if (!memcmp(s,"INS2",4) && s[5]==4u) return 4u;
+    if (!memcmp(s,"INS1",4) && s[5]<=3u) return s[5];
+    return 0u;
+}
+int instrument_bank_profile(void)
+{
+    if (bank_capability()!=4u) return -1;
+    uint8_t v=0;
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_CTRL+6u,&v,1);
+    return (v&0xfcu)==0xa0u && (v&3u)<3u ? (int)(v&3u) : -1;
+}
+bool instrument_bank_profile_allowed(unsigned p)
+{
+    if (p>2u || instrument_bank_profile()<0) return false;
+    if (!p) return true;
+    if (loaded_bank<0 || bank_read()!=loaded_bank || !(loaded_bank&4) || !loaded_flags)
+        return false;
+    // Never offer sustain for a bank with any attack-only zone.
+    if (p==1u) return !(loaded_flags&2u);
+    // No-release override only makes sense for an all-half-loop bank.
+    return !(loaded_flags&3u);
+}
+const char *instrument_bank_name(void)
+{
+    int bank=bank_read();
+    if (bank==0) return "BUILT-IN SYNTHLAB";
+    if (bank<0) return "FPGA UNAVAILABLE";
+    if (bank!=loaded_bank) return "EXTERNAL (UNKNOWN FILE)";
+    const char *leaf=strrchr(loaded_path,'/');
+    return leaf ? leaf+1 : loaded_path;
+}
+unsigned instrument_bank_size(void)
+{
+    return loaded_bank>0 && bank_read()==loaded_bank ? loaded_bytes : 0u;
+}
+const char *instrument_bank_type(void)
+{
+    int bank=bank_read();
+    if (bank==0) return "BUILT-IN";
+    if (bank!=loaded_bank) return "UNKNOWN";
+    if (!(bank&4)) return "LEGACY LOOP";
+    switch (loaded_flags) {
+        case 1u: return "SUSTAIN ONLY";
+        case 2u: return "ATTACK ONLY";
+        case 4u: return "ATK+SUS+REL";
+        case 8u: return "ATK+SUSTAIN";
+        default: return "MIXED ZONES";
+    }
+}
 
 static bool mode_set(uint8_t mode)
 {
@@ -66,6 +125,22 @@ static bool bank_commit(unsigned bank, int expected)
         ok = bank_read() == (int)bank;
     }
     bool restored = mode_set(previous);
+    return ok && restored;
+}
+bool instrument_bank_set_profile(unsigned profile)
+{
+    if (instrument_bank_busy() || !instrument_bank_profile_allowed(profile)) return false;
+    uint8_t route=fpga_spi_reg_read(REG_ROUTE);
+    if (route!=0xd0u && route!=0xd1u) return false;
+    bool ok=false;
+    // Stop music before selection; bridge reinitializes when returning
+    // to Enhanced. Do not write saved boot audio configuration.
+    if (writes_idle() && mode_set(1u)) {
+        uint8_t cmd=(uint8_t)(0xa0u|profile);
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL,INST_CTRL+6u,&cmd,1);
+        ok=instrument_bank_profile()==(int)profile;
+    }
+    bool restored=mode_set(route&3u);
     return ok && restored;
 }
 bool instrument_bank_builtin(void)
@@ -106,7 +181,8 @@ static char path_copy[SETTINGS_NAME_LEN];
 static char status[41]="INSTRUMENT: READY";
 static uint8_t h[16], buf[INST_CHUNK], got[INST_CHUNK];
 static uint8_t meta[INST_META_BYTES];
-static bool a2_format;
+static bool a2_format, a3_format;
+static unsigned pending_flags;
 static uint8_t instrument_capability;
 static uint32_t file_size, sample_bytes;
 static int old_bank;
@@ -135,7 +211,11 @@ static void inst_fail(const char *why)
 static void finish(void)
 {
     if (!failed) {
-        snprintf(status,sizeof(status),"INSTRUMENT VERIFIED + LOADED");
+        loaded_bank=(int)(next_bank | (a2_format?4u:0u));
+        loaded_flags=pending_flags;
+        loaded_bytes=(unsigned)sample_bytes;
+        memcpy(loaded_path,path_copy,strlen(path_copy)+1u);
+        snprintf(status,sizeof(status),"INST LOADED %lu BYTES",(unsigned long)sample_bytes);
         osd_log("INST: BANK %u CRC %08lX OK",next_bank,(unsigned long)(crc^0xffffffffu));
         if (total_retries) osd_log("INST: RECOVERED RETRIES %u",total_retries);
     }
@@ -152,7 +232,8 @@ bool instrument_bank_load(const char *path)
     failed=opened=pending=false;
     off=0;
     chunk_retries=total_retries=0;
-    a2_format=false;
+    a2_format=a3_format=false;
+    pending_flags=0u;
     sample_bytes=INST_BYTES;
     crc=0xffffffffu;
     memset(h,0,sizeof(h));
@@ -195,16 +276,19 @@ static void close_or_finish(void)
 static bool validate_meta(void)
 {
     unsigned previous=0;
+    pending_flags=0u;
     for(unsigned i=0;i<16;++i) {
         const uint8_t *d=meta+i*8u;
         unsigned limit=(unsigned)d[0]|((unsigned)d[1]<<8);
-        uint32_t start=(uint32_t)d[2]<<8;
+        uint32_t start=((uint32_t)d[2]<<8) | ((d[3]&0x40u)?65536u:0u);
         uint32_t size=256u<<((d[3]>>3)&7u);
         uint32_t k=(uint32_t)d[4]|((uint32_t)d[5]<<8)|((uint32_t)d[6]<<16);
         unsigned low=previous?previous+1u:2u;
         if(limit<previous || limit>4095u || limit<2u ||
-            (d[3]&0xc0u) || (start&(size-1u)) || start+size>sample_bytes ||
-            d[7]>(instrument_capability>=3u ? 2u : 1u) || !k || k/limit==0u) return false;
+            (d[3]&(a3_format?0x80u:0xc0u)) || (start&(size-1u)) || start+size>sample_bytes ||
+            (start&65535u)+size>65536u ||
+            d[7]>(a3_format?3u:(instrument_capability>=3u?2u:1u)) || !k || k/limit==0u) return false;
+        pending_flags |= 1u<<d[7];
         if (i && limit==previous) {
             if (memcmp(d,d-8,8)) return false;
         } else if (k/low>65535u) return false;
@@ -227,7 +311,9 @@ void instrument_bank_poll(void)
             return;
         }
         next_bank=(old_bank & 3)==1 ? 2u : 1u;
-        base=next_bank==1 ? INST_BASE_A : INST_BASE_B;
+        instrument_capability=(uint8_t)bank_capability();
+        base=instrument_capability==4u ? (next_bank==1 ? INST_BASE_A : INST_BASE_B) :
+                                      (next_bank==1 ? INST_LEGACY_A : INST_LEGACY_B);
         snprintf(status,sizeof(status),"INST: OPENING FILE");
         phase(I_OPEN);
         return;
@@ -252,15 +338,16 @@ void instrument_bank_poll(void)
             else if (!memcmp(h,"A2I1",4) && bytes==INST_BYTES &&
                      le32(h+12)==INST_LAYOUT) {
                 sample_bytes=INST_BYTES;
-            } else if (!memcmp(h,"A2I2",4) && le32(h+12)==2u &&
+            } else if (((!memcmp(h,"A2I2",4) && le32(h+12)==2u) ||
+                        (!memcmp(h,"A2I3",4) && le32(h+12)==3u)) &&
                        bytes>INST_META_BYTES && bytes<=INST_META_BYTES+INST_MAX_BYTES &&
                        (bytes%256u)==INST_META_BYTES) {
-                uint8_t capability=0;
-                fpga_spi_xfer_read(FPGA_SPACE_LOCAL,INST_CTRL+5u,&capability,1);
-                if(capability!=2u && capability!=3u) inst_fail("A2 FPGA REQUIRED");
-                instrument_capability=capability;
+                a3_format=!memcmp(h,"A2I3",4);
+                if (instrument_capability<2u || (a3_format && instrument_capability!=4u))
+                    inst_fail("NEW FPGA REQUIRED");
                 a2_format=true;
                 sample_bytes=bytes-INST_META_BYTES;
+                if (!a3_format && sample_bytes>65536u) inst_fail("A2I2 BANK TOO LARGE");
             } else inst_fail("INVALID A2I HEADER");
         }
         if (failed) { close_or_finish(); return; }
