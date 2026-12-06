@@ -20,7 +20,7 @@
 // Enables the configuration and switching of virtual card slots in the A2FPGA
 //
 
-module slotmaker (
+module slotmaker #(parameter bit SPLIT_MAP = 1'b0) (
     a2bus_if.slave a2bus_if,
     a2mem_if.slave a2mem_if,
 
@@ -72,6 +72,23 @@ module slotmaker (
 
     reg slot_config;
     reg [2:0] config_slot_sel;
+    reg config_io_plane;
+
+    // Packed high nibble IOSEL, low nibble DEVSEL; F means no IOSEL.
+    // Legacy single-ID values are accepted for older MCU firmware.
+    function automatic [7:0] owner(input [7:0] raw, input logic io_plane);
+        reg [3:0] id;
+        begin
+            if (!SPLIT_MAP) owner = raw;
+            else begin
+                if (raw[7:4] == 0) begin
+                    id = raw[3:0];
+                    if (io_plane && (id == 4'd5 || id == 4'd8 || id == 4'd1)) id=0;
+                end else id = io_plane ? raw[7:4] : raw[3:0];
+                owner = (id > 8) ? 8'd0 : {4'b0,id};
+            end
+        end
+    endfunction
 
     logic [2:0] slot_sel;
     logic dev_sel;
@@ -99,7 +116,7 @@ module slotmaker (
 
     reg [7:0] slot_card;
     always @(posedge a2bus_if.clk_logic) begin
-        slot_card <= slot_cards[slot_sel];
+        slot_card <= owner(slot_cards[slot_sel], slot_config ? config_io_plane : io_sel);
     end
 
     reg [31:0] slot_config_data;
@@ -113,6 +130,7 @@ module slotmaker (
         if (!a2bus_if.system_reset_n | reconfig_req) begin
             slot_config <= 1'b1;
             config_slot_sel <= 3'b0;
+            config_io_plane <= 1'b0;
             slot_config_data <= 'h0;
             config_data_ready <= 1'b0;
         end else begin
@@ -122,9 +140,16 @@ module slotmaker (
                 if (config_data_ready) begin
                     config_slot_sel <= config_slot_sel + 3'b1;
                     if (config_slot_sel == 3'd7) begin
-                        slot_config <= 1'b0;
-                        config_slot_sel <= 3'b0;
-                        slot_config_data <= 'h0;
+                        if (SPLIT_MAP && !config_io_plane) begin
+                            // Clear all cards exactly once, at slot zero.
+                            config_slot_sel <= 3'd1;
+                            config_io_plane <= 1'b1;
+                        end else begin
+                            slot_config <= 1'b0;
+                            config_slot_sel <= 3'b0;
+                            config_io_plane <= 1'b0;
+                            slot_config_data <= 'h0;
+                        end
                     end
                 end
             end
