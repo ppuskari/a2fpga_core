@@ -81,12 +81,18 @@ typedef struct {
 } a2_settings_t;
 
 /* Hardware default slot map (card id per slot). MUST MATCH hdl/slots/
- * slots.hex — the FPGA's power-on slot configuration. */
+ * slots.hex under this Enhanced board — the FPGA's power-on configuration. */
 extern const uint8_t settings_slot_hw_defaults[8];
 
 /* Card ids (must match the gateware *_ID parameters in top.sv). */
 #define CARD_VIDEX      7      /* Videx VideoTerm: Apple ][+ SLOT 3 ONLY */
 #define CARD_VIDEX_SLOT 3
+#define CARD_MEDIA_MAILBOX 8   /* ROMless A2MEDIA, slot 3 only */
+#define CARD_SUPERSPRITE 1
+#define CARD_MEDIA_SLOT 3
+
+/* M8 A1: F18A not yet enabled; no phantom card in the effective map. */
+uint8_t settings_slot_resolve(uint8_t card,int slot);
 
 /* Card id that slot i should actually be programmed with: DEFAULT (0xFF)
  * resolves to the hardware map, and a card that can only live in one slot
