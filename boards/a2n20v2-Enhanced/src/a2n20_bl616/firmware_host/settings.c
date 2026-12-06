@@ -6,31 +6,89 @@
 
 #include "bflb_flash.h"
 #include "settings.h"
+#include "fpga_spi.h"
 
 #define SETTINGS_SECTOR_BYTES 4096u
 
-/* MUST MATCH this Enhanced board's hdl/slots/slots.hex (slot 0..7).
- * Slot 3 used to claim Uthernet in the map while the mailbox actually
- * intercepted its registers. Preserve the proven mailbox as DEFAULT.
- * Explicit Uthernet, EMPTY, or Videx assignments now mean what they say.
- */
-const uint8_t settings_slot_hw_defaults[8] = { 0, 0, 3, 8, 2, 4, 6, 0 };
-
-uint8_t settings_slot_resolve(uint8_t c,int i)
+/* Legacy v3 defaults for migration and rollback. */
+const uint8_t settings_slot_hw_defaults[8] = {0,0,3,8,2,4,6,0};
+uint8_t settings_slot_pack(uint8_t dev,uint8_t io)
 {
-    if(i<0 || i>=8) return 0;
-    if(c==0xFF) c=settings_slot_hw_defaults[i];
-    if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && i!=3) return 0;
-    if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
-    return c;
+    if(!dev && !io) return 0;
+    return (uint8_t)(((io ? io : 15u)<<4) | dev);
 }
-
+uint8_t settings_slot_dev(uint8_t c) { return (uint8_t)(c & 15u); }
+uint8_t settings_slot_io(uint8_t c) { uint8_t i=c>>4; return i==15u?0:i; }
+uint8_t settings_slot_resolve(uint8_t c,int slot)
+{
+    if(slot<=0 || slot>7) return 0;
+    if(c==0xFF) c=settings_slot_hw_defaults[slot];
+    if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
+    if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && slot!=3) return 0;
+    if(c==CARD_MEDIA_MAILBOX || c==CARD_UTHERNET) return settings_slot_pack(c,0);
+    return settings_slot_pack(c,c);
+}
 uint8_t settings_slot_effective(int i)
 {
-    if(i<0 || i>=8) return 0;
-    return settings_slot_resolve(settings()->slot_cards[i],i);
+    if(i<=0 || i>7) return 0;
+    a2_settings_t *s=settings();
+    if(s->split_tag[0]=='S' && s->split_tag[1]=='2') return s->split_cards[i];
+    return settings_slot_resolve(s->slot_cards[i],i);
 }
-
+bool settings_slot_split_supported(void)
+{
+    return (fpga_spi_reg_read(SLOT_CAP_REG)&SLOT_CAP_MASK)==SLOT_CAP_SPLIT;
+}
+bool settings_slot_is_gs(void)
+{
+    return fpga_spi_reg_read(SLOT_CAP_REG)==(SLOT_CAP_SPLIT|1u);
+}
+/* Do not send packed bytes to older FPGA firmware. */
+uint8_t settings_slot_wire(int i)
+{
+    if(i<=0 || i>7) return 0;
+    if(settings_slot_split_supported()) return settings_slot_effective(i);
+    uint8_t c=settings()->slot_cards[i];
+    if(c==0xFF) c=settings_slot_hw_defaults[i];
+    if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
+    if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && i!=3) return 0;
+    return c;
+}
+bool settings_slot_map_valid(const uint8_t map[8],uint8_t audio,bool gs)
+{
+    uint8_t dev_slot[9]={0},io_slot[9]={0};
+    if(map[0]!=0) return false;
+    for(int i=1;i<8;i++) {
+        uint8_t d=settings_slot_dev(map[i]),o=settings_slot_io(map[i]);
+        if(d>8 || o>8 || d==1 || o==1 || o==5 || o==8) return false;
+        if(map[i] && (map[i]>>4)==0) return false;
+        if((d==7 || o==7) && (i!=3 || gs)) return false;
+        if(d && dev_slot[d]) return false;
+        if(o && io_slot[o]) return false;
+        if(d) dev_slot[d]=(uint8_t)i;
+        if(o) io_slot[o]=(uint8_t)i;
+    }
+    for(int c=2;c<=8;c++) {
+        if(dev_slot[c] && io_slot[c] && dev_slot[c]!=io_slot[c]) return false;
+        if((c==3 || c==4 || c==6 || c==7) && dev_slot[c]!=io_slot[c]) return false;
+    }
+    if(dev_slot[2] && !io_slot[2]) return false;
+    if(!gs && (audio==AUDIO_DOC_NATIVE || audio==AUDIO_SHARED) &&
+       (!dev_slot[2] || dev_slot[2]!=io_slot[2])) return false;
+    return true;
+}
+void settings_slot_set_map(const uint8_t map[8])
+{
+    a2_settings_t *s=settings();
+    memcpy(s->split_cards,map,8);
+    s->split_tag[0]='S'; s->split_tag[1]='2';
+    for(int i=0;i<8;i++) {
+        uint8_t d=settings_slot_dev(map[i]),o=settings_slot_io(map[i]);
+        uint8_t c=o?o:d;
+        if((c==8 || c==7) && i!=3) c=0;
+        s->slot_cards[i]=c;
+    }
+}
 static a2_settings_t s_cfg;
 static bool          s_from_flash;
 static uint32_t      s_flash_addr;   /* 0 until settings_init() */
