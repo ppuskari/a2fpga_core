@@ -61,6 +61,9 @@ void menu_inject(uint16_t buttons);
  * whatever view is currently active. Used by the telnet mirror. */
 void menu_request_menu_view(void);
 
+/* Startup only: queue the verified MCU update receipt for the UI thread. */
+void menu_request_update_success(void);
+
 /* True when the MCU owns the display (menu or console view). */
 bool menu_mcu_view_active(void);
 
