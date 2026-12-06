@@ -45,6 +45,8 @@ module top #(
     parameter int CLOCK_SPEED_HZ = 54_000_000,
     parameter int MEM_MHZ = CLOCK_SPEED_HZ / 1_000_000,
 
+    // Development observers are optional; production leaves them out.
+    parameter bit DEV_DIAGNOSTICS_ENABLE = 1'b0,
     parameter bit SCANLINES_ENABLE = 0,
     parameter bit APPLE_SPEAKER_ENABLE = 1,
 
@@ -809,6 +811,7 @@ module top #(
     wire        trig_matched_w;
     wire        oneshot_w;
 
+    generate if (DEV_DIAGNOSTICS_ENABLE) begin : gen_bus_capture
     a2bus_event_fifo #(
         .ENABLE(1'b1)
     ) a2bus_event_fifo (
@@ -826,6 +829,13 @@ module top #(
         .trig_matched(trig_matched_w),
         .oneshot(oneshot_w)
     );
+    end else begin : gen_no_bus_capture
+        assign fifo_empty_w = 1'b1;
+        assign fifo_full_w = 1'b0;
+        assign fifo_count_w = 9'd0;
+        assign fifo_rdata_w = 32'd0;
+        assign trig_matched_w = 1'b0;
+    end endgenerate
 
     // BL616 SPI connector -- drives LED and WS2812 internally
     wire [4:0] mcu_led_w;
@@ -852,6 +862,7 @@ module top #(
 
     bl616_spi_connector #(
         .USE_CRC(0),
+        .DEV_DIAGNOSTICS_ENABLE(DEV_DIAGNOSTICS_ENABLE),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .VERSION_STR(`BUILD_DATETIME)
     ) bl616_spi (
@@ -2262,6 +2273,8 @@ wire [7:0] doc_128k_status_w;
     wire mb_trace_voice_valid_w;
     wire [47:0] mb_trace_voice_data_w;
     wire [1:0] mb_trace_publish_w;
+    genvar ds;
+    generate if (DEV_DIAGNOSTICS_ENABLE) begin : gen_mb_observers
     // Tap captured bus writes before the main-RAM bank filters. The bus
     // capture strobe itself is still M2SEL-qualified; this is not a new
     // electrical tap and cannot observe a write absent from that strobe.
@@ -2349,8 +2362,7 @@ wire [7:0] doc_128k_status_w;
     assign mb_retrigger_status_w = {audio_enhanced_w,mcs_driver_r};
     // Independent passive totals; snapshots are taken by the SPI connector.
     // 16-bit modulo counts, clear immediately before each music test.
-    genvar ds;
-    generate for (ds=0; ds<2; ds=ds+1) begin : gen_retrigger_counts
+    for (ds=0; ds<2; ds=ds+1) begin : gen_retrigger_counts
         reg [15:0] ram_count_r, hidden_count_r, request_count_r, run_count_r, delay_count_r;
         always @(posedge clk_logic_w) begin
             if (!device_reset_n_w || !system_reset_n_w || mb_retrigger_clear_w) begin
@@ -2370,6 +2382,13 @@ wire [7:0] doc_128k_status_w;
         end
         assign mb_retrigger_counts_w[80*ds+:80] =
             {delay_count_r,run_count_r,request_count_r,hidden_count_r,ram_count_r};
+    end
+    end else begin : gen_no_mb_observers
+        assign mb_trace_valid_w = 1'b0;
+        assign mb_trace_collision_w = 1'b0;
+        assign mb_trace_data_w = 48'd0;
+        assign mb_retrigger_counts_w = 160'd0;
+        assign mb_retrigger_status_w = 2'd0;
     end endgenerate
 
     // Synthesize no bridge at all in normal GS mode.
@@ -3163,6 +3182,7 @@ wire [15:0] audio_sample_word[1:0];
     // One-second post-mix stereo sample-peak and clip snapshot, transferred
     // pixel->logic clock only once per second for infrequent MCU reporting.
     // No modification of the HDMI PCM samples, audio-rate DSP or SPI6 FIFO.
+    generate if (DEV_DIAGNOSTICS_ENABLE) begin : gen_hdmi_meter
     hdmi_mix_meter #(.SAMPLE_RATE(AUDIO_RATE)) hdmi_mix_meter_inst (
         .clk_pixel_i(clk_pixel_w),
         .clk_logic_i(clk_logic_w),
@@ -3176,6 +3196,12 @@ wire [15:0] audio_sample_word[1:0];
         .clip_history_o(hdmi_meter_clip_history_w),
         .valid_o(hdmi_meter_valid_w)
     );
+    end else begin : gen_no_hdmi_meter
+        assign hdmi_meter_peak_l_w = 16'd0;
+        assign hdmi_meter_peak_r_w = 16'd0;
+        assign hdmi_meter_clip_history_w = 8'd0;
+        assign hdmi_meter_valid_w = 1'b0;
+    end endgenerate
 
     // HDMI
 
