@@ -5,6 +5,7 @@
 // and providing SDRAM access via the XFER portal.
 module bl616_spi_connector #(
     parameter USE_CRC        = 0,
+    parameter bit DEV_DIAGNOSTICS_ENABLE = 1'b1,
     parameter CLOCK_SPEED_HZ = 54_000_000,
     // Standalone fallback: if no BL616 is detected (mcu_ready never latches)
     // within STANDALONE_TIMEOUT cycles after reset, release the Apple bus
@@ -476,6 +477,10 @@ module bl616_spi_connector #(
     wire rt_aperture_rd = mem_rd_addr[23:5] == 19'h40020;
     wire rt_command_w = mem_wr_en && mem_space == 3'd0 &&
         rt_aperture_wr && mem_wr_addr[4:0] == 5'd4;
+    wire [7:0] rt_read_data_w, trace_read_data_w;
+    // Keep both apertures reserved in lean builds. Reads return zero
+    // (no RTD1 / MBT2 signature); writes cannot alias local RAM.
+    generate if (DEV_DIAGNOSTICS_ENABLE) begin : gen_rt_diag
     assign retrigger_clear_o = rt_command_w && mem_wr_data == 8'h5A;
     reg [159:0] rt_snapshot_r;
     reg [1:0] rt_status_r;
@@ -488,6 +493,27 @@ module bl616_spi_connector #(
             rt_status_r <= retrigger_status_i;
         end
     end
+    reg [7:0] rt_read_data_r;
+    always @* begin
+                    case (mem_rd_addr[4:0])
+                        5'd0: rt_read_data_r = 8'h52; // R
+                        5'd1: rt_read_data_r = 8'h54; // T
+                        5'd2: rt_read_data_r = 8'h44; // D
+                        5'd3: rt_read_data_r = 8'h31; // 1
+                        5'd4: rt_read_data_r = {6'd0,rt_status_r};
+                        default: begin
+                            if (mem_rd_addr[4:0] >= 5'd8 && mem_rd_addr[4:0] < 5'd28)
+                                rt_read_data_r = rt_snapshot_r[8*(mem_rd_addr[4:0]-5'd8)+:8];
+                            else rt_read_data_r = 8'd0;
+                        end
+                    endcase
+    end
+    assign rt_read_data_w = rt_read_data_r;
+    end else begin : gen_no_rt_diag
+        assign retrigger_clear_o = 1'b0;
+        assign rt_read_data_w = 8'd0;
+    end endgenerate
+
     // MBT2: SPACE0 $800420..$80043F. Same 1024 x 64-bit capture.
     // A5 articulation, A6 raw AY (both modes), A7 publication/routing.
     // +4 write A5 arm/clear, 5A freeze. +8/+9 write record index LE.
@@ -496,6 +522,7 @@ module bl616_spi_connector #(
     wire trace_ap_rd = mem_rd_addr[23:5] == 19'h40021;
     wire trace_reg_wr = mem_wr_en && mem_space == 3'd0 && trace_ap_wr;
     wire trace_cmd_w = trace_reg_wr && mem_wr_addr[4:0] == 5'd4;
+    generate if (DEV_DIAGNOSTICS_ENABLE) begin : gen_trace_diag
     reg trace_armed_r, trace_full_r, trace_lost_r, trace_timeout_r, trace_started_r;
     reg [1:0] trace_mode_r;
     assign trace_mode_o = trace_mode_r;
@@ -570,6 +597,32 @@ module bl616_spi_connector #(
             end
         end
     end
+    reg [7:0] trace_read_data_r;
+    always @* begin
+                    case (mem_rd_addr[4:0])
+                        5'd0: trace_read_data_r = 8'h4D; // M
+                        5'd1: trace_read_data_r = 8'h42; // B
+                        5'd2: trace_read_data_r = 8'h54; // T
+                        5'd3: trace_read_data_r = 8'h32; // 2
+                        5'd4: trace_read_data_r = {1'b0,trace_mode_r,trace_started_r,trace_timeout_r,
+                            trace_lost_r,trace_full_r,trace_armed_r};
+                        5'd5: trace_read_data_r = trace_count_r[7:0];
+                        5'd6: trace_read_data_r = {5'd0,trace_count_r[10:8]};
+                        5'd7: trace_read_data_r = 8'd2; // ticks per millisecond
+                        default: begin
+                            if (mem_rd_addr[4:3] == 2'b10 && !trace_armed_r &&
+                                {1'b0,trace_index_r} < trace_count_r)
+                                trace_read_data_r = trace_word_r[8*mem_rd_addr[2:0]+:8];
+                            else trace_read_data_r = 8'd0;
+                        end
+                    endcase
+    end
+    assign trace_read_data_w = trace_read_data_r;
+    end else begin : gen_no_trace_diag
+        assign trace_mode_o = 2'd0;
+        assign trace_read_data_w = 8'd0;
+    end endgenerate
+
     reg [1:0] instrument_bank_r;
     reg instrument_a2_r;
     reg [1:0] instrument_profile_r;
@@ -633,36 +686,9 @@ module bl616_spi_connector #(
             if (mem_rd_req && (mem_rd_space == 3'd0) &&
                 !sd_burst_aperture_rd) begin
                 if (trace_ap_rd) begin
-                    case (mem_rd_addr[4:0])
-                        5'd0: local_rd_data_q <= 8'h4D; // M
-                        5'd1: local_rd_data_q <= 8'h42; // B
-                        5'd2: local_rd_data_q <= 8'h54; // T
-                        5'd3: local_rd_data_q <= 8'h32; // 2
-                        5'd4: local_rd_data_q <= {1'b0,trace_mode_r,trace_started_r,trace_timeout_r,
-                            trace_lost_r,trace_full_r,trace_armed_r};
-                        5'd5: local_rd_data_q <= trace_count_r[7:0];
-                        5'd6: local_rd_data_q <= {5'd0,trace_count_r[10:8]};
-                        5'd7: local_rd_data_q <= 8'd2; // ticks per millisecond
-                        default: begin
-                            if (mem_rd_addr[4:3] == 2'b10 && !trace_armed_r &&
-                                {1'b0,trace_index_r} < trace_count_r)
-                                local_rd_data_q <= trace_word_r[8*mem_rd_addr[2:0]+:8];
-                            else local_rd_data_q <= 8'd0;
-                        end
-                    endcase
+                    local_rd_data_q <= trace_read_data_w;
                 end else if (rt_aperture_rd) begin
-                    case (mem_rd_addr[4:0])
-                        5'd0: local_rd_data_q <= 8'h52; // R
-                        5'd1: local_rd_data_q <= 8'h54; // T
-                        5'd2: local_rd_data_q <= 8'h44; // D
-                        5'd3: local_rd_data_q <= 8'h31; // 1
-                        5'd4: local_rd_data_q <= {6'd0,rt_status_r};
-                        default: begin
-                            if (mem_rd_addr[4:0] >= 5'd8 && mem_rd_addr[4:0] < 5'd28)
-                                local_rd_data_q <= rt_snapshot_r[8*(mem_rd_addr[4:0]-5'd8)+:8];
-                            else local_rd_data_q <= 8'd0;
-                        end
-                    endcase
+                    local_rd_data_q <= rt_read_data_w;
                 end else if (inst_aperture_rd) begin
                     case (mem_rd_addr[2:0])
                         3'd0: local_rd_data_q <= 8'h49; // I
@@ -1374,8 +1400,8 @@ module bl616_spi_connector #(
             // /RES release (reset-vector fetch + boot run-up) with no MCU
             // involvement -- free field boot-forensics. Firmware/telnet can
             // flip to rolling (0x1F=0) or disable capture (0x79=0) at will.
-            capture_enable_o <= 1'b1;
-            oneshot_o        <= 1'b1;
+            capture_enable_o <= DEV_DIAGNOSTICS_ENABLE;
+            oneshot_o        <= DEV_DIAGNOSTICS_ENABLE;
             trig_enable_o    <= 1'b0;
             trig_addr_o      <= 16'd0;
             trig_mask_o      <= 16'd0;
@@ -1538,15 +1564,15 @@ module bl616_spi_connector #(
                     end
 
                     // Page 7: Bus event FIFO control
-                    7'h77: fifo_reg_pop_r  <= 1'b1;  // FIFO_POP
-                    7'h78: capture_mode_o   <= reg_wdata[2:0];
-                    7'h79: capture_enable_o <= reg_wdata[0];
-                    7'h1A: trig_enable_o     <= reg_wdata[0];
-                    7'h1B: trig_addr_o[7:0]  <= reg_wdata;
-                    7'h1C: trig_addr_o[15:8] <= reg_wdata;
-                    7'h1D: trig_mask_o[7:0]  <= reg_wdata;
-                    7'h1E: trig_mask_o[15:8] <= reg_wdata;
-                    7'h1F: oneshot_o         <= reg_wdata[0];
+                    7'h77: if (DEV_DIAGNOSTICS_ENABLE) fifo_reg_pop_r  <= 1'b1;  // FIFO_POP
+                    7'h78: if (DEV_DIAGNOSTICS_ENABLE) capture_mode_o   <= reg_wdata[2:0];
+                    7'h79: if (DEV_DIAGNOSTICS_ENABLE) capture_enable_o <= reg_wdata[0];
+                    7'h1A: if (DEV_DIAGNOSTICS_ENABLE) trig_enable_o     <= reg_wdata[0];
+                    7'h1B: if (DEV_DIAGNOSTICS_ENABLE) trig_addr_o[7:0]  <= reg_wdata;
+                    7'h1C: if (DEV_DIAGNOSTICS_ENABLE) trig_addr_o[15:8] <= reg_wdata;
+                    7'h1D: if (DEV_DIAGNOSTICS_ENABLE) trig_mask_o[7:0]  <= reg_wdata;
+                    7'h1E: if (DEV_DIAGNOSTICS_ENABLE) trig_mask_o[15:8] <= reg_wdata;
+                    7'h1F: if (DEV_DIAGNOSTICS_ENABLE) oneshot_o         <= reg_wdata[0];
 
                     // Uthernet2 doorbell clear (write-1-to-clear sockets 0-3)
                     7'h7A: w5100_cmd_clr_r <= reg_wdata[3:0];
