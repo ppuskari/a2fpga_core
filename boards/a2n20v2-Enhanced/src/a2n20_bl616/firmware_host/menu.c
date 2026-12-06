@@ -282,209 +282,162 @@ static const char *card_name(uint8_t id)
     }
 }
 
-/* cycle order for the per-slot choice. VIDEX is offered only in slot 3:
- * a Videx VideoTerm only ever works in slot 3 of an Apple ][+ (the
- * gateware refuses to enable it anywhere else, and settings_slot_effective
- * maps a stray one to EMPTY). */
-static const uint8_t k_slot_choices[] = { 0xFF, 0, 2, 3, 4, 5, 6, CARD_VIDEX, CARD_MEDIA_MAILBOX };
-#define N_SLOT_CHOICES ((int)sizeof(k_slot_choices))
-
-static bool slot_choice_allowed(int slot, uint8_t card)
-{
-    return (card != CARD_VIDEX && card != CARD_MEDIA_MAILBOX) || slot == 3;
-}
-
-static uint8_t s_slot_draft[8];        /* edited map; 0xFF = hw default */
-static bool    s_slot_back_warned;     /* B pressed once with unsaved edits */
-
-/* Effective card for slot i given a map entry: DEFAULT resolves to the
- * hardware map, and a Videx outside slot 3 resolves to EMPTY (the same
- * rule as settings_slot_effective, applied to the draft). */
-static uint8_t slot_resolve(uint8_t c, int i)
-{
-    return settings_slot_resolve(c,i);
-}
+/* M8: edit DEVSEL and IOSEL independently. Zero means no FPGA
+ * response (native motherboard or physical card may use that range).
+ * Expansion ROM ownership stays with its IOSEL card, not a third map. */
+static uint8_t s_slot_draft[8];
+static bool s_slot_back_warned;
+static const uint8_t dev_choices[]={0,2,3,4,5,6,7,8};
+static const uint8_t io_choices[]={0,2,3,4,6,7};
 
 static bool slots_dirty(void)
 {
-    return memcmp(s_slot_draft, settings()->slot_cards,
-                  sizeof(s_slot_draft)) != 0;
+    for(int i=0;i<8;i++)
+        if(s_slot_draft[i]!=settings_slot_effective(i)) return true;
+    return false;
 }
-
-/* Conflict scan of a map: returns a bitmask of the slots whose effective
- * card also sits in another slot. When a pair exists, *card, *a and *b
- * describe the first one (lowest slots) for the status line. */
-static uint8_t slots_conflicts(const uint8_t *map, uint8_t *card,
-                               int *a, int *b)
-{
-    uint8_t mask = 0;
-    *card = 0; *a = -1; *b = -1;
-    for (int i = 0; i < 8; i++) {
-        uint8_t eff = slot_resolve(map[i], i);
-        if (eff == 0)
-            continue;
-        for (int j = i + 1; j < 8; j++) {
-            if (slot_resolve(map[j], j) != eff)
-                continue;
-            mask |= (uint8_t)((1u << i) | (1u << j));
-            if (*a < 0) { *card = eff; *a = i; *b = j; }
-        }
-    }
-    return mask;
-}
-
-/* Live card in a slot (what the slotmaker is running right now). */
 static uint8_t slot_live_card(int i)
 {
-    return fpga_spi_reg_read((uint8_t)(REG_SLOT_BASE + i));
+    uint8_t c=fpga_spi_reg_read((uint8_t)(REG_SLOT_BASE+i));
+    return settings_slot_split_supported()?c:settings_slot_resolve(c,i);
 }
-
-static void slots_change(int id, int dir)
+static void slots_change(int id,int dir)
 {
-    uint8_t *sc = &s_slot_draft[id];
-    int idx = 0;
-    for (int i = 0; i < N_SLOT_CHOICES; i++)
-        if (k_slot_choices[i] == *sc)
-            idx = i;
-    do {
-        idx = (idx + dir + N_SLOT_CHOICES) % N_SLOT_CHOICES;
-    } while (!slot_choice_allowed(id, k_slot_choices[idx]));
-    *sc = k_slot_choices[idx];
-    s_slot_back_warned = false;
-
-    /* Advisory only: say when this card now also sits in another slot.
-     * Nothing else changes; SAVE is where it is enforced. */
-    char msg[41] = "";
-    uint8_t eff = slot_resolve(*sc, id);
-    if (eff != 0) {
-        for (int i = 0; i < 8; i++) {
-            if (i != id && slot_resolve(s_slot_draft[i], i) == eff) {
-                snprintf(msg, sizeof(msg), " %s ALSO IN SLOT %d",
-                         card_name(eff), i);
-                break;
-            }
-        }
-    }
-    if (!msg[0] && eff == CARD_VIDEX)
-        snprintf(msg, sizeof(msg), " VIDEX: ][+ ONLY - PR#3 FOR 80 COL");
-    if (!msg[0] && eff == CARD_MEDIA_MAILBOX)
-        snprintf(msg, sizeof(msg), " A2MEDIA: SLOT 3 MAILBOX");
-    if (!msg[0] && slots_dirty())
-        snprintf(msg, sizeof(msg), " UNSAVED - SAVE TO KEEP");
-    set_status(msg);
+    int slot=id/2; bool io=(id&1)!=0;
+    const uint8_t *choices=io?io_choices:dev_choices;
+    int n=io?(int)sizeof(io_choices):(int)sizeof(dev_choices);
+    uint8_t d=settings_slot_dev(s_slot_draft[slot]),o=settings_slot_io(s_slot_draft[slot]);
+    uint8_t old=io?o:d;
+    int idx=0;
+    for(int j=0;j<n;j++) if(choices[j]==old) idx=j;
+    do { idx=(idx+(dir<0?n-1:1))%n; }
+    while(choices[idx]==CARD_VIDEX && (slot!=3 || settings_slot_is_gs()));
+    if(io) o=choices[idx]; else d=choices[idx];
+    s_slot_draft[slot]=settings_slot_pack(d,o);
+    s_slot_back_warned=false;
+    set_status(" UNSAVED - CHECK BOTH ADDRESS OWNERS");
     screen_refresh();
 }
-
-/* Validate the draft and persist it. Returns -1 on a card-in-two-slots
- * conflict (nothing written), 0 when copied but the flash save failed,
- * 1 when saved. Sets the status line in every case. */
 static int slots_commit(void)
 {
-    uint8_t dup; int a, b;
-    if (slots_conflicts(s_slot_draft, &dup, &a, &b)) {
-        char msg[41];
-        snprintf(msg, sizeof(msg), " NOT SAVED: %s IN %d AND %d",
-                 card_name(dup), a, b);
-        set_status(msg);
+    if(!settings_slot_split_supported()) {
+        set_status(" INSTALL MATCHING M8 SPLIT FPGA FIRST");
         return -1;
     }
-    memcpy(settings()->slot_cards, s_slot_draft, sizeof(s_slot_draft));
-    s_slot_back_warned = false;
-    if (!settings_save()) {
-        set_status(" SAVE FAILED (RAM ONLY)");
-        return 0;
+    if(!settings_slot_map_valid(s_slot_draft,settings()->audio_mode,settings_slot_is_gs())) {
+        set_status(" CONFLICT: DUPLICATE / PAIR / DOC / VIDEX");
+        return -1;
     }
+    /* Preserve old settings if flash save fails. */
+    uint8_t old_cards[8],old_split[8],old_tag[2];
+    memcpy(old_cards,settings()->slot_cards,8);
+    memcpy(old_split,settings()->split_cards,8);
+    memcpy(old_tag,settings()->split_tag,2);
+    settings_slot_set_map(s_slot_draft);
+    if(!settings_save()) {
+        memcpy(settings()->slot_cards,old_cards,8);
+        memcpy(settings()->split_cards,old_split,8);
+        memcpy(settings()->split_tag,old_tag,2);
+        set_status(" SAVE FAILED - MAP NOT APPLIED");
+        return -1;
+    }
+    s_slot_back_warned=false;
     set_status(" SAVED - APPLIES AT NEXT BOOT");
     return 1;
 }
-
 static void slots_save(int id)
 {
-    (void)id;
-    slots_commit();
-    screen_refresh();
+    (void)id; slots_commit(); screen_refresh();
 }
-
-/* Program the saved map into the slotmaker and strobe a reconfig. */
-static void slots_program_hw(void)
+static bool slots_program_hw(void)
 {
-    for (int i = 0; i < 8; i++)
-        fpga_spi_reg_write((uint8_t)(REG_SLOT_BASE + i),
-                           slot_resolve(settings()->slot_cards[i], i));
-    fpga_spi_reg_write(REG_SLOT_RECONFIG, 1);
+    for(int i=0;i<8;i++) {
+        uint8_t c=settings_slot_wire(i);
+        bool ok=false;
+        for(int attempt=0;attempt<5 && !ok;attempt++) {
+            fpga_spi_reg_write((uint8_t)(REG_SLOT_BASE+i),c);
+            ok=fpga_spi_reg_read((uint8_t)(REG_SLOT_BASE+i))==c;
+        }
+        if(!ok) return false;
+    }
+    fpga_spi_reg_write(REG_SLOT_RECONFIG,1);
+    return true;
 }
-
 static void slots_apply_now(int id)
 {
     (void)id;
-    int rc = slots_commit();
-    if (rc >= 0) {
-        slots_program_hw();
-        set_status(rc ? " SAVED + APPLIED - REBOOT APPLE II"
-                      : " APPLIED, SAVE FAILED (RAM ONLY)");
-    }
+    if(slots_commit()>0)
+        set_status(slots_program_hw()?" SAVED + APPLIED - REBOOT APPLE II":
+                                      " SAVED - MAP WRITE FAILED; REBOOT REQUIRED");
     screen_refresh();
 }
-
 static void slots_load_defaults(int id)
 {
     (void)id;
-    memset(s_slot_draft, 0xFF, sizeof(s_slot_draft));
-    s_slot_back_warned = false;
-    set_status(slots_dirty() ? " DEFAULTS LOADED - SAVE TO KEEP"
-                             : " ALREADY AT HW DEFAULTS");
+    for(int i=0;i<8;i++)
+        s_slot_draft[i]=settings_slot_resolve(0xFF,i);
+    s_slot_back_warned=false;
+    set_status(" BASELINE DEFAULTS LOADED - SAVE TO KEEP");
     screen_refresh();
 }
-
-/* B with unsaved edits: warn once and stay; the second B leaves and the
- * draft is dropped. */
+/* Presets edit draft only; no changes to host control panel or flash. */
+static void slots_profile(int id)
+{
+    static const uint8_t plus[8]={0,0xF8,0x33,0x77,0x25,0x44,0x66,0};
+    static const uint8_t iie [8]={0,0xF5,0x33,0xF8,0x22,0x44,0x66,0};
+    static const uint8_t gs  [8]={0,0,0x25,0xF8,0,0,0,0};
+    if(id==0 && settings_slot_is_gs()) {
+        set_status(" VIDEX PRESET IS FOR APPLE ][+ ONLY");
+        screen_refresh(); return;
+    }
+    memcpy(s_slot_draft,id==0?plus:id==1?iie:gs,8);
+    s_slot_back_warned=false;
+    set_status(" PRESET LOADED - CHECK PHYSICAL CARDS THEN SAVE");
+    screen_refresh();
+}
 static bool slots_on_back(void)
 {
-    if (!slots_dirty() || s_slot_back_warned)
-        return false;
-    s_slot_back_warned = true;
+    if(!slots_dirty() || s_slot_back_warned) return false;
+    s_slot_back_warned=true;
     set_status(" UNSAVED EDITS - B AGAIN TO DISCARD");
     return true;
 }
-
 static void slots_build(void)
 {
-    uint8_t dup; int a, b;
-    uint8_t bad = slots_conflicts(s_slot_draft, &dup, &a, &b);
-    for (int i = 0; i < 8; i++) {
-        char label[MENU_LABEL_LEN + 1];
-        char mark = ' ';
-        if (bad & (1u << i))
-            mark = '!';
-        else if (s_slot_draft[i] != settings()->slot_cards[i])
-            mark = '*';
-        snprintf(label, sizeof(label), "%cSLOT %d (NOW:%s)", mark, i,
-                 card_name(slot_live_card(i)));
-        menu_item_t *m = mi_add(MI_CHOICE, label, card_name(s_slot_draft[i]));
-        m->on_change = slots_change;
-        m->id = i;
+    for(int i=1;i<8;i++) {
+        uint8_t live=slot_live_card(i);
+        for(int io=0;io<2;io++) {
+            char label[MENU_LABEL_LEN+1];
+            uint8_t v=io?settings_slot_io(s_slot_draft[i]):settings_slot_dev(s_slot_draft[i]);
+            uint8_t now=io?settings_slot_io(live):settings_slot_dev(live);
+            snprintf(label,sizeof(label),"%cSLOT %d %s (NOW:%s)",v==now?' ':'*',i,
+                     io?"IOSEL":"DEVSEL",card_name(now));
+            menu_item_t *m=mi_add(MI_CHOICE,label,v?card_name(v):"NATIVE / EMPTY");
+            m->on_change=slots_change; m->id=i*2+io;
+        }
     }
-    mi_add(MI_INFO, "", "");
-    menu_item_t *m = mi_add(MI_ACTION, "SAVE (APPLIES AT NEXT BOOT)", "");
-    m->action = slots_save;
-    m = mi_add(MI_ACTION, "SAVE + APPLY NOW (RECONFIG)", "");
-    m->action = slots_apply_now;
-    m = mi_add(MI_ACTION, "LOAD HW DEFAULTS INTO DRAFT", "");
-    m->action = slots_load_defaults;
-    mi_add(MI_INFO, "* = UNSAVED EDIT   ! = CARD IN 2 SLOTS", "");
-    mi_add(MI_INFO, "SLOT 3: A2MEDIA DEFAULT / VIDEX ][+ ONLY / UTHERNET", "");
-    mi_add(MI_INFO, "MOVE UTHERNET TO A FREE SLOT TO KEEP A2MEDIA", "");
-    mi_add(MI_INFO, "SUPERSPRITE DEFERRED UNTIL RESOURCE TEST", "");
+    mi_add(MI_INFO,"","");
+    menu_item_t *m=mi_add(MI_ACTION,"SAVE (APPLIES AT NEXT BOOT)","");
+    m->action=slots_save;
+    m=mi_add(MI_ACTION,"SAVE + APPLY NOW (RECONFIG)","");
+    m->action=slots_apply_now;
+    m=mi_add(MI_ACTION,"LOAD BASELINE DEFAULTS","");
+    m->action=slots_load_defaults;
+    m=mi_add(MI_ACTION,"PRESET: APPLE ][+ (VIDEX / MEDIA SLOT 1)","");
+    m->action=slots_profile; m->id=0;
+    m=mi_add(MI_ACTION,"PRESET: APPLE IIe (MEDIA SLOT 3)","");
+    m->action=slots_profile; m->id=1;
+    m=mi_add(MI_ACTION,"PRESET: IIgs (NATIVE TEXT + MOUSE)","");
+    m->action=slots_profile; m->id=2;
+    mi_add(MI_INFO,"NATIVE / EMPTY = NO FPGA RESPONSE IN THIS RANGE","");
+    mi_add(MI_INFO,"VIDEX / SSC / DISK II / HDD NEED BOTH HALVES","");
+    mi_add(MI_INFO,"CHECK PHYSICAL CARD I/O BEFORE SHARING","");
 }
-
-static const menu_screen_t SCR_SLOTS = { "SLOT ASSIGNMENTS", slots_build,
-                                         slots_on_back };
-
-/* Entry from the root menu: seed the draft from the saved map. */
+static const menu_screen_t SCR_SLOTS={"SLOT ASSIGNMENTS",slots_build,slots_on_back};
 static void slots_enter(void)
 {
-    memcpy(s_slot_draft, settings()->slot_cards, sizeof(s_slot_draft));
-    s_slot_back_warned = false;
+    for(int i=0;i<8;i++) s_slot_draft[i]=settings_slot_effective(i);
+    s_slot_back_warned=false;
     screen_push(&SCR_SLOTS);
 }
 
@@ -1424,6 +1377,20 @@ static void audio_change(int id, int dir)
 static void audio_save(int id)
 {
     (void)id;
+    if(settings_slot_split_supported()) {
+        uint8_t saved[8],live[8];
+        saved[0]=live[0]=0;
+        for(int i=1;i<8;i++) {
+            saved[i]=settings_slot_effective(i);
+            live[i]=slot_live_card(i);
+        }
+        bool gs=settings_slot_is_gs();
+        if(!settings_slot_map_valid(saved,s_audio_draft,gs) ||
+           !settings_slot_map_valid(live,s_audio_draft,gs)) {
+            set_status(" AUDIO MODE NEEDS COMPATIBLE SAVED + LIVE SLOT MAP");
+            screen_refresh(); return;
+        }
+    }
     uint8_t previous = settings()->audio_mode;
     settings()->audio_mode = s_audio_draft;
     if (settings_save()) {
