@@ -77,6 +77,8 @@ uint32_t fwupdate_app_base(void);
  * thread on its next poll — menu actions run in the USB poll context and
  * must not tear down the USB stack from a thread it owns. */
 void fwupdate_request_restart(void);
+/* Shared terminal USB shutdown; call from disk task before disabling IRQs. */
+void fwupdate_prepare_usb_restart(void);
 
 /* Restart the firmware WITHOUT a chip reset (no reset source fires on the
  * fused boards — see the README): invalidate the caches and jump to the app
