@@ -20,10 +20,18 @@ typedef enum {
 /* Begin validating a bitstream file (path relative to the volume root). */
 bool fpgaupdate_request(const char *path);
 
-/* A2 checkpoint: FPGA install is intentionally disabled. */
+/* Commit verified stage to external FPGA flash; terminal reload and warm MCU restart. */
 void fpgaupdate_commit(void);
 
 void fpgaupdate_cancel(void);
+
+typedef enum {
+    FPU_BOOT_NONE=0,
+    FPU_BOOT_SUCCESS,
+    FPU_BOOT_ABORTED
+} fpu_boot_result_t;
+/* Read and consume the FPGA reload receipt before startup debug writes. */
+fpu_boot_result_t fpgaupdate_consume_boot_receipt(void);
 /* True while the shared OTA staging partition is owned by FPGA staging. */
 bool fpgaupdate_owns_stage(void);
 
