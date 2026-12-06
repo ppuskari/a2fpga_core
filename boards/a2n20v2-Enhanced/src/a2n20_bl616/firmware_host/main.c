@@ -55,6 +55,7 @@ bool g_slots_applied_early = false;
 #include "settings.h"       /* persisted preferences (flash) */
 #include "menu.h"
 #include "fwupdate.h"
+#include "fpgaupdate.h"
 #include "telnetd.h"
 #include "sscbridge.h"
 #include "ftpd.h"           /* gamepad menu system */
@@ -1206,6 +1207,7 @@ int main(void)
      * status, see fpga_spi_wait_ready) with generous margin over the load. */
     bool ready = fpga_spi_wait_ready(8000);
     const bool updated = ready && fwupdate_consume_boot_receipt();
+    const fpu_boot_result_t fpga_updated=ready ? fpgaupdate_consume_boot_receipt() : FPU_BOOT_NONE;
     dbg_stage(STG_SPI_INIT);
     dbg_set(F_SPI_INIT);
     dbg_stage(STG_FPGA_READY);
@@ -1228,6 +1230,11 @@ int main(void)
     if (updated) {
         osd_log("MCU UPDATE: CRC VERIFIED - NEW FIRMWARE BOOTED");
         menu_request_update_success();
+    } else if (fpga_updated!=FPU_BOOT_NONE) {
+        const bool success=fpga_updated==FPU_BOOT_SUCCESS;
+        osd_log(success ? "FPGA UPDATE: CRC VERIFIED - NEW CORE AND MCU BOOTED" :
+                          "FPGA UPDATE: ABORTED BEFORE CONFIG FLASH ERASE");
+        menu_request_fpga_update_result(success);
     }
 #ifdef SSI263_HYBRID_SPI_BENCH
     /* Optional SPI throughput probe; do NOT run in ordinary firmware. */
