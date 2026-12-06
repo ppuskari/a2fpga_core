@@ -51,6 +51,7 @@ module bl616_spi_connector #(
     output wire [39:0] scratch_o,      // 5 MCU scratch regs packed {s4,s3,s2,s1,s0} (0x07,0x0C-0x0F)
     output wire [1:0]  instrument_bank_o, // 0=ROM, 1/2=external slots
     output wire        instrument_a2_o,
+    output wire [1:0]  instrument_profile_o,
     input wire [3:0]   instrument_zone_i,
     output reg [63:0] instrument_desc_o,
     input wire [159:0] retrigger_counts_i,
@@ -571,6 +572,8 @@ module bl616_spi_connector #(
     end
     reg [1:0] instrument_bank_r;
     reg instrument_a2_r;
+    reg [1:0] instrument_profile_r;
+    assign instrument_profile_o = instrument_profile_r;
     assign instrument_bank_o = instrument_bank_r;
     assign instrument_a2_o = instrument_a2_r;
     // 2 x 16 x 8-byte descriptors, byte-lane RAMs. No reset of RAM:
@@ -599,6 +602,7 @@ module bl616_spi_connector #(
         if (!rst_n) begin
             instrument_bank_r <= 2'd0;
             instrument_a2_r <= 1'b0;
+            instrument_profile_r <= 2'd0;
         end
         else if (mem_wr_en && mem_space == 3'd0 && inst_aperture_wr &&
                  mem_wr_addr[2:0] == 3'd4 && audio_mode_r == 2'd1 &&
@@ -607,6 +611,12 @@ module bl616_spi_connector #(
                  (!mem_wr_data[2] || mem_wr_data[1:0] != 2'd0)) begin
             instrument_bank_r <= mem_wr_data[1:0];
             instrument_a2_r <= mem_wr_data[2];
+            instrument_profile_r <= 2'd0;
+        end else if (mem_wr_en && mem_space == 3'd0 && inst_aperture_wr &&
+                     mem_wr_addr[2:0] == 3'd6 && audio_mode_r == 2'd1 &&
+                     mem_wr_data[7:2] == 6'b101000 && mem_wr_data[1:0] != 2'd3 &&
+                     (mem_wr_data[1:0] == 2'd0 || instrument_a2_r)) begin
+            instrument_profile_r <= mem_wr_data[1:0];
         end
     end
     always @(posedge clk) begin
@@ -658,9 +668,12 @@ module bl616_spi_connector #(
                         3'd0: local_rd_data_q <= 8'h49; // I
                         3'd1: local_rd_data_q <= 8'h4E; // N
                         3'd2: local_rd_data_q <= 8'h53; // S
-                        3'd3: local_rd_data_q <= 8'h31; // 1
+                        // INS2 prevents a legacy loader from committing
+                        // samples to the wrong physical SDRAM slots.
+                        3'd3: local_rd_data_q <= 8'h32; // 2
                         3'd4: local_rd_data_q <= {5'b10100,instrument_a2_r,instrument_bank_r};
-                        3'd5: local_rd_data_q <= 8'd3; // A2I2 + private half-loop capability
+                        3'd5: local_rd_data_q <= 8'd4; // A2I3, 128KiB, profiles
+                        3'd6: local_rd_data_q <= {6'b101000,instrument_profile_r};
                         default: local_rd_data_q <= 8'h00;
                     endcase
                 end else if (inst_meta_rd)
@@ -804,8 +817,8 @@ module bl616_spi_connector #(
             // Active external slot is read-only to generic MCU writes.
             // Address bit 23 is truncated by the existing 21-bit word port.
             if (mem_wr_en && (mem_space == 3'd1) &&
-                !((instrument_bank_r == 2'd1 && mem_wr_addr[22:16] == 7'h06) ||
-                  (instrument_bank_r == 2'd2 && mem_wr_addr[22:16] == 7'h07))) begin
+                !((instrument_bank_r == 2'd1 && mem_wr_addr[22:17] == 6'h04) ||
+                  (instrument_bank_r == 2'd2 && mem_wr_addr[22:17] == 6'h05))) begin
                 acc_idle_r <= 8'd0;
                 if (acc_valid_r && (mem_wr_addr[23:2] != acc_waddr_r)) begin
                     // Different word: evict current accumulator to FIFO, start new
