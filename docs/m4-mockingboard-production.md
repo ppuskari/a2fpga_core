@@ -1,15 +1,16 @@
-# M4 — Enhanced Mockingboard production audio baseline
+# M4 — Enhanced Mockingboard production audio baseline (A3 Turbo2K)
 
-Frozen from hardware-tested A1 commit `16b1e19eccccdc72dc90583c0744a4cd78e4ee82`. This branch freezes the audio feature set, not an assertion that every unrelated board feature has passed a new regression suite. The A2 80-column/progress changes are a separate UI candidate on `petar/m4-instrument-128k-a2-80col` (commit `b48e29d7335beedcc836bc9416ff9ead0a66a11e`); promote those after compilation and hardware verification.
+Frozen December 6, 2026 from the hardware-tested A3 source commit `597e88000ad21fb465f1c8ded76b3d4a0dfbf994` on `petar/m4-instrument-128k-a3-turbo2k`. A3 and the earlier A1/A2 branches are retained unchanged. The production branch carries the identical A3 menu and loader source, build-helper branch allowances, and this guide. No new HDL or audio-engine changes were made during promotion.
 
-## Hardware results reported December 5, 2026
+## Hardware results reported by Petar
 
-- Built-in SynthLAB piano, sustain and attack behavior verified by listening.
-- Full 128 KiB instrument loaded, bank 1 CRC reported D91AAA60 OK, 131072 waveform bytes and ATK+SUS+REL displayed.
-- User reports all music modes sounding good, including the organ-like sustain-only interpretation of the Salamander 128 KiB bank.
-- Original audio behavior remains the reference; no additional audio changes are planned for this freeze.
+- Built-in SynthLAB piano, sustain and attack behavior and all music modes reported working.
+- Full 128 KiB bank loaded with verified CRC on A1; all 80-column screens and live block progress confirmed on A2.
+- A3 Turbo2K: 128 KiB load in 8.3 seconds, matching wall-clock and on-screen timing; user reports all working and requests freeze.
+- 2 KiB filesystem reads, independently checked <=512-byte SDRAM segments, full bytewise readback, CRC, retry and active-bank protection retained.
+- Original A3 build remains the hardware-tested reference. Production branch has not been independently rebuilt or flashed after promotion.
 
-The observed CRC is for the tested file, not a required CRC for every instrument. A2I3's release is synthesized from the sustain waveform, not a separately recorded release sample. See [A1 format and implementation](instrument-128k-a1.md) for details, including volatile instrument selection and SDRAM safety.
+See [A1 format and implementation](instrument-128k-a1.md) for format details, synthesized release and SDRAM safety. The production designation applies to this fork's audio feature set, not an official upstream release or a comprehensive regression of all unrelated peripherals.
 
 ## Instrument authoring tools (included in this branch)
 
@@ -89,4 +90,4 @@ Copy the .a2i file to an SD directory, stop playback, enter Audio Config / Instr
 
 ## Distribution and outstanding validation
 
-Ship the Python source and this guide alongside the matching firmware and gateware. Do not bundle third-party PCM merely because it can be extracted; preserve applicable sample licenses and attribution. The existing SynthLAB extractor is piano-specific: a generic SynthLAB disk/instrument extractor is a separate authoring enhancement. No arbitrary-instrument conversion, Python test execution, new FPGA synthesis, MCU compilation or A2 hardware validation is claimed by this documentation-only freeze.
+Ship the Python source and this guide alongside the matching firmware and gateware. Do not bundle third-party PCM merely because it can be extracted; preserve applicable sample licenses and attribution. The existing SynthLAB extractor is piano-specific: a generic SynthLAB disk/instrument extractor is a separate authoring enhancement. No arbitrary-instrument conversion or new Python test execution is claimed. No fresh production-branch build or hardware run was performed during promotion; use the validated A3 binaries.
