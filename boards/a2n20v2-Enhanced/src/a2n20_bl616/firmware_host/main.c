@@ -58,7 +58,8 @@ bool g_slots_applied_early = false;
 #include "fpgaupdate.h"
 #include "telnetd.h"
 #include "sscbridge.h"
-#include "ftpd.h"           /* gamepad menu system */
+#include "ftpd.h"           /* FTP server */
+#include "lwip_alloc_guard.h"
 
 struct netif;
 static void net_apply_static(struct netif *nif);   /* defined below */
@@ -156,7 +157,10 @@ static inline void dbg_tick(void)
  * stack; for stack, byte2:byte3 = first two chars of the faulting task name. */
 void vApplicationMallocFailedHook(void)
 {
+    if(lwip_alloc_failure_recoverable()) return;
     taskDISABLE_INTERRUPTS();
+    fpga_spi_fatal_row(0,"MCU FATAL E1: HEAP ALLOCATION FAILED");
+    fpga_spi_fatal_row(1,ftpd_diag_phase());
     fpga_spi_reg_write_raw(0x07, 0xED);
     fpga_spi_reg_write_raw(0x0C, 0xE1);   /* E1 = heap/malloc exhausted */
     fpga_spi_reg_write_raw(0x0D, 0xE1);
@@ -172,6 +176,9 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
     char c1 = pcTaskName ? pcTaskName[1] : '?';
     taskDISABLE_INTERRUPTS();
     fpga_spi_reg_write_raw(0x07, 0xED);
+    fpga_spi_fatal_row(0,"MCU FATAL E2: TASK STACK OVERFLOW");
+    fpga_spi_fatal_row(1,pcTaskName ? pcTaskName : "UNKNOWN TASK");
+    fpga_spi_fatal_row(2,ftpd_diag_phase());
     fpga_spi_reg_write_raw(0x0C, 0xE2);
     fpga_spi_reg_write_raw(0x0D, (uint8_t)c0);
     fpga_spi_reg_write_raw(0x0E, (uint8_t)c1);
@@ -192,6 +199,8 @@ void __wrap_exception_entry(uintptr_t *regs)
     __asm__ volatile ("csrr %0, mcause" : "=r"(mcause));
     __asm__ volatile ("csrr %0, mepc"   : "=r"(mepc));
     __asm__ volatile ("csrci mstatus, 8");   /* clear MIE: stop other contexts */
+    fpga_spi_fatal_row(0,"MCU FATAL EF: CPU EXCEPTION");
+    fpga_spi_fatal_row(1,ftpd_diag_phase());
     fpga_spi_reg_write_raw(0x07, 0xEF);
     fpga_spi_reg_write_raw(0x0C, (uint8_t)mcause);
     fpga_spi_reg_write_raw(0x0D, (uint8_t)(mepc >> 16));
