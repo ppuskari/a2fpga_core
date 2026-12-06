@@ -1024,6 +1024,7 @@ static const menu_screen_t SCR_USB = { "USB DEVICES", usb_build };
 
 /* ======================= SCREEN: FIRMWARE UPDATE ========================== */
 static const char *const k_fw_exts[] = { "bin", NULL };
+static const char *const k_fpga_exts[] = { "fs", "bin", NULL };
 
 static void fw_pick(int id)
 {
@@ -1133,7 +1134,7 @@ static void fpga_pick(int id)
     s_pick_fpga      = true;
     s_pick_mod       = false;
     s_pick_target    = NULL;
-    s_pick_exts      = k_fw_exts;              /* .bin */
+    s_pick_exts      = k_fpga_exts;            /* Gowin .fs or raw .bin */
     s_pick_eject_bit = 0;
     s_pick_path[0]   = '\0';
     picker_load();
@@ -1188,7 +1189,7 @@ static void fpga_build(void)
     }
     switch (fpgaupdate_state()) {
     case FPU_IDLE:
-        m = mi_add(MI_ACTION, "CHOOSE CORE FILE (.BIN)", "");
+        m = mi_add(MI_ACTION, "CHOOSE CORE FILE (.FS / .BIN)", "");
         m->action = fpga_pick;
         break;
     case FPU_CHECKING:
@@ -1206,7 +1207,7 @@ static void fpga_build(void)
         break;
     case FPU_ERROR:
         mi_add(MI_INFO, fpgaupdate_message(), "");
-        m = mi_add(MI_ACTION, "CHOOSE CORE FILE (.BIN)", "");
+        m = mi_add(MI_ACTION, "CHOOSE CORE FILE (.FS / .BIN)", "");
         m->action = fpga_pick;
         break;
     default:
@@ -1214,7 +1215,8 @@ static void fpga_build(void)
         break;
     }
     mi_add(MI_INFO, "", "");
-    mi_add(MI_INFO, "USE THE GOWIN RAW .BIN FROM IMPL/PNR", "");
+    mi_add(MI_INFO, "USE THE NORMAL GOWIN .FS OR RAW FPGA .BIN", "");
+    mi_add(MI_INFO, "FS IS DECODED TO RAW BYTES AUTOMATICALLY", "");
     mi_add(MI_INFO, "SD OR USB SOURCE - CRC VERIFIED IN MCU OTA FLASH", "");
     mi_add(MI_INFO, "CANCEL TO RELEASE THE SHARED OTA STAGING AREA", "");
 }
