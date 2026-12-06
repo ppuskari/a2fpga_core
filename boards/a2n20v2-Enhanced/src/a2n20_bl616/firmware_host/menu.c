@@ -1,5 +1,5 @@
 /*
- * menu.c — see menu.h for the model. 40x24 Apple II text page renderer,
+ * menu.c — see menu.h for the model. 80x24 Apple II text page renderer,
  * gamepad navigation, screens for slots / disk images / storage / network /
  * USB device tree, and a generic file picker (no text input anywhere).
  */
@@ -65,9 +65,9 @@ typedef enum {
 } mi_type_t;
 
 #define MENU_MAX_ITEMS 64
-#define MENU_LABEL_LEN 38          /* full row when the value is empty */
-#define MENU_VALUE_COL 26          /* label clip when a value is shown */
-#define MENU_VALUE_LEN 12
+#define MENU_COLS FPGA_SCREEN_WIDE_W
+#define MENU_LABEL_LEN (MENU_COLS - 2) /* full row when the value is empty */
+#define MENU_VALUE_LEN 24
 
 typedef struct menu_item {
     mi_type_t type;
@@ -94,7 +94,7 @@ static int s_cursor[MENU_MAX_DEPTH];
 static int s_scroll[MENU_MAX_DEPTH];
 static int s_depth;
 
-static char s_status[41];              /* one-line status (SAVED, etc.) */
+static char s_status[MENU_COLS + 1];              /* one-line status (SAVED, etc.) */
 static bool s_wait_remount;            /* auto-refresh when remount finishes */
 
 /* item builder helpers */
@@ -123,8 +123,8 @@ static void set_status(const char *msg)
 
 static void put_row(int row, const char *text, bool inverse)
 {
-    char line[FPGA_SCREEN_W + 1];
-    snprintf(line, sizeof(line), "%-40.40s", text ? text : "");
+    char line[MENU_COLS + 1];
+    snprintf(line, sizeof(line), "%-*.*s", MENU_COLS, MENU_COLS, text ? text : "");
     fpga_screen_set_inverse(inverse);
     fpga_screen_goto(0, row);
     fpga_screen_puts(line);
@@ -153,8 +153,8 @@ static void paint(void)
 
     fpga_screen_clear();
 
-    char bar[41];
-    snprintf(bar, sizeof(bar), " A2FPGA  %-31.31s", scr->title);
+    char bar[MENU_COLS + 1];
+    snprintf(bar, sizeof(bar), " A2FPGA  %-*.*s", MENU_COLS - 9, MENU_COLS - 9, scr->title);
     put_row(0, bar, true);
 
     for (int i = 0; i < ROWS_ITEMS; i++) {
@@ -164,19 +164,21 @@ static void paint(void)
         const menu_item_t *m = &s_items[idx];
         char val[MENU_VALUE_LEN + 2];
         selectable_hint(m, val, sizeof(val));
-        char line[41];
-        if (val[0])
+        char line[MENU_COLS + 1];
+        if (val[0]) {
+            /* File/action rows need only one marker; retain maximum filename space. */
+            const int vw = (m->type == MI_SUBMENU || m->type == MI_ACTION) ? 1 : MENU_VALUE_LEN;
+            const int lw = MENU_LABEL_LEN - vw;
             snprintf(line, sizeof(line), " %-*.*s%*.*s ",
-                     MENU_VALUE_COL, MENU_VALUE_COL, m->label,
-                     40 - 2 - MENU_VALUE_COL, MENU_VALUE_LEN, val);
-        else
-            snprintf(line, sizeof(line), " %-38.38s ", m->label);
+                     lw, lw, m->label, vw, vw, val);
+        } else
+            snprintf(line, sizeof(line), " %-*.*s ", MENU_LABEL_LEN, MENU_LABEL_LEN, m->label);
         put_row(ROW_ITEMS_TOP + i, line, idx == cur);
     }
 
     if (s_nitems > ROWS_ITEMS) {
-        char pos[41];
-        snprintf(pos, sizeof(pos), "%38s%s", "",
+        char pos[MENU_COLS + 1];
+        snprintf(pos, sizeof(pos), "%*s%s", MENU_COLS - 2, "",
                  (top + ROWS_ITEMS < s_nitems) ? "+" : " ");
         put_row(21, s_status[0] ? s_status : pos, false);
     } else {
@@ -184,7 +186,7 @@ static void paint(void)
     }
 
     /* Keyboard keys AND gamepad labels; A/B are not keyboard letters. */
-    put_row(23, " ENTER/A:OK ESC/B:BACK TAB:APPLE Y:VIEW ", true);
+    put_row(23, " ENTER/A: OK   ESC/B: BACK   TAB: APPLE VIDEO   Y: CONSOLE/MENU ", true);
 
     fpga_spi_reg_write(REG_TEXT_MODE, 1);
     fpga_spi_reg_write(REG_VIDEO_ENABLE, 1);
@@ -220,6 +222,8 @@ static void screen_refresh(void)
     s_stack[s_depth]->build();
     if (s_cursor[s_depth] >= s_nitems)
         s_cursor[s_depth] = s_nitems ? s_nitems - 1 : 0;
+    if (s_scroll[s_depth] > s_cursor[s_depth])
+        s_scroll[s_depth] = s_cursor[s_depth];
 }
 
 static bool item_selectable(const menu_item_t *m)
@@ -706,7 +710,7 @@ static void picker_build(void)
         m->id = -2;
     }
     if (s_pick_mod) {
-        char paging[40];
+        char paging[MENU_COLS + 1];
         snprintf(paging,sizeof paging,"PAGE %d/%d - %d FILES",
                  s_pick_page+1,(s_pick_total+MOD_PICK_PAGE_SIZE-1)/
                                     MOD_PICK_PAGE_SIZE,s_pick_total);
@@ -1781,7 +1785,7 @@ static void mod_library_build(void)
      * action indices while the user is navigating with the gamepad. */
     {
         mod_now_playing_t now={0};
-        char position[12],first[39],second[39];
+        char position[MENU_VALUE_LEN + 1],first[MENU_LABEL_LEN + 1],second[MENU_LABEL_LEN + 1];
         const char *name="";
         if(mod_now_playing_snapshot(&now) && now.active) {
             const char *slash=strrchr(now.path,'/');
@@ -1793,9 +1797,9 @@ static void mod_library_build(void)
         }else{
             snprintf(position,sizeof position,"NONE");
         }
-        snprintf(first,sizeof first,"%.38s",name);
-        snprintf(second,sizeof second,"%.38s",
-                 strlen(name)>38u ? name+38u : "");
+        snprintf(first,sizeof first,"%.*s",MENU_LABEL_LEN,name);
+        snprintf(second,sizeof second,"%.*s",MENU_LABEL_LEN,
+                 strlen(name)>MENU_LABEL_LEN ? name+MENU_LABEL_LEN : "");
         mi_add(MI_INFO,"NOW PLAYING",position);
         mi_add(MI_INFO,first,"");
         mi_add(MI_INFO,second,"");
@@ -1988,12 +1992,11 @@ static void enter_view(view_t v)
         break;
     case VIEW_MENU:
         s_mcu_view = VIEW_MENU;
-        /* Advanced console is 80-column, but the existing configuration
-         * menus remain Apple II-style 40-column. Change both the software
-         * row writer and FPGA mode BEFORE repainting any menu content. */
+        /* All MCU-owned screens use the proven packed 80-column renderer.
+         * Native Apple video remains independent of the OSD takeover. */
         osd_console_set_lockout(true);
-        fpga_screen_set_columns(FPGA_SCREEN_W);
-        fpga_spi_reg_write(REG_COL80, 0);
+        fpga_screen_set_columns(MENU_COLS);
+        fpga_spi_reg_write(REG_COL80, 1);
         screen_refresh();
         paint();
         break;
@@ -2101,13 +2104,13 @@ void menu_input(uint16_t buttons)
     instrument_bank_poll();
     if (s_view == VIEW_MENU && (s_stack[s_depth] == &SCR_AUDIO ||
                                 s_stack[s_depth] == &SCR_INSTRUMENT)) {
-        static char last_inst_status[41];
+        static char last_inst_status[MENU_COLS + 1];
         const char *now = instrument_bank_status();
         if (strcmp(last_inst_status, now)) {
             snprintf(last_inst_status, sizeof(last_inst_status), "%s", now);
             set_status(now);
             if (s_stack[s_depth] == &SCR_INSTRUMENT) screen_refresh();
-            else paint();
+            paint();
         }
     }
 
