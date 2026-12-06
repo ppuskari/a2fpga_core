@@ -1063,16 +1063,16 @@ static void fw_install(int id)
      * the frozen period. */
     s_fw_installing = true;
     fpga_screen_clear();
-    put_row(0,  "          INSTALLING MCU FIRMWARE       ", true);
-    put_row(4,  "  THE SCREEN WILL FREEZE FOR ABOUT A    ", false);
-    put_row(5,  "  MINUTE WHILE THE UPDATE IS WRITTEN    ", false);
-    put_row(6,  "  TO FLASH. THIS IS NORMAL.             ", false);
-    put_row(9,  "  THE BOARD THEN RESTARTS BY ITSELF.    ", false);
-    put_row(12, "  IF IT HAS NOT COME BACK AFTER TWO     ", false);
-    put_row(13, "  MINUTES, POWER THE SYSTEM OFF AND ON. ", false);
-    put_row(16, "  THE MCU UPDATE SCREEN WILL SHOW       ", false);
-    put_row(17, "  THE NEW BUILD TIME AFTERWARDS.        ", false);
-    put_row(23, "            DO NOT POWER OFF            ", true);
+    put_row(0,  "INSTALLING MCU FIRMWARE (BL616 STAGE2)", true);
+    put_row(4,  "THE MENU AND KEYBOARD ARE PAUSED DURING FLASH PROGRAMMING.", false);
+    put_row(5,  "THE STATUS LINE BELOW WILL SHOW PROGRAMMING / VERIFYING / CRC OK.", false);
+    put_row(6,  "USB DEVICES MAY TEMPORARILY DISCONNECT.", false);
+    put_row(9,  "THE MCU WILL ATTEMPT TO RESTART INTO THE NEW FIRMWARE.", false);
+    put_row(12, "IF CRC OK REMAINS ON SCREEN AND RESTART STALLS, POWER CYCLE.", false);
+    put_row(13, "IF VERIFY FAILED OR CPU EXCEPTION APPEARS, RECOVER VIA PC STAGE2.", false);
+    put_row(16, "AFTER RESTART, CHECK THE MCU BUILD TIME IN MCU UPDATE.", false);
+    put_row(19, "PREPARING USB SHUTDOWN AND FLASH COMMIT...", false);
+    put_row(23, "DO NOT POWER OFF DURING PROGRAMMING OR VERIFICATION", true);
     fpga_spi_reg_write(REG_TEXT_MODE, 1);
     fpga_spi_reg_write(REG_VIDEO_ENABLE, 1);
     fwupdate_commit();   /* the disk thread takes it from here */
