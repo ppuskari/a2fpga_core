@@ -75,30 +75,38 @@ typedef struct {
     uint8_t  eject_mask;
 
     uint8_t  audio_mode;                  /* formerly reserved[0], applied at boot */
-    uint8_t  reserved[12];               /* keep existing blob size/layout */
+    uint8_t  split_tag[2];               /* M8: 'S','2' */
+    uint8_t  split_cards[8];             /* packed IOSEL/DEVSEL */
+    uint8_t  reserved[2];                /* unchanged v3 size and CRC */
 
     uint32_t crc;                        /* CRC-32 of everything above */
 } a2_settings_t;
 
-/* Hardware default slot map (card id per slot). MUST MATCH hdl/slots/
- * slots.hex under this Enhanced board — the FPGA's power-on configuration. */
-extern const uint8_t settings_slot_hw_defaults[8];
-
-/* Card ids (must match the gateware *_ID parameters in top.sv). */
-#define CARD_VIDEX      7      /* Videx VideoTerm: Apple ][+ SLOT 3 ONLY */
-#define CARD_VIDEX_SLOT 3
-#define CARD_MEDIA_MAILBOX 8   /* ROMless A2MEDIA, slot 3 only */
+/* Split map: upper nibble IOSEL, lower DEVSEL; F upper means no IOSEL. */
 #define CARD_SUPERSPRITE 1
+#define CARD_MOCKINGBOARD 2
+#define CARD_SERIAL 3
+#define CARD_DISKII 4
+#define CARD_UTHERNET 5
+#define CARD_HDD 6
+#define CARD_VIDEX 7
+#define CARD_MEDIA_MAILBOX 8
+#define CARD_VIDEX_SLOT 3
 #define CARD_MEDIA_SLOT 3
-
-/* M8 A1: F18A not yet enabled; no phantom card in the effective map. */
+#define SLOT_CAP_REG 0x77u
+#define SLOT_CAP_MASK 0xFEu
+#define SLOT_CAP_SPLIT 0xB0u
+extern const uint8_t settings_slot_hw_defaults[8];
+uint8_t settings_slot_pack(uint8_t dev,uint8_t io);
+uint8_t settings_slot_dev(uint8_t packed);
+uint8_t settings_slot_io(uint8_t packed);
 uint8_t settings_slot_resolve(uint8_t card,int slot);
-
-/* Card id that slot i should actually be programmed with: DEFAULT (0xFF)
- * resolves to the hardware map, and a card that can only live in one slot
- * (Videx: slot 3) resolves to EMPTY anywhere else. Every path that writes
- * the slot map to the FPGA goes through this. */
-uint8_t settings_slot_effective(int i);
+uint8_t settings_slot_effective(int slot);
+uint8_t settings_slot_wire(int slot);
+bool settings_slot_split_supported(void);
+bool settings_slot_is_gs(void);
+bool settings_slot_map_valid(const uint8_t map[8],uint8_t audio,bool gs);
+void settings_slot_set_map(const uint8_t map[8]);
 
 /* Load from flash (or defaults). Call once early in main. */
 void settings_init(void);
