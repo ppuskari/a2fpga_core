@@ -31,13 +31,15 @@ module sound_glu #(
     // Enables the explicit A2FPGA 128K extension protocol. Even when this
     // parameter is true, reset enters native IIgs-compatible locked mode.
     parameter bit ENABLE_128K_EXTENSION = 1'b0,
-    parameter bit ENABLE_MB_EXTERNAL_BANK = 1'b0
+    parameter bit ENABLE_MB_EXTERNAL_BANK = 1'b0,
+    parameter bit ENABLE_MB_128K_BANKS = 1'b0
 ) (
     a2bus_if.slave a2bus_if,
     // Enhanced-board-only boot personality. Older native GS builds compile
     // MB_DOC_MODE=0 and retain their original Sound GLU behavior.
     input logic [1:0] audio_mode_i,
     input logic [1:0] mb_instrument_bank_i, // 0=embedded, 1/2=external
+    input logic [1:0] mb_instrument_profile_i, // 0=auto, 1=sustain, 2=no release
     input logic       native_slot_sel_i,
 
     // Mockingboard bridge host commands. Synchronous to clk_logic.
@@ -631,9 +633,14 @@ wire doc_mem_rd_w;
             // occupy $060000/$070000; native bank 0/1 stay unchanged.
             wire external_bank_w = ENABLE_MB_EXTERNAL_BANK && mb_owner_w &&
                 (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2);
-            assign doc_mem_if.addr = {5'b00000, external_bank_w,
-                external_bank_w ? (mb_instrument_bank_i == 2'd2) : wave_bank_active_w,
-                wave_addr_w[15:2]};
+            // New external 128KiB slots: byte $080000-$09FFFF and
+            // $0A0000-$0BFFFF, relative to the DOC port base $040000.
+            // Native bank unlock and physical $040000-$05FFFF unchanged.
+            assign doc_mem_if.addr = (ENABLE_MB_128K_BANKS && external_bank_w) ?
+                {4'b0000,1'b1,(mb_instrument_bank_i == 2'd2),wave_bank_w,wave_addr_w[15:2]} :
+                {5'b00000, external_bank_w,
+                 external_bank_w ? (mb_instrument_bank_i == 2'd2) : wave_bank_active_w,
+                 wave_addr_w[15:2]};
             assign doc_mem_if.rd = ENABLE && doc_mem_rd_w;
             assign doc_mem_if.burst = 1'b0;
             assign doc_mem_response_event_w =
@@ -851,6 +858,8 @@ assign debug_internal_ctrl_data_o =
         .addr_i(doc_host_addr_w),
         .data_i(doc_host_data_w),
         .data_o(doc_data_o_w),
+        .mb_sustain_only_i(ENABLE_MB_128K_BANKS && mb_owner_w &&
+            mb_instrument_bank_i != 2'd0 && mb_instrument_profile_i == 2'd1),
         .wave_address_o(wave_addr_w),
         .wave_bank_o(wave_bank_w),
         .wave_rd_o(doc_mem_rd_w),
