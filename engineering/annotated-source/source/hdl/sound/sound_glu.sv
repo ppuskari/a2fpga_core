@@ -1,0 +1,1018 @@
+// EDU: EDUCATIONAL READING COPY - NOT A BUILD TARGET
+// EDU: Baseline: 83b407a5c2a4d93fc513930e039e699ea4886719
+// EDU: Original path: hdl/sound/sound_glu.sv
+// EDU: Original blob: 5266e428c697e8fbb314e47108c4a25c7dc74d63
+// EDU: Remove only EDU-marked lines to recover the original fetched source.
+// EDU: Sound GLU translates Apple bus accesses into DOC register and waveform-memory operations. The four
+// EDU: IIgs addresses are $C03C control, $C03D data, $C03E pointer low, $C03F pointer high. Control bit 6
+// EDU: selects RAM versus register data and bit 5 auto-increments. A native-slot adaptation offers
+// EDU: equivalent operations at offsets 0..3 of a selected DEVSEL window on ][+/IIe, plus identity/status
+// EDU: offsets. The real IIgs onboard chip is separate from this emulated HDMI path. One FPGA DOC engine
+// EDU: has exclusive register and SDRAM ownership: Enhanced uses the MB translator, Native and Shared use
+// EDU: CPU writes, Original leaves it idle. Exclusive selection is cheaper and safer than arbitration
+// EDU: between incompatible sound engines which could corrupt the waveform bank or oscillator programming.
+// EDU: The A2FP unlock protocol uses reserved register addresses before permitting native upper-page
+// EDU: selection. Preserve legacy 64 KiB behavior until explicit unlock. External instrument bank and
+// EDU: native DOC memory are separate physical regions. Readback is a register shadow with selected live
+// EDU: status; do not claim a cycle-accurate full native readback device.
+// EDU: Original code and original notices follow.
+//
+// IIgs GLU
+//
+// (c) 2023,2024 Ed Anuff <ed@a2fpga.com> 
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+//
+// Description:
+//
+// The GLU interfaces the Ensoniq DOC5503 sound chip to the Apple II bus
+//
+
+module sound_glu #(
+    parameter bit ENABLE = 1'b1,
+    // Exclusive DOC owner: 0 = original GS GLU; 1 = MB-DOC bridge.
+    // ENABLE remains asserted in MB mode for DOC waveform fetches.
+    parameter bit MB_DOC_MODE = 1'b0,
+    parameter bit MONO_MIX = 1'b0, // If true, mono mix is used instead of stereo
+    parameter bit USE_BSRAM = 1'b0, // If true, use on-chip BSRAM instead of DDR3 for sound RAM
+
+    // Enables the explicit A2FPGA 128K extension protocol. Even when this
+    // parameter is true, reset enters native IIgs-compatible locked mode.
+    parameter bit ENABLE_128K_EXTENSION = 1'b0,
+    parameter bit ENABLE_MB_EXTERNAL_BANK = 1'b0,
+    parameter bit ENABLE_MB_128K_BANKS = 1'b0
+) (
+    a2bus_if.slave a2bus_if,
+    // Enhanced-board-only boot personality. Older native GS builds compile
+    // MB_DOC_MODE=0 and retain their original Sound GLU behavior.
+    input logic [1:0] audio_mode_i,
+    input logic [1:0] mb_instrument_bank_i, // 0=embedded, 1/2=external
+    input logic [1:0] mb_instrument_profile_i, // 0=auto, 1=sustain, 2=no release
+    input logic       native_slot_sel_i,
+
+    // Mockingboard bridge host commands. Synchronous to clk_logic.
+    // Address/data must remain valid with the write strobe; the
+    // DOC core captures them on the asserted chip-select edge.
+    // Not yet driven by the bridge in P1 (tied low by top.sv).
+    input  logic       mb_doc_wr_i,
+    input  logic [7:0] mb_doc_addr_i,
+    input  logic [7:0] mb_doc_data_i,
+
+    // Exclusive MB-DOC waveform preload uses the existing GLU
+    // SDRAM write port; DOC oscillator fetch stays on DOC_MEM_PORT.
+    input  logic        mb_ram_wr_i,
+    input  logic [20:0] mb_ram_addr_i,
+    input  logic [31:0] mb_ram_data_i,
+    input  logic [3:0]  mb_ram_byte_en_i,
+    output logic        mb_ram_ready_o,
+
+    output [7:0] data_o,
+    output rd_en_o,
+
+    output [15:0] audio_l_o,
+    output [15:0] audio_r_o,
+
+output [7:0] debug_osc_en_o,
+output [1:0] debug_osc_mode_o[8],
+
+// Existing oscillator 0-7 HALT output.
+// Retained temporarily for compatibility.
+output [7:0] debug_osc_halt_o,
+
+// Complete live HALT state for all 32 oscillators.
+//
+//   bits 31:24 = oscillators  0-7
+//   bits 23:16 = oscillators  8-15
+//   bits 15:8  = oscillators 16-23
+//   bits 7:0   = oscillators 24-31
+output [31:0] debug_osc_halt_all_o,
+
+output [7:0] debug_halt_event_o,
+    output [7:0] debug_halt_wtp_o,
+    output [7:0] debug_halt_rts_o,
+output [7:0] debug_swap_ca_o,
+
+output [1:0] debug_mb_run_o,
+output [10:0] debug_mb_run_detail_o,
+output [7:0] debug_host_ctrl_osc_o,
+output [7:0] debug_host_ctrl_data_o,
+output [7:0] debug_internal_ctrl_event_o,
+output [7:0] debug_internal_ctrl_data_o,
+
+// Completed DOC mixer saturation diagnostic.
+output [7:0] debug_mix_clip_o,
+
+// One-second DOC clipping histories, newest 125 ms slice in bit 0.
+output [7:0] debug_mix_clip_history_left_o,
+output [7:0] debug_mix_clip_history_right_o,
+output [7:0] debug_mix_clip_history_mono_o,
+
+// DOC oscillator and mixer activity from the last completed 125 ms slice.
+output [31:0] debug_nonzero_osc_activity_o,
+output [31:0] debug_mixer_osc_activity_o,
+output [15:0] debug_channel_activity_o,
+
+// One-second histories of nonzero completed left/right DOC mixes.
+output [7:0] debug_left_nonzero_history_o,
+output [7:0] debug_right_nonzero_history_o,
+
+// DOC waveform-read diagnostics. Each byte is a stable, saturating count
+// from the last completed 125 ms interval.
+output [7:0] debug_mem_overlap_count_o,
+output [7:0] debug_mem_timeout_count_o,
+output [7:0] debug_mem_late_count_o,
+
+// Current Sound GLU control register at $C03C.
+//
+// The low hexadecimal digit is the native IIgs
+// global-volume setting:
+//
+//   $0 = lowest
+//   $F = highest
+output [7:0] debug_sound_control_o,
+
+// A2FPGA 128K protocol status:
+//
+//   $00 = extension is not compiled into this instance
+//   $10 = protocol version 1, locked
+//   $11 = protocol version 1, unlocked, bank 1 not yet populated
+//   $13 = protocol version 1, unlocked, bank 1 populated
+output [7:0] debug_128k_status_o,
+
+    mem_port_if.client glu_mem_if,
+    mem_port_if.client doc_mem_if,
+
+    output [7:0] glu_wq_drops_o   // sound-RAM write-queue overflow drops (diagnostics)
+    
+);
+
+    reg [7:0] sound_control_r;      // Sound Control Register
+    reg [7:0] sound_data_r;         // Sound Data Register 
+    reg [7:0] sound_ptr_lo_r;       // Sound Pointer Lo Register
+    reg [7:0] sound_ptr_hi_r;       // Sound Pointer Hi Register
+
+    localparam [15:0] SOUND_CONTROL_ADDR = 16'hC03C;
+    localparam [15:0] SOUND_DATA_ADDR = 16'hC03D;
+    localparam [15:0] SOUND_PTR_LO_ADDR = 16'hC03E;
+    localparam [15:0] SOUND_PTR_HI_ADDR = 16'hC03F;
+
+    // Exactly one DOC owner at a time: Enhanced uses the MB translator;
+    // Native and Shared use native CPU GLU accesses. Original leaves DOC idle.
+// EDU: The mode bits are an ownership contract. Mode 0 translates AY to DOC; modes 2 and 3 permit direct
+// EDU: CPU control. Changing only the menu labels will not change this behavior.
+    wire mb_owner_w = MB_DOC_MODE && (audio_mode_i == 2'd0);
+    wire native_owner_w = !MB_DOC_MODE || (audio_mode_i[1]);
+    // Preserve original $C03C-$C03F decoding for other native GS boards.
+// EDU: Qualify native accesses with machine DIP, phase and M2SEL. The FPGA must not treat every occurrence
+// EDU: of the low 16 address bits as a sound write.
+    wire native_gs_sel_w = ENABLE && native_owner_w &&
+        (!MB_DOC_MODE || a2bus_if.sw_gs) &&
+        a2bus_if.phi0 && !a2bus_if.m2sel_n &&
+        (a2bus_if.addr[15:2] == SOUND_CONTROL_ADDR[15:2]);
+    // Apple IIe/II+ access through the current MB virtual slot's $C0n0-$C0n3.
+// EDU: Limit native-slot GLU register operations to offsets 0..3; offsets 4..F carry identification and
+// EDU: diagnostics.
+    wire native_slot_glu_sel_w = ENABLE && MB_DOC_MODE && native_owner_w &&
+        native_slot_sel_i && (a2bus_if.addr[3:2] == 2'b00);
+    wire glu_sel_w = native_gs_sel_w || native_slot_glu_sel_w;
+    // sound control register is at $C03C
+    wire sc_sel_w = glu_sel_w & (a2bus_if.addr[1:0] == 2'b00);
+    // sound data register is at $C03D
+    wire sd_sel_w = glu_sel_w & (a2bus_if.addr[1:0] == 2'b01);
+    // address pointer lo register is at $C03E
+    wire spl_sel_w = glu_sel_w & (a2bus_if.addr[1:0] == 2'b10);
+    // address pointer hi register is at $C03F
+    wire sph_sel_w = glu_sel_w & (a2bus_if.addr[1:0] == 2'b11);
+
+ // all accesses are to the dedicated sound RAM
+wire access_ram_w = sound_control_r[6];
+
+// all accesses are to the DOC
+wire access_doc_w = ~access_ram_w;
+
+// auto increment address pointer
+wire auto_inc_w = sound_control_r[5];
+
+// Extension state. Both flags clear on system reset and explicit relock.
+logic sound_128k_unlocked_r;
+logic sound_128k_enable_r; // Bank 1 has received waveform data.
+logic [2:0] sound_128k_key_state_r;
+
+// Bit 4 selects the upload bank only after the explicit protocol unlock.
+// While locked it is ignored exactly like the reserved native-IIgs bit.
+wire sound_ram_bank_w =
+    sound_128k_unlocked_r && sound_control_r[4];
+
+// Volume control, 0 is lowest and 15 is highest.
+wire [3:0] volume_w =
+    sound_control_r[3:0];
+
+// Display the complete $C03C register.
+// The low hexadecimal digit is the volume.
+assign debug_sound_control_o =
+    sound_control_r;
+
+    // Native slot reads are now driven onto the Apple II bus. Native IIgs
+    // $C03C reads on unrelated boards remain unchanged (historically off).
+    assign rd_en_o = MB_DOC_MODE && native_owner_w &&
+        native_slot_sel_i && a2bus_if.rw_n;
+
+    logic [7:0] doc_data_o_w;
+    logic [7:0] doc_shadow_q;
+    logic [7:0] doc_shadow [0:255];
+    // One 2KB readback mirror, BSRAM-friendly synchronous read port.
+    // It reflects CPU register writes; live DOC status is separately exposed.
+    // The real DOC resets on Apple /RES; scrub this mirror on each reset too.
+// EDU: Maintain a small register mirror rather than building a second complete DOC. The real chip has
+// EDU: timing-sensitive and dynamic values; the mirror is not full readback equivalence.
+    generate if (MB_DOC_MODE) begin : gen_doc_shadow
+        integer init_idx;
+        logic [7:0] scrub_ptr_r;
+        logic scrub_active_r;
+        initial begin
+            for (init_idx = 0; init_idx < 256; init_idx = init_idx + 1)
+                doc_shadow[init_idx] = 8'h00;
+        end
+        always_ff @(posedge a2bus_if.clk_logic) begin
+            if (!a2bus_if.system_reset_n) begin
+                doc_shadow_q <= 8'h00;
+                scrub_ptr_r <= 8'h00;
+                scrub_active_r <= 1'b1;
+            end else begin
+                doc_shadow_q <= doc_shadow[sound_ptr_lo_r];
+                if (scrub_active_r) begin
+                    doc_shadow[scrub_ptr_r] <= 8'h00;
+                    scrub_ptr_r <= scrub_ptr_r + 1'b1;
+                    if (scrub_ptr_r == 8'hFF)
+                        scrub_active_r <= 1'b0;
+                end else if (doc_host_wr_w && !mb_owner_w) begin
+                    doc_shadow[doc_host_addr_w] <= doc_host_data_w;
+                end
+            end
+        end
+    end else begin : gen_no_shadow
+        always_comb doc_shadow_q = doc_data_o_w;
+    end endgenerate
+
+    wire [7:0] native_reg_data_w = (sound_ptr_lo_r == 8'hE1) ?
+        debug_osc_en_o : doc_shadow_q;
+    wire [7:0] glu_reg_data_w =
+        (a2bus_if.addr[1:0] == 2'b00) ? sound_control_r :
+        (a2bus_if.addr[1:0] == 2'b01) ?
+            (access_ram_w ? sound_data_r :
+             (MB_DOC_MODE ? native_reg_data_w : doc_data_o_w)) :
+        (a2bus_if.addr[1:0] == 2'b10) ? sound_ptr_lo_r :
+        sound_ptr_hi_r;
+    // Slot offsets 4-F are read-only identity/status, not GS aliases.
+    assign data_o = (MB_DOC_MODE && native_slot_sel_i &&
+                     a2bus_if.addr[3:2] != 2'b00) ?
+        (a2bus_if.addr[3:0] == 4'h4 ? 8'h44 :   // 'D'
+         a2bus_if.addr[3:0] == 4'h5 ? 8'h4F :   // 'O'
+         a2bus_if.addr[3:0] == 4'h6 ? 8'h43 :   // 'C'
+         a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
+         a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
+         a2bus_if.addr[3:0] == 4'h9 ? debug_128k_status_o : 8'h00) :
+        glu_reg_data_w;
+
+    // write only for a2fpga, will need to implement reads at alternate address
+    // and for future standalone IIgs core
+    // DOC memory is at 0x4_0000/8 or 0x1_0000/32
+reg [20:0] glu_mem_addr_r;
+reg glu_mem_wr_r;
+reg [3:0] glu_mem_byte_en_r;
+
+// The extension uses otherwise-unused DOC register addresses $E2-$E6.
+// Software writes the ASCII key "A2FP" to $E2-$E5 followed by a command
+// byte at $E6. Command $01 unlocks and command $00 relocks. Any mismatched
+// DOC/Sound-RAM data write abandons a partial key.
+localparam [7:0] EXT_KEY_ADDR_0 = 8'hE2;
+localparam [7:0] EXT_KEY_ADDR_1 = 8'hE3;
+localparam [7:0] EXT_KEY_ADDR_2 = 8'hE4;
+localparam [7:0] EXT_KEY_ADDR_3 = 8'hE5;
+localparam [7:0] EXT_COMMAND_ADDR = 8'hE6;
+
+localparam [7:0] EXT_KEY_DATA_0 = 8'h41; // A
+localparam [7:0] EXT_KEY_DATA_1 = 8'h32; // 2
+localparam [7:0] EXT_KEY_DATA_2 = 8'h46; // F
+localparam [7:0] EXT_KEY_DATA_3 = 8'h50; // P
+
+localparam [7:0] EXT_COMMAND_LOCK = 8'h00;
+localparam [7:0] EXT_COMMAND_UNLOCK = 8'h01;
+
+wire extension_addr_w =
+    (sound_ptr_hi_r == 8'h00) &&
+    (sound_ptr_lo_r >= EXT_KEY_ADDR_0) &&
+    (sound_ptr_lo_r <= EXT_COMMAND_ADDR);
+
+assign debug_128k_status_o =
+    ENABLE_128K_EXTENSION ?
+        {4'h1, 2'b00, sound_128k_enable_r,
+         sound_128k_unlocked_r} :
+        8'h00;
+
+    assign mb_ram_ready_o =
+        mb_owner_w && !USE_BSRAM && glu_mem_if.ready;
+
+    // GLU mem_if driven to DDR3 when USE_BSRAM=0, idle when USE_BSRAM=1
+    generate
+        if (USE_BSRAM) begin : gen_glu_idle
+            assign glu_wq_drops_o = 8'd0;
+            assign glu_mem_if.rd = '0;
+            assign glu_mem_if.wr = '0;
+            assign glu_mem_if.addr = '0;
+            assign glu_mem_if.data = '0;
+            assign glu_mem_if.byte_en = '0;
+            assign glu_mem_if.burst = 1'b0;
+// EDU: Select either translator waveform writes or CPU GLU writes, never both. This transport deliberately
+// EDU: keeps the proven M3 path instead of importing the other board's queued writer.
+        end else if (MB_DOC_MODE) begin : gen_glu_m3_compat
+            // M4-P1C: retain M3 transport until ownership-safe queue integration.
+            assign glu_wq_drops_o = 8'd0;
+            assign glu_mem_if.rd = '0;
+            // The IIgs-native GLU and the Mockingboard sample loader
+            // remain exactly as their original exclusive personalities.
+            // The MCU MOD player NEVER owns DOC SDRAM or registers.
+            assign glu_mem_if.addr = mb_owner_w ? mb_ram_addr_i : glu_mem_addr_r;
+            assign glu_mem_if.wr = mb_owner_w ? mb_ram_wr_i : glu_mem_wr_r;
+            assign glu_mem_if.byte_en = mb_owner_w ?
+                mb_ram_byte_en_i : glu_mem_byte_en_r;
+            assign glu_mem_if.data = mb_owner_w ?
+                mb_ram_data_i :
+                {a2bus_if.data, a2bus_if.data,
+                 a2bus_if.data, a2bus_if.data};
+            assign glu_mem_if.burst = 1'b0;
+        end else begin : gen_glu_ddr3
+            // Sound-RAM uploads arrive as back-to-back 1 MHz bus writes
+            // (auto-increment data register). The controller port serves one
+            // request at a time, and re-pulsing while a request is still
+            // queued replaces it — so under memory contention (framebuffer /
+            // storage traffic) a slow write dropped the next sample byte,
+            // audible as corrupted waveforms. Queue write jobs in a small
+            // FIFO and drain one at a time instead. This also latches the
+            // write data, which was previously combinational off the bus.
+            localparam GQ_DEPTH = 8;
+            reg [20:0] gq_addr_r [GQ_DEPTH-1:0];
+            reg [31:0] gq_data_r [GQ_DEPTH-1:0];
+            reg [3:0]  gq_be_r   [GQ_DEPTH-1:0];
+            reg [$clog2(GQ_DEPTH)-1:0] gq_wp_r, gq_rp_r;
+            reg [$clog2(GQ_DEPTH):0]   gq_cnt_r;
+            reg gq_wr_r;
+            reg [7:0] gq_drop_cnt_r;
+            assign glu_wq_drops_o = gq_drop_cnt_r;
+
+            wire gq_room_w = (gq_cnt_r < ($clog2(GQ_DEPTH)+1)'(GQ_DEPTH));
+            wire gq_push_w = glu_mem_wr_r && gq_room_w;
+            wire gq_pop_w = gq_wr_r && glu_mem_if.ready;
+
+            always_ff @(posedge a2bus_if.clk_logic) begin
+                if (!a2bus_if.system_reset_n) begin
+                    gq_wp_r  <= '0;
+                    gq_rp_r  <= '0;
+                    gq_cnt_r <= '0;
+                    gq_wr_r  <= 1'b0;
+                    gq_drop_cnt_r <= 8'd0;
+                end else begin
+                    if (gq_push_w) begin
+                        gq_addr_r[gq_wp_r] <= glu_mem_addr_r;
+                        gq_data_r[gq_wp_r] <= {a2bus_if.data, a2bus_if.data,
+                                               a2bus_if.data, a2bus_if.data};
+                        gq_be_r[gq_wp_r]   <= glu_mem_byte_en_r;
+                        gq_wp_r            <= gq_wp_r + 1'b1;
+                    end
+                    if (glu_mem_wr_r && !gq_room_w)
+                        gq_drop_cnt_r <= gq_drop_cnt_r + 8'd1;
+                    gq_cnt_r <= gq_cnt_r + ($clog2(GQ_DEPTH)+1)'(gq_push_w)
+                                         - ($clog2(GQ_DEPTH)+1)'(gq_pop_w);
+
+                    // Hold wr until the completion pulse; one dead cycle
+                    // between jobs gives the controller a fresh edge.
+                    if (gq_wr_r) begin
+                        if (glu_mem_if.ready) begin
+                            gq_wr_r <= 1'b0;
+                            gq_rp_r <= gq_rp_r + 1'b1;
+                        end
+                    end else if (gq_cnt_r != 0) begin
+                        gq_wr_r <= 1'b1;
+                    end
+                end
+            end
+
+            assign glu_mem_if.rd = '0;
+            assign glu_mem_if.wr = gq_wr_r;
+            assign glu_mem_if.addr = gq_addr_r[gq_rp_r];
+            assign glu_mem_if.data = gq_data_r[gq_rp_r];
+            assign glu_mem_if.byte_en = gq_be_r[gq_rp_r];
+            assign glu_mem_if.burst = 1'b0;
+        end
+    endgenerate
+
+    reg doc_wr_r;
+    reg doc_rd_r;
+    reg [7:0] doc_addr_r;
+
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        if (!a2bus_if.system_reset_n) begin
+            glu_mem_wr_r <= 1'b0;
+            glu_mem_addr_r <= 21'h0;
+            glu_mem_byte_en_r <= 4'b1111;
+            doc_wr_r <= 1'b0;
+            doc_rd_r <= 1'b0;
+            doc_addr_r <= 8'h00;
+            sound_128k_enable_r <= 1'b0;
+            sound_128k_unlocked_r <= 1'b0;
+            sound_128k_key_state_r <= 3'd0;
+            sound_control_r <= 8'h0F;
+            sound_data_r <= 8'h00;
+            sound_ptr_lo_r <= 8'h00;
+            sound_ptr_hi_r <= 8'h00;
+        end else begin
+            glu_mem_wr_r <= 1'b0;
+            doc_wr_r <= 1'b0;
+            doc_rd_r <= 1'b0;
+
+            if (ENABLE && glu_sel_w &&
+                a2bus_if.data_in_strobe &&
+                !a2bus_if.rw_n) begin
+                case (a2bus_if.addr[1:0])
+                    2'b00: begin
+                        sound_control_r <= a2bus_if.data;
+                        sound_128k_key_state_r <= 3'd0;
+                    end
+
+                    2'b01: begin
+                        sound_data_r <= a2bus_if.data;
+
+                        if (access_ram_w) begin
+                            // Native-compatible while locked: bit 4 is
+                            // ignored and every upload targets bank 0.
+                            glu_mem_wr_r <= 1'b1;
+                            sound_128k_key_state_r <= 3'd0;
+
+                            if (sound_ram_bank_w)
+                                sound_128k_enable_r <= 1'b1;
+
+                            glu_mem_addr_r <= {
+                                6'b000000,
+                                sound_ram_bank_w,
+                                sound_ptr_hi_r,
+                                sound_ptr_lo_r[7:2]
+                            };
+
+                            glu_mem_byte_en_r <=
+                                1'b1 << sound_ptr_lo_r[1:0];
+                        end else if (access_doc_w) begin
+                            if (ENABLE_128K_EXTENSION &&
+                                extension_addr_w) begin
+                                // Consume extension commands instead of
+                                // forwarding the unused $E2-$E6 addresses
+                                // into the DOC core.
+                                case (sound_128k_key_state_r)
+                                    3'd0: begin
+                                        if ((sound_ptr_lo_r ==
+                                             EXT_KEY_ADDR_0) &&
+                                            (a2bus_if.data ==
+                                             EXT_KEY_DATA_0)) begin
+                                            sound_128k_key_state_r <= 3'd1;
+                                        end else begin
+                                            sound_128k_key_state_r <= 3'd0;
+                                        end
+                                    end
+
+                                    3'd1: begin
+                                        if ((sound_ptr_lo_r ==
+                                             EXT_KEY_ADDR_1) &&
+                                            (a2bus_if.data ==
+                                             EXT_KEY_DATA_1)) begin
+                                            sound_128k_key_state_r <= 3'd2;
+                                        end else begin
+                                            sound_128k_key_state_r <= 3'd0;
+                                        end
+                                    end
+
+                                    3'd2: begin
+                                        if ((sound_ptr_lo_r ==
+                                             EXT_KEY_ADDR_2) &&
+                                            (a2bus_if.data ==
+                                             EXT_KEY_DATA_2)) begin
+                                            sound_128k_key_state_r <= 3'd3;
+                                        end else begin
+                                            sound_128k_key_state_r <= 3'd0;
+                                        end
+                                    end
+
+                                    3'd3: begin
+                                        if ((sound_ptr_lo_r ==
+                                             EXT_KEY_ADDR_3) &&
+                                            (a2bus_if.data ==
+                                             EXT_KEY_DATA_3)) begin
+                                            sound_128k_key_state_r <= 3'd4;
+                                        end else begin
+                                            sound_128k_key_state_r <= 3'd0;
+                                        end
+                                    end
+
+                                    3'd4: begin
+                                        sound_128k_key_state_r <= 3'd0;
+
+                                        if (sound_ptr_lo_r ==
+                                            EXT_COMMAND_ADDR) begin
+                                            if (a2bus_if.data ==
+                                                EXT_COMMAND_UNLOCK) begin
+                                                sound_128k_unlocked_r <=
+                                                    1'b1;
+                                                sound_128k_enable_r <=
+                                                    1'b0;
+                                            end else if (a2bus_if.data ==
+                                                         EXT_COMMAND_LOCK) begin
+                                                sound_128k_unlocked_r <=
+                                                    1'b0;
+                                                sound_128k_enable_r <=
+                                                    1'b0;
+                                            end
+                                        end
+                                    end
+
+                                    default:
+                                        sound_128k_key_state_r <= 3'd0;
+                                endcase
+                            end else begin
+                                // Ordinary DOC register write. It also
+                                // invalidates any incomplete extension key.
+                                doc_wr_r <= 1'b1;
+                                doc_addr_r <= sound_ptr_lo_r;
+                                sound_128k_key_state_r <= 3'd0;
+                            end
+                        end
+
+                        if (auto_inc_w) begin
+                            {sound_ptr_hi_r, sound_ptr_lo_r} <=
+                                {sound_ptr_hi_r, sound_ptr_lo_r} + 1'd1;
+                        end
+                    end
+
+                    2'b10:
+                        sound_ptr_lo_r <= a2bus_if.data;
+
+                    2'b11:
+                        sound_ptr_hi_r <= a2bus_if.data;
+                endcase
+            end else if (ENABLE && glu_sel_w &&
+                         a2bus_if.data_in_strobe &&
+                         a2bus_if.rw_n &&
+                         (a2bus_if.addr[1:0] == 2'b01)) begin
+                // Read events must also reach DOC for its status semantics.
+                if (access_doc_w) begin
+                    doc_rd_r <= 1'b1;
+                    doc_addr_r <= sound_ptr_lo_r;
+                end
+                if (auto_inc_w) begin
+                    {sound_ptr_hi_r, sound_ptr_lo_r} <=
+                        {sound_ptr_hi_r, sound_ptr_lo_r} + 1'd1;
+                end
+            end
+        end
+    end
+
+    // DOC Memory Interface
+    // All DOC logic in the sound module is clocked by clk_logic
+
+wire [15:0] wave_addr_w;
+wire wave_bank_w;
+
+// Legacy 64K software always reads bank 0. RTS bit 6 gains meaning only
+// after the extension is unlocked and bank 1 has received waveform data.
+wire wave_bank_active_w =
+    sound_128k_unlocked_r &&
+    sound_128k_enable_r &&
+    wave_bank_w;
+
+wire doc_mem_rd_w;
+
+    reg [1:0] doc_mem_offset_r;
+
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        if (doc_mem_rd_w) begin
+            doc_mem_offset_r <= wave_addr_w[1:0];
+        end
+    end
+
+    reg [7:0] wave_data_r;
+    reg wave_data_ready_r;
+    wire doc_mem_response_event_w;
+
+    generate
+        if (USE_BSRAM) begin : gen_doc_bsram
+            // Drive DDR3 DOC port idle
+            assign doc_mem_if.wr = '0;
+            assign doc_mem_if.rd = '0;
+            assign doc_mem_if.data = '0;
+            assign doc_mem_if.byte_en = '0;
+            assign doc_mem_if.addr = '0;
+            assign doc_mem_if.burst = 1'b0;
+
+            // BSRAM instance for 64KB sound RAM
+            wire [31:0] bsram_rd_data;
+            wire        bsram_rd_valid;
+
+            ensoniq_bsram ensoniq_bsram (
+                .clk(a2bus_if.clk_logic),
+
+                // Write port (GLU) - use registered signals from always_ff block
+                .wr_en(glu_mem_wr_r),
+                .wr_addr(glu_mem_addr_r[13:0]),
+                .wr_data({sound_data_r, sound_data_r, sound_data_r, sound_data_r}),
+                .wr_byte_en(glu_mem_byte_en_r),
+
+                // Read port (DOC)
+                .rd_en(ENABLE && doc_mem_rd_w),
+                .rd_addr(wave_addr_w[15:2]),
+                .rd_data(bsram_rd_data),
+                .rd_valid(bsram_rd_valid)
+            );
+
+            // BSRAM read completes in 1 cycle (rd_valid is 1 cycle after rd_en)
+            assign doc_mem_response_event_w =
+                bsram_rd_valid;
+
+            always_ff @(posedge a2bus_if.clk_logic) begin
+                wave_data_ready_r <= 1'b0;
+                if (bsram_rd_valid) begin
+                    wave_data_r <= bsram_rd_data[8*doc_mem_offset_r +: 8];
+                    wave_data_ready_r <= 1'b1;
+                end
+            end
+
+        end else begin : gen_doc_ddr3
+            // Original DDR3 path
+            assign doc_mem_if.wr = '0;
+            assign doc_mem_if.data = '0;
+            assign doc_mem_if.byte_en = 4'b1111;
+            // Relative to physical DOC base $040000. Legacy external A/B
+            // occupy $060000/$070000 when the new mapping is disabled.
+            wire external_bank_w = ENABLE_MB_EXTERNAL_BANK && mb_owner_w &&
+                (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2);
+            // New external 128KiB slots: byte $080000-$09FFFF and
+            // $0A0000-$0BFFFF, relative to the DOC port base $040000.
+            // Native bank unlock and physical $040000-$05FFFF unchanged.
+            assign doc_mem_if.addr = (ENABLE_MB_128K_BANKS && external_bank_w) ?
+                {4'b0000,1'b1,(mb_instrument_bank_i == 2'd2),wave_bank_w,wave_addr_w[15:2]} :
+                {5'b00000, external_bank_w,
+                 external_bank_w ? (mb_instrument_bank_i == 2'd2) : wave_bank_active_w,
+                 wave_addr_w[15:2]};
+            assign doc_mem_if.rd = ENABLE && doc_mem_rd_w;
+            assign doc_mem_if.burst = 1'b0;
+            assign doc_mem_response_event_w =
+                doc_mem_if.ready;
+
+            always_ff @(posedge a2bus_if.clk_logic) begin
+                wave_data_ready_r <= 1'b0;
+                if (doc_mem_if.ready) begin
+                    wave_data_r <= doc_mem_if.q[8*doc_mem_offset_r +: 8];
+                    wave_data_ready_r <= 1'b1;
+                end
+            end
+        end
+    endgenerate
+
+    // Track ownership independently of the functional read path. This block
+    // observes the existing request/response signals but does not gate, delay,
+    // or otherwise modify them.
+    //
+    // overlap: a new DOC request arrived while an earlier read was outstanding
+    // late:    a response arrived with no unique valid request owner
+    // timeout: counted in doc5503 at the exact $80-silence substitution point
+    wire debug_fetch_timeout_pulse_w;
+    wire [7:0] debug_fetch_timeout_count_w;
+
+    logic doc_read_outstanding_r;
+    logic doc_read_owner_valid_r;
+
+    wire doc_read_request_event_w =
+        ENABLE && doc_mem_rd_w;
+    wire doc_read_response_event_w =
+        doc_mem_response_event_w;
+
+    wire doc_read_overlap_event_w =
+        doc_read_request_event_w &&
+        doc_read_outstanding_r &&
+        !doc_read_response_event_w &&
+        !debug_fetch_timeout_pulse_w;
+
+    wire doc_read_late_event_w =
+        doc_read_response_event_w &&
+        (debug_fetch_timeout_pulse_w ||
+         !doc_read_outstanding_r ||
+         !doc_read_owner_valid_r);
+
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        if (!a2bus_if.system_reset_n) begin
+            doc_read_outstanding_r <= 1'b0;
+            doc_read_owner_valid_r <= 1'b0;
+        end else begin
+            // A delivered response or an oscillator-slot timeout ends the
+            // current diagnostic ownership interval.
+            if (doc_read_response_event_w ||
+                debug_fetch_timeout_pulse_w) begin
+                doc_read_outstanding_r <= 1'b0;
+                doc_read_owner_valid_r <= 1'b0;
+            end
+
+            // A simultaneous completion/timeout closes the old interval;
+            // the new request then becomes the unique owner. Otherwise a
+            // request over an outstanding read makes ownership ambiguous.
+            if (doc_read_request_event_w) begin
+                doc_read_outstanding_r <= 1'b1;
+
+                if (doc_read_outstanding_r &&
+                    !doc_read_response_event_w &&
+                    !debug_fetch_timeout_pulse_w) begin
+                    doc_read_owner_valid_r <= 1'b0;
+                end else begin
+                    doc_read_owner_valid_r <= 1'b1;
+                end
+            end
+        end
+    end
+
+    localparam int MEM_DIAG_SLICE_CYCLES =
+        54_000_000 / 8;
+    localparam int MEM_DIAG_COUNTER_WIDTH =
+        $clog2(MEM_DIAG_SLICE_CYCLES);
+
+    logic [MEM_DIAG_COUNTER_WIDTH-1:0]
+        mem_diag_slice_counter_r;
+    logic [7:0] mem_overlap_slice_count_r;
+    logic [7:0] mem_late_slice_count_r;
+    logic [7:0] debug_mem_overlap_count_r;
+    logic [7:0] debug_mem_late_count_r;
+
+    assign debug_mem_overlap_count_o =
+        debug_mem_overlap_count_r;
+    assign debug_mem_timeout_count_o =
+        debug_fetch_timeout_count_w;
+    assign debug_mem_late_count_o =
+        debug_mem_late_count_r;
+
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        if (!a2bus_if.system_reset_n) begin
+            mem_diag_slice_counter_r <= '0;
+            mem_overlap_slice_count_r <= 8'h00;
+            mem_late_slice_count_r <= 8'h00;
+            debug_mem_overlap_count_r <= 8'h00;
+            debug_mem_late_count_r <= 8'h00;
+        end else if (mem_diag_slice_counter_r ==
+                     MEM_DIAG_SLICE_CYCLES - 1) begin
+            mem_diag_slice_counter_r <= '0;
+
+            if (doc_read_overlap_event_w &&
+                (mem_overlap_slice_count_r != 8'hFF)) begin
+                debug_mem_overlap_count_r <=
+                    mem_overlap_slice_count_r + 1'b1;
+            end else begin
+                debug_mem_overlap_count_r <=
+                    mem_overlap_slice_count_r;
+            end
+
+            if (doc_read_late_event_w &&
+                (mem_late_slice_count_r != 8'hFF)) begin
+                debug_mem_late_count_r <=
+                    mem_late_slice_count_r + 1'b1;
+            end else begin
+                debug_mem_late_count_r <=
+                    mem_late_slice_count_r;
+            end
+
+            mem_overlap_slice_count_r <= 8'h00;
+            mem_late_slice_count_r <= 8'h00;
+        end else begin
+            mem_diag_slice_counter_r <=
+                mem_diag_slice_counter_r + 1'b1;
+
+            if (doc_read_overlap_event_w &&
+                (mem_overlap_slice_count_r != 8'hFF)) begin
+                mem_overlap_slice_count_r <=
+                    mem_overlap_slice_count_r + 1'b1;
+            end
+
+            if (doc_read_late_event_w &&
+                (mem_late_slice_count_r != 8'hFF)) begin
+                mem_late_slice_count_r <=
+                    mem_late_slice_count_r + 1'b1;
+            end
+        end
+    end
+
+    wire signed [15:0] mono_mix_w;
+    wire signed [15:0] left_mix_w;
+    wire signed [15:0] right_mix_w;
+    //wire signed [15:0] channel_w[15:0]; 
+
+    // Debug: Capture and expose the oscillator enable register
+    wire [7:0] debug_doc_osc_en_w;
+    assign debug_osc_en_o = debug_doc_osc_en_w;
+
+    wire [1:0] debug_osc_mode_w[8];
+    assign debug_osc_mode_o = debug_osc_mode_w;
+
+wire [7:0] debug_osc_halt_w;
+assign debug_osc_halt_o =
+    debug_osc_halt_w;
+
+// Complete live HALT state from the DOC core.
+wire [31:0] debug_osc_halt_all_w;
+
+assign debug_osc_halt_all_o =
+    debug_osc_halt_all_w;
+
+wire [7:0] debug_halt_event_w;
+    assign debug_halt_event_o = debug_halt_event_w;
+
+    wire [7:0] debug_halt_wtp_w;
+    assign debug_halt_wtp_o = debug_halt_wtp_w;
+
+    wire [7:0] debug_halt_rts_w;
+    assign debug_halt_rts_o = debug_halt_rts_w;
+
+    wire [7:0] debug_swap_ca_w;
+    assign debug_swap_ca_o = debug_swap_ca_w;
+
+wire [7:0] debug_host_ctrl_osc_w;
+wire [7:0] debug_host_ctrl_data_w;
+wire [7:0] debug_internal_ctrl_event_w;
+wire [7:0] debug_internal_ctrl_data_w;
+
+assign debug_host_ctrl_osc_o =
+    debug_host_ctrl_osc_w;
+
+assign debug_host_ctrl_data_o =
+    debug_host_ctrl_data_w;
+
+assign debug_internal_ctrl_event_o =
+    debug_internal_ctrl_event_w;
+
+assign debug_internal_ctrl_data_o =
+    debug_internal_ctrl_data_w;
+
+    
+    // Native IIgs GLU or enhanced Mockingboard owns DOC exclusively.
+    // The MCU's stereo MOD stream is mixed downstream into HDMI only.
+    wire doc_host_wr_w = mb_owner_w ? mb_doc_wr_i : doc_wr_r;
+    wire doc_host_rd_w = !mb_owner_w && doc_rd_r;
+    wire [7:0] doc_host_addr_w = mb_owner_w ? mb_doc_addr_i : doc_addr_r;
+    wire [7:0] doc_host_data_w = mb_owner_w ? mb_doc_data_i : a2bus_if.data;
+
+    wire [1:0] doc_mb_run_w;
+    assign debug_mb_run_o = mb_owner_w ? doc_mb_run_w : 2'b00;
+    doc5503 #(
+        .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK),
+        .ENABLE_MB_SUSTAIN_ONLY(ENABLE_MB_128K_BANKS)
+    ) doc5503 (
+        .clk_i(a2bus_if.clk_logic),
+        .reset_n_i(a2bus_if.system_reset_n),
+        .clk_en_i(a2bus_if.clk_7M_posedge),
+        .mb_half_loop_enable_i(mb_owner_w && ENABLE_MB_EXTERNAL_BANK &&
+            (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2)),
+        .cs_n_i(~(doc_host_wr_w || doc_host_rd_w)),
+        .we_n_i(~doc_host_wr_w),
+        .addr_i(doc_host_addr_w),
+        .data_i(doc_host_data_w),
+        .data_o(doc_data_o_w),
+        .mb_sustain_only_i(ENABLE_MB_128K_BANKS && mb_owner_w &&
+            mb_instrument_bank_i != 2'd0 && mb_instrument_profile_i == 2'd1),
+        .wave_address_o(wave_addr_w),
+        .wave_bank_o(wave_bank_w),
+        .wave_rd_o(doc_mem_rd_w),
+        .wave_data_ready_i(wave_data_ready_r),
+        .wave_data_i(wave_data_r),
+        .left_mix_o(left_mix_w),
+        .right_mix_o(right_mix_w),
+        .mono_mix_o(mono_mix_w),
+        .channel_o(),
+        .ready_o(),
+.debug_osc_en_o(
+    debug_doc_osc_en_w
+),
+
+.debug_osc_mode_o(
+    debug_osc_mode_w
+),
+
+.debug_osc_halt_o(
+    debug_osc_halt_w
+),
+
+.debug_osc_halt_all_o(
+    debug_osc_halt_all_w
+),
+
+.debug_halt_event_o(
+    debug_halt_event_w
+),
+.debug_halt_wtp_o(debug_halt_wtp_w),
+.debug_halt_rts_o(debug_halt_rts_w),
+.debug_swap_ca_o(debug_swap_ca_w),
+
+.debug_mb_run_o(doc_mb_run_w),
+.debug_mb_run_detail_o(debug_mb_run_detail_o),
+.debug_host_ctrl_osc_o(
+    debug_host_ctrl_osc_w
+),
+
+.debug_host_ctrl_data_o(
+    debug_host_ctrl_data_w
+),
+
+.debug_internal_ctrl_event_o(
+    debug_internal_ctrl_event_w
+),
+
+.debug_internal_ctrl_data_o(
+    debug_internal_ctrl_data_w
+),
+
+.debug_mix_clip_o(
+    debug_mix_clip_o
+),
+
+.debug_mix_clip_history_left_o(
+    debug_mix_clip_history_left_o
+),
+
+.debug_mix_clip_history_right_o(
+    debug_mix_clip_history_right_o
+),
+
+.debug_mix_clip_history_mono_o(
+    debug_mix_clip_history_mono_o
+),
+
+.debug_nonzero_osc_activity_o(
+    debug_nonzero_osc_activity_o
+),
+
+.debug_mixer_osc_activity_o(
+    debug_mixer_osc_activity_o
+),
+
+.debug_channel_activity_o(
+    debug_channel_activity_o
+),
+
+.debug_left_nonzero_history_o(
+    debug_left_nonzero_history_o
+),
+
+.debug_right_nonzero_history_o(
+    debug_right_nonzero_history_o
+),
+
+.debug_wave_fetch_timeout_pulse_o(
+    debug_fetch_timeout_pulse_w
+),
+
+.debug_wave_fetch_timeout_count_o(
+    debug_fetch_timeout_count_w
+)
+
+    );
+
+    // Volume is inverted for right shift (0 is min volume, 15 is max volume)
+    // IIgs volume control ranges from 0-15, invert for right shift (0=lots of shift, 15=no shift)
+    logic [3:0] volume_shift_w = volume_w < 12 ? 4'd4 - {2'b0, volume_w[3:2]} : 4'd0;
+    
+    // Output registers for audio with zero-centering preserved
+    reg signed [15:0] audio_l_reg;
+    reg signed [15:0] audio_r_reg;
+    
+    // Assign outputs from registers
+    assign audio_l_o = audio_l_reg;
+    assign audio_r_o = audio_r_reg;
+    
+// Calibration build:
+// Pass the DOC mixer output through at unity gain.
+always_ff @(posedge a2bus_if.clk_logic) begin
+    if (MONO_MIX) begin
+        audio_l_reg <= mono_mix_w;
+        audio_r_reg <= mono_mix_w;
+    end else begin
+        audio_l_reg <= left_mix_w;
+        audio_r_reg <= right_mix_w;
+    end
+end
+
+    //assign audio_l_o = channel_w[0] >>> (4'd15 - volume_w);
+    //assign audio_r_o = channel_w[0] >>> (4'd15 - volume_w);
+    //assign audio_l_o = channel_w[1] >>> (4'd15 - volume_w);
+    //assign audio_r_o = channel_w[2] >>> (4'd15 - volume_w);
+
+endmodule

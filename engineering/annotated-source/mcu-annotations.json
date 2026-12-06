@@ -1,0 +1,92 @@
+[
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fpgaupdate.c",
+    "inline": 26,
+    "overviewFallback": 0,
+    "originalBlob": "0e6b1a6364d1ff8e7e26d4b7feeeb23e5e044cc5"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ftpd.c",
+    "inline": 15,
+    "overviewFallback": 0,
+    "originalBlob": "28cbc4e6386bd324e8def357d120940f4dcbbdcd"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fwupdate.c",
+    "inline": 16,
+    "overviewFallback": 0,
+    "originalBlob": "7b6711d2cd6c58a63d98f390ac6e5872d39a0d12"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/instrument_bank.c",
+    "inline": 19,
+    "overviewFallback": 0,
+    "originalBlob": "416e409cc8f701d5dcb66f5927bdeda094fac30b"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/lwip_alloc_guard.c",
+    "inline": 5,
+    "overviewFallback": 2,
+    "originalBlob": "b2b914f2c1dd49a32e630138f5ca2cfdde294fe3"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_audio.c",
+    "inline": 24,
+    "overviewFallback": 1,
+    "originalBlob": "c888dfb2baf2a0eb85448e96fbb993e18711b4d7"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_format.c",
+    "inline": 4,
+    "overviewFallback": 0,
+    "originalBlob": "941225afb3aa9618f8a99f23e74eb5a7c3493f3f"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_jukebox.c",
+    "inline": 12,
+    "overviewFallback": 0,
+    "originalBlob": "0f70678511192fdd001a70cfc4a2e0c8d76a6e12"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_now_playing.c",
+    "inline": 4,
+    "overviewFallback": 0,
+    "originalBlob": "bdecefde446843948a2dba2838ca07ad2abc9fb8"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_pattern_store.c",
+    "inline": 5,
+    "overviewFallback": 0,
+    "originalBlob": "6f35a300121168d1c0fa305a4ab81d796cdf444d"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_sample_store.c",
+    "inline": 7,
+    "overviewFallback": 0,
+    "originalBlob": "fe078cffcbdb4c39b1373a31b758473ce8869caa"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/media_mailbox.c",
+    "inline": 27,
+    "overviewFallback": 0,
+    "originalBlob": "e59b1f4446dd242cf2fb875c81ea097dcd387071"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/settings.c",
+    "inline": 15,
+    "overviewFallback": 0,
+    "originalBlob": "a257e8a872283a45db719a70cc16d18c92a93604"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_hybrid.c",
+    "inline": 7,
+    "overviewFallback": 0,
+    "originalBlob": "15ee079148288ee38ba9b22e6b2613dec9c7f5d1"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usb_urbfix.c",
+    "inline": 3,
+    "overviewFallback": 0,
+    "originalBlob": "f963f34320701a343b96adae503fff3f7d028cd5"
+  }
+]

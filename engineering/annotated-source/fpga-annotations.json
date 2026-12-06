@@ -1,0 +1,98 @@
+[
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_connector.sv",
+    "inline": 2,
+    "overviewFallback": 0,
+    "originalBlob": "b5126b70e01ea146775eaadacd228e83fa463353"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/bl616/fpga_sd_burst.sv",
+    "inline": 3,
+    "overviewFallback": 0,
+    "originalBlob": "3e54cec983b7ec0fa42d3cb0c6eaaf8cb8c480d0"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/mb_doc_bridge.sv",
+    "inline": 23,
+    "overviewFallback": 0,
+    "originalBlob": "a7a58f88c24bab8810b5cce58199ca793ed6a989"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/mcu_pcm_hdmi_mix.sv",
+    "inline": 1,
+    "overviewFallback": 0,
+    "originalBlob": "ee190195beb2e72921f31df9828f1a5a996b6839"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/mcu_stereo_pcm_bridge.sv",
+    "inline": 3,
+    "overviewFallback": 0,
+    "originalBlob": "8fe2f05ba353ff37e174a939bb1aacb94e3253f6"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/media_mailbox_slot3.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "c140128848e504e9aa53ee90f390eedaef10a81b"
+  },
+  {
+    "path": "boards/a2n20v2-Enhanced/hdl/ssi263_hybrid_bridge.sv",
+    "inline": 2,
+    "overviewFallback": 0,
+    "originalBlob": "bd337d35cd4a70fa2d2f2cacf09016554f21fa7c"
+  },
+  {
+    "path": "hdl/disk/apple_disk.sv",
+    "inline": 0,
+    "overviewFallback": 0,
+    "originalBlob": "182a8431727658bb059fe8a995a010df731307f2"
+  },
+  {
+    "path": "hdl/disk/hdd.sv",
+    "inline": 9,
+    "overviewFallback": 0,
+    "originalBlob": "4fe934793ff2d26d86b2b426830c513b7d4f0605"
+  },
+  {
+    "path": "hdl/sdram/sdram.sv",
+    "inline": 7,
+    "overviewFallback": 0,
+    "originalBlob": "da6dfb6c03a16eb0f4b326da77e72bf7a442e242"
+  },
+  {
+    "path": "hdl/slots/slotmaker.sv",
+    "inline": 3,
+    "overviewFallback": 0,
+    "originalBlob": "968660d41870d7a922aef3ba4d00eb739e227c7d"
+  },
+  {
+    "path": "hdl/sound/doc5503.sv",
+    "inline": 22,
+    "overviewFallback": 1,
+    "originalBlob": "19d481de98c73305cc9f5b091cd66d3b6ed297ea"
+  },
+  {
+    "path": "hdl/sound/sound_glu.sv",
+    "inline": 5,
+    "overviewFallback": 0,
+    "originalBlob": "5266e428c697e8fbb314e47108c4a25c7dc74d63"
+  },
+  {
+    "path": "hdl/video/sdram_framebuffer.sv",
+    "inline": 9,
+    "overviewFallback": 0,
+    "originalBlob": "38ca56243f449d9886aa353f5030fb5caf426067"
+  },
+  {
+    "path": "hdl/video/videx_gen.sv",
+    "inline": 2,
+    "overviewFallback": 0,
+    "originalBlob": "94ba1eaee7b2cf83845a3173f36479ac7b5e9a7e"
+  },
+  {
+    "path": "hdl/videx/videx_card.sv",
+    "inline": 3,
+    "overviewFallback": 0,
+    "originalBlob": "8333a00c1552a46966e326e59b2332effb13d6ae"
+  }
+]

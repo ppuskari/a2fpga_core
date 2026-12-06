@@ -1,0 +1,1336 @@
+{
+  "baseline": "83b407a5c2a4d93fc513930e039e699ea4886719",
+  "scope": "M8 A2R1 Enhanced framebuffer project HDL and tracked include headers; BL616 host and shared/device firmware C, headers and build configuration; SSI263 reference C and headers; root license. Source reading only, not a build target. ROM and binary data omitted.",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha": "db7253ea19938dd6001357b179aa7a868bbb39b4",
+      "bytes": 3680,
+      "kind": "license"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/a2n20v2_enhanced_fb.gprj",
+      "sha": "d16e5935c792e381a39c18555f13bf6b5d6a9f69",
+      "bytes": 10647,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced.cst",
+      "sha": "ccfb6187d374d7eb7874e05892ba1d0e51d6a6ca",
+      "bytes": 3539,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/a2n20v2_enhanced_dualrate.sdc",
+      "sha": "ec3be0ccb07f457c21de3c685c5b2c4839917736",
+      "bytes": 2732,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/a2bus_event_fifo.sv",
+      "sha": "337f4092a1ff3e183f6a4113d5670b28f2a31cd7",
+      "bytes": 6877,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_connector.sv",
+      "sha": "b5126b70e01ea146775eaadacd228e83fa463353",
+      "bytes": 72814,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_proto_proc.sv",
+      "sha": "0a1d9217120a0c42f4f1383a3fe816619e7d18c9",
+      "bytes": 14151,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/fpga_sd_burst.sv",
+      "sha": "3e54cec983b7ec0fa42d3cb0c6eaaf8cb8c480d0",
+      "bytes": 4553,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/fpga_sd_spi.sv",
+      "sha": "930f59d6dd0519dabed4850d2f81aa3e27720b5f",
+      "bytes": 3847,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/bl616/mcu_status_led.sv",
+      "sha": "89b4e9bf00e4c559f0e5fd4a240a3d40e9994b13",
+      "bytes": 4491,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/datetime.svh",
+      "sha": "c65017ee0c925f166b36530d5ebcd479e8f923e1",
+      "bytes": 69,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/gowin/clk_hdmi/clk_hdmi.v",
+      "sha": "12582207b4a570cd61cacd4fdb1c9b0c23bc6bb7",
+      "bytes": 1872,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/gowin/clk_logic/clk_logic.v",
+      "sha": "768b3f411eec89f9e0760c13347ab0704a090b23",
+      "bytes": 1925,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/gowin/clk_logic_108/clk_logic_108.v",
+      "sha": "516c273c66a32e2ebb046ae5cba3972b0bcd548c",
+      "bytes": 1928,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/hdmi_mix_meter.sv",
+      "sha": "aad6f913a9b2035338cd9a6b2c8ad1856d7444ba",
+      "bytes": 3512,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/mb_doc_bridge.sv",
+      "sha": "a7a58f88c24bab8810b5cce58199ca793ed6a989",
+      "bytes": 62307,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/mcu_pcm_hdmi_mix.sv",
+      "sha": "ee190195beb2e72921f31df9828f1a5a996b6839",
+      "bytes": 1956,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/mcu_stereo_pcm_bridge.sv",
+      "sha": "8fe2f05ba353ff37e174a939bb1aacb94e3253f6",
+      "bytes": 7601,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/media_mailbox_slot3.sv",
+      "sha": "c140128848e504e9aa53ee90f390eedaef10a81b",
+      "bytes": 14322,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/ssi263_hybrid_bridge.sv",
+      "sha": "bd337d35cd4a70fa2d2f2cacf09016554f21fa7c",
+      "bytes": 12155,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/top.sv",
+      "sha": "550af08c51e813f84533a79f7d532fcdcd6df910",
+      "bytes": 130090,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/hdl/top_fb.sv",
+      "sha": "8d61ad3fd121020932238bf75a4018fac442ab3f",
+      "bytes": 666,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/CMakeLists.txt",
+      "sha": "e6439970213ee1d5bbeca0de7c92447cc0630bcb",
+      "bytes": 398,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/cli.c",
+      "sha": "4238d278d63aaeda775250c7ebf481572f7df8bc",
+      "bytes": 12772,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/cli.h",
+      "sha": "69866c978b10659af39b3d9ef8417e862cdabbe3",
+      "bytes": 779,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/diskio.c",
+      "sha": "e8e1b56560b925ef489296f564b700e833c37bf8",
+      "bytes": 5152,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/diskio.h",
+      "sha": "195f43254751577e72c434557ef9fc66970ac458",
+      "bytes": 2656,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/ff.c",
+      "sha": "0598b5762e1f07d29775fe8c66bf59bf553963c2",
+      "bytes": 259461,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/ff.h",
+      "sha": "b1bd58d8c1433a884d57af512bdd936bf43991bb",
+      "bytes": 16917,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/ffconf.h",
+      "sha": "d74f149edf80b6dc0fde6dabc0be576eaa38a1d3",
+      "bytes": 12402,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/ffsystem.c",
+      "sha": "d5c5134bf88829b28f613edc99cd27b0bbc09a1d",
+      "bytes": 5964,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/ffunicode.c",
+      "sha": "e6bcacae6b36ab562910e763269fd73163d5f04c",
+      "bytes": 1959402,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_screen.c",
+      "sha": "954c84c9c6a0e033515f7a78700fd624ca19f0ae",
+      "bytes": 7843,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_screen.h",
+      "sha": "e6db32195c8752d603dc7b47e348a27c1dd11133",
+      "bytes": 1546,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_sd.c",
+      "sha": "42385994126f8595309c9749f02ae6b6f80f8787",
+      "bytes": 267,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_sd.h",
+      "sha": "d2f87dfd80f2f66487cf157cffce7d8851a4a415",
+      "bytes": 219,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_spi.c",
+      "sha": "86cf4cdcc8037a5b04353d5872418a790f43e9ac",
+      "bytes": 20533,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/fpga_spi.h",
+      "sha": "d39e34e16aedddf8d2c0d43f8578762571293da2",
+      "bytes": 4019,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/gcr_dsk.c",
+      "sha": "e685f77805aae97a3c1377facc704690d6673055",
+      "bytes": 10277,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/gcr_dsk.h",
+      "sha": "7d2bdc97e1a85ca72a8f505ba7b91e04c6ad8577",
+      "bytes": 3281,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/io_cfg.h",
+      "sha": "4dcdf73ace7263b1bae24a2bb56c447c0b276a6c",
+      "bytes": 1109,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/jtag_process.c",
+      "sha": "7835b6f1056fcbcc5599ccc4deedbbe42e956c44",
+      "bytes": 17829,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/jtag_process.h",
+      "sha": "80259a471dbf8f261b9287664f11da285a147539",
+      "bytes": 550,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/main.c",
+      "sha": "29eecf936ab2f3d08a974afffd39ce6acf5fb2bf",
+      "bytes": 3132,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/proj.conf",
+      "sha": "f5a225a1a20cc34b84b77b54d45b699de07f7fef",
+      "bytes": 55,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/sdmm.c",
+      "sha": "1e0db8699e2c834240b7726aae6f4782d05f2a13",
+      "bytes": 21089,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/uart_interface.c",
+      "sha": "a23504a3db8f471ba3225df1e465d57d170531ad",
+      "bytes": 8739,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/uart_interface.h",
+      "sha": "9118c76ac18493fcbc981d8600a66650c28f8279",
+      "bytes": 736,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/usb_config.h",
+      "sha": "7a3ce59b2cde998e37371947bb5bcb75317ec7ae",
+      "bytes": 4975,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/usb_descriptor.c",
+      "sha": "c09b0d47631a53223d2d6785564df7ae8ef8157e",
+      "bytes": 6163,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/usbd_ftdi.c",
+      "sha": "3ed32d172d641b88327f005ddfe079c3d06a9a7d",
+      "bytes": 5961,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware/usbd_ftdi.h",
+      "sha": "8a89b7265d816ebdfa8e002821927a4e125cd311",
+      "bytes": 1017,
+      "kind": "shared/device MCU"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/CMakeLists.txt",
+      "sha": "8a35e4f8f83a1379b6fd9e393e54ff25c45becca",
+      "bytes": 7453,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/FreeRTOSConfig.h",
+      "sha": "7a1c47b07ea22347e1c5049b1ae94cfc95eea518",
+      "bytes": 5975,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/boot_timeline.c",
+      "sha": "62192c882686a5c8d23a673b1ca6eb19c9f34d8a",
+      "bytes": 4708,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/boot_timeline.h",
+      "sha": "97259e7b49f9633452d3280ffea8a62655f16e06",
+      "bytes": 1550,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/disk.c",
+      "sha": "b8e219480b5f89b59af9231162f95a59399eaae1",
+      "bytes": 67599,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/disk.h",
+      "sha": "a6e7778632f94587fd7902824282020af9040c38",
+      "bytes": 6108,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/diskio_host.c",
+      "sha": "52c0a8f495ee8dee5b2b4967df2453a46c9e7858",
+      "bytes": 4295,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/diskio_host.h",
+      "sha": "45351cf8ab25aee0604c8032c1d0a3815af2b924",
+      "bytes": 1145,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fpga_jtag.c",
+      "sha": "dd7fa3409c7d5b56cdd82a52685b1ee409821295",
+      "bytes": 9359,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fpga_jtag.h",
+      "sha": "0a5fe33199ee17a0715220eb86aa324f5c041914",
+      "bytes": 1210,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fpgaupdate.c",
+      "sha": "0e6b1a6364d1ff8e7e26d4b7feeeb23e5e044cc5",
+      "bytes": 16659,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fpgaupdate.h",
+      "sha": "835d3ffc918d55d34c6e1eb05757b6903d7cff1c",
+      "bytes": 1461,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ftpd.c",
+      "sha": "28cbc4e6386bd324e8def357d120940f4dcbbdcd",
+      "bytes": 22679,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ftpd.h",
+      "sha": "7487670ce967cd5b6c19f6d1d2861d3ed2f11d68",
+      "bytes": 299,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fwupdate.c",
+      "sha": "7b6711d2cd6c58a63d98f390ac6e5872d39a0d12",
+      "bytes": 19086,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/fwupdate.h",
+      "sha": "40b372c8e00baeb2d4c1e62e3186139818350b88",
+      "bytes": 4238,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/gowin_binx.h",
+      "sha": "1cb23f92f724bfed294a3c13a4a57bbd5397dacb",
+      "bytes": 1390,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/gowin_fs_decode.h",
+      "sha": "32d14681300c89bdf44d33209699a74df00919e4",
+      "bytes": 1720,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/instrument_bank.c",
+      "sha": "416e409cc8f701d5dcb66f5927bdeda094fac30b",
+      "bytes": 18839,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/instrument_bank.h",
+      "sha": "ae67801f0c50a837ef1c871fc798dc50b6506d0c",
+      "bytes": 654,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/lwip_alloc_guard.c",
+      "sha": "b2b914f2c1dd49a32e630138f5ca2cfdde294fe3",
+      "bytes": 2566,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/lwip_alloc_guard.h",
+      "sha": "d71e30ee0780169f58265a9bd67b2e933d8b6477",
+      "bytes": 168,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/main.c",
+      "sha": "379d2b19ef1aaf53684ef3bb744148305f10b121",
+      "bytes": 56426,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_hdmi_meter.c",
+      "sha": "d65e2ece3332e30697b2dc7f094c94b8423b7706",
+      "bytes": 1587,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_hdmi_meter.h",
+      "sha": "027b281d3f9d3c739377bd8f2e5f4f95109d0439",
+      "bytes": 851,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_audio.c",
+      "sha": "c888dfb2baf2a0eb85448e96fbb993e18711b4d7",
+      "bytes": 31059,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_audio.h",
+      "sha": "ddb381cebf807e62c74f08cefb23b310b2d97768",
+      "bytes": 1904,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_format.c",
+      "sha": "941225afb3aa9618f8a99f23e74eb5a7c3493f3f",
+      "bytes": 4045,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_format.h",
+      "sha": "4a15ae2f7efec83eb39e0127f9a5f7d50f2295c4",
+      "bytes": 915,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_gain.c",
+      "sha": "db4bb7b2fe58ebc464cf110d437c962ab84ecc61",
+      "bytes": 2004,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_gain.h",
+      "sha": "c6e3c640bae209423aa5712b53b070cc71ce183f",
+      "bytes": 621,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_jukebox.c",
+      "sha": "0f70678511192fdd001a70cfc4a2e0c8d76a6e12",
+      "bytes": 11129,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_jukebox.h",
+      "sha": "a53a39a6fa34c08728cb07c1d1e3ad9689d142ca",
+      "bytes": 788,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_now_playing.c",
+      "sha": "bdecefde446843948a2dba2838ca07ad2abc9fb8",
+      "bytes": 2247,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_now_playing.h",
+      "sha": "3dbefad0ddb466babcae99d5f15177d73dc08a7f",
+      "bytes": 1098,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_pattern_store.c",
+      "sha": "6f35a300121168d1c0fa305a4ab81d796cdf444d",
+      "bytes": 5990,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_pattern_store.h",
+      "sha": "74a9b7fa16b4fb7f03ab691c79c732ddadf0c41f",
+      "bytes": 1555,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_sample_store.c",
+      "sha": "fe078cffcbdb4c39b1373a31b758473ce8869caa",
+      "bytes": 6125,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mcu_mod_sample_store.h",
+      "sha": "46fddbcca897a897801b98ec8db5e3da762a4f1f",
+      "bytes": 2438,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/media_mailbox.c",
+      "sha": "e59b1f4446dd242cf2fb875c81ea097dcd387071",
+      "bytes": 27383,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/media_mailbox.h",
+      "sha": "95616dc8213454089236e1f9213e786a74413197",
+      "bytes": 2838,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.c",
+      "sha": "4de999b1ffb5f618efa35cc5c6dcdb7440aca871",
+      "bytes": 84564,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.h",
+      "sha": "7ffe6ef69c9b12d8160f9d262bae9feb46bc97fb",
+      "bytes": 3652,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/mod_filename.h",
+      "sha": "5580dec70fdb6444d92c45d5494b8cab9a8c6665",
+      "bytes": 1068,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/osd_console.c",
+      "sha": "09b8d62a06158c5385199cbb83e9da8f13d1fd06",
+      "bytes": 6233,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/osd_console.h",
+      "sha": "7126f0865b2b6f6a4201325bb1623eee81bcabb2",
+      "bytes": 1981,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/proj.conf",
+      "sha": "5ae22fa0d6c5a68469f65a0af42f24019cd40a66",
+      "bytes": 1650,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/settings.c",
+      "sha": "a257e8a872283a45db719a70cc16d18c92a93604",
+      "bytes": 6819,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/settings.h",
+      "sha": "0631fbba6c662d69ce517f40e7d42e019c305e30",
+      "bytes": 4941,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/sscbridge.c",
+      "sha": "2e8fc5c429b119db8eecf9dba7099be3bfc573f3",
+      "bytes": 12108,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/sscbridge.h",
+      "sha": "d56a6b53c579a5fcb4afc737b1dd4705a833650a",
+      "bytes": 240,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_digital_idle.h",
+      "sha": "b69bd9c53f3f4a2cf4d35da07b11bd1314868708",
+      "bytes": 2729,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_hybrid.c",
+      "sha": "15ee079148288ee38ba9b22e6b2613dec9c7f5d1",
+      "bytes": 15840,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_hybrid.h",
+      "sha": "55191a5fcdee5e795c3068ff40ede71760383dcb",
+      "bytes": 303,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_spi_bench.c",
+      "sha": "296dc74f0c86079471327a7b7da59e6f21957ab6",
+      "bytes": 1905,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/ssi263_spi_bench.h",
+      "sha": "e02849f6c84dacfb0405b86be26b5f2950ac75cc",
+      "bytes": 398,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/telnetd.c",
+      "sha": "deab2a6827fd51ceb87750465f67beb8b73c056d",
+      "bytes": 27488,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/telnetd.h",
+      "sha": "4af6ead9f7ba76fb04f6dcfa15b9ad26fb93cbfb",
+      "bytes": 444,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/third_party/hxcmod/LICENSE",
+      "sha": "cf1ab25da0349f84a3fdd40032f0ce99db813b8b",
+      "bytes": 1210,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/third_party/hxcmod/hxcmod.c",
+      "sha": "a3ef971644f7996c8ecc5b4c3d53bb7eb5c50d34",
+      "bytes": 69697,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/third_party/hxcmod/hxcmod.h",
+      "sha": "92e16354dd5ecc24160d2832580a61b3f5a76d3a",
+      "bytes": 9290,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usb_config.h",
+      "sha": "ab73305fbf9164142cf51a0dd121565fc3bcf2fc",
+      "bytes": 7529,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usb_urbfix.c",
+      "sha": "f963f34320701a343b96adae503fff3f7d028cd5",
+      "bytes": 4026,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usb_urbfix.h",
+      "sha": "f4f184c1929ca635be319086c994b64335e9c16c",
+      "bytes": 188,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usbh_hidinput.c",
+      "sha": "f2f1f80b97bb5b380e32de012dbae21c00966883",
+      "bytes": 15078,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usbh_hidinput.h",
+      "sha": "46cd30f3a5437f252b11ea85091aec78c98fd9e1",
+      "bytes": 937,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usbh_xinput.c",
+      "sha": "43455d4fdd3c298c8fea4672ce60ac8ba2f3cd20",
+      "bytes": 4402,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/usbh_xinput.h",
+      "sha": "341e83ef28b129c19e51598bba67406ac3266144",
+      "bytes": 3337,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/w5100.c",
+      "sha": "154a2031eafa236aef32a47a0c9aa40a52e070fc",
+      "bytes": 15339,
+      "kind": "MCU host"
+    },
+    {
+      "path": "boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/w5100.h",
+      "sha": "f7663f53e1334123adcf055c9ea8003ebc952f6b",
+      "bytes": 5765,
+      "kind": "MCU host"
+    },
+    {
+      "path": "hdl/bus/a2bus_control_if.sv",
+      "sha": "d168a6cecc12f7bd56b813258deeda7ba5d1efbc",
+      "bytes": 1509,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/bus/a2bus_if.sv",
+      "sha": "b9a457f4a46acbed97f2cf39c3376a78840f0387",
+      "bytes": 3605,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/bus/a2bus_timing.sv",
+      "sha": "7f7facc275dbb69bd07a2a02b5259e6bb45de2d9",
+      "bytes": 3067,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/bus/apple_bus.sv",
+      "sha": "6d82762f6c13469f8a6081c4fd6651248672a784",
+      "bytes": 14448,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/debug/debugoverlay.sv",
+      "sha": "e852b7699e5635f5d16b28f270600c777c4ef355",
+      "bytes": 13446,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/disk/apple_disk.sv",
+      "sha": "182a8431727658bb059fe8a995a010df731307f2",
+      "bytes": 5692,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/disk/drive_ii.sv",
+      "sha": "190025583020f85b1c8461e5fcbe52943641f441",
+      "bytes": 14235,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/disk/drive_volume_if.sv",
+      "sha": "1fbd89d0ccdf4ab71581f9cdece79fbd94d9836b",
+      "bytes": 1758,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/disk/hdd.sv",
+      "sha": "4fe934793ff2d26d86b2b426830c513b7d4f0605",
+      "bytes": 22498,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a.sv",
+      "sha": "6561e2a4874c45839fde2303e88f45cd9b238e9d",
+      "bytes": 2942,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_color.vhd",
+      "sha": "e59d9f28d5e26cf71cba8f395bb5b9831a90b8bf",
+      "bytes": 7575,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_core.vhd",
+      "sha": "4a5be50ba10bee159361a0e7919671ba00c7198e",
+      "bytes": 26707,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_counters_fb.vhd",
+      "sha": "80f10a9bddd72cfe393384ea293f46217a4c8d6d",
+      "bytes": 11644,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_cpu.vhd",
+      "sha": "fb488330c56412f576b26ae58bc4207276af1fc5",
+      "bytes": 56116,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_div32x16.vhd",
+      "sha": "2b376d9ed1a47c3c1706e28a89413085bc06132e",
+      "bytes": 6045,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_gpu_if.sv",
+      "sha": "16c27532b3a3cb102d7c44f3f76385c04292d685",
+      "bytes": 2931,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_single_port_ram.vhd",
+      "sha": "f2ec7855aac3bd468516c1f86120ffb4168b7ebf",
+      "bytes": 3228,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_sprites.vhd",
+      "sha": "88989090c021c7d11e58ce274f3be0e179a0abf5",
+      "bytes": 32184,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_tile_linebuf_ssram.vhd",
+      "sha": "720adf5f33b323eadfe55cf61794fb40dc2e7c19",
+      "bytes": 4518,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_tiles.vhd",
+      "sha": "121796b9e83dfb476486d59a3b3b909af6668a4a",
+      "bytes": 56091,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_version.vhd",
+      "sha": "b9bffac2cf042bc04aab77a96104ee16433338c0",
+      "bytes": 9320,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_vga_cont_fb.vhd",
+      "sha": "63119ee097889a0c26270eb90501073c4be5ee9d",
+      "bytes": 4526,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/f18a/f18a_vram.vhd",
+      "sha": "3cb5bca89e0f857d37ac521cae6c17987c48d2a8",
+      "bytes": 3297,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/audio_clock_regeneration_packet.sv",
+      "sha": "0fedcf492c81c03795a0b5d6f0698fbd48070f85",
+      "bytes": 3033,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/audio_info_frame.sv",
+      "sha": "81b503b3eb2e0c0c668dc49a7a3de0cafd5afe4c",
+      "bytes": 2395,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/audio_sample_packet.sv",
+      "sha": "e82d0e8f59b44b8cfaf1c2babcb4eb2f24d7f2fa",
+      "bytes": 4634,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/auxiliary_video_information_info_frame.sv",
+      "sha": "20c15e3eb1e5ba93f49a93a9e83c729053b2ee41",
+      "bytes": 4906,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/hdmi.sv",
+      "sha": "9e0e2b37667b38a5df52344cffa373bc44471a31",
+      "bytes": 15475,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/packet_assembler.sv",
+      "sha": "6aac0874b8caeef56b363c76fba25b079e848cbd",
+      "bytes": 3212,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/packet_picker.sv",
+      "sha": "76a6e9fc859e97deb5be89b333eaa82cddeaec59",
+      "bytes": 8400,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/serializer.sv",
+      "sha": "8b96a002fb30914084c7261ac80c910f3e14ccd2",
+      "bytes": 13186,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/source_product_description_info_frame.sv",
+      "sha": "d76f941aa33d74686a016a365cd52f77faf4a129",
+      "bytes": 2339,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/hdmi/tmds_channel.sv",
+      "sha": "29939b9ed247db05114afec6973c68df59d4e756",
+      "bytes": 4891,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/memory/a2mem_if.sv",
+      "sha": "00f840c5a9ad95d40eca09da1d43e59e82823d60",
+      "bytes": 3139,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/memory/apple_memory_sdram.sv",
+      "sha": "97a86df30c253b07de4977c29a7ba2092787a91b",
+      "bytes": 28835,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/memory/mem_if_mux.sv",
+      "sha": "0c423aa11987b258ff20d6709f6c25769685b263",
+      "bytes": 2172,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/memory/mem_port_arb.sv",
+      "sha": "3d7acf59af7483e28b43be947edc09a15c253fb9",
+      "bytes": 8729,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/memory/mem_port_if.sv",
+      "sha": "32cf46990f2e74ddb94bcee7439507311752d00e",
+      "bytes": 1961,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/mockingboard.sv",
+      "sha": "b4b306995eaf3c3f89455f76939166efaa69c8e6",
+      "bytes": 11457,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/ssi263_control.sv",
+      "sha": "df75205d7fbf62f4eaa7ff6cc88ae3cea88a4de3",
+      "bytes": 4813,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/ssi263_p8_chip.sv",
+      "sha": "87abfadde5e87d2096e1dee7a68eb9741474fa86",
+      "bytes": 28183,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/ssi263_p9_output_fir.sv",
+      "sha": "58d78f99205f3c2e73e204da0188d86e16665bd7",
+      "bytes": 3866,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/ssi263_slot.sv",
+      "sha": "fe8b109ca279cfe586102dd0d517e72dc637c596",
+      "bytes": 8082,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/mockingboard/ssi263_voice.sv",
+      "sha": "375b4e7e79135506085dfd4e7ff7a2120f51c185",
+      "bytes": 5261,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sdram/mem_port_cdc.sv",
+      "sha": "080f8962b5474b9ea5244f6157bfa655be212ce4",
+      "bytes": 8976,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sdram/sdram.sv",
+      "sha": "da6dfb6c03a16eb0f4b326da77e72bf7a442e242",
+      "bytes": 27756,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sdram/sdram_ports.sv",
+      "sha": "83dd006b72524ca6b5ad20742b323541bf120317",
+      "bytes": 8935,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/slots/slot_if.sv",
+      "sha": "5d1a201624866a4563fbd15198c23b4a61dab9ce",
+      "bytes": 724,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/slots/slotmaker.sv",
+      "sha": "968660d41870d7a922aef3ba4d00eb739e227c7d",
+      "bytes": 6598,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/slots/slotmaker_config_if.sv",
+      "sha": "f87d9b36c9248a9a818866422b6ac1fbd9ce7a97",
+      "bytes": 430,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sound/apple_speaker.sv",
+      "sha": "4eab9db94c5ea28d5c504f0e9885aecff9a22a06",
+      "bytes": 1095,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sound/audio_out.v",
+      "sha": "1212c4d5d381e86dd2b2def67959c70c49664c9d",
+      "bytes": 2052,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sound/audio_timing.sv",
+      "sha": "af135de458e5cc26beef767f2f8f7a4aae994a46",
+      "bytes": 5518,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sound/doc5503.sv",
+      "sha": "19d481de98c73305cc9f5b091cd66d3b6ed297ea",
+      "bytes": 88870,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/sound/sound_glu.sv",
+      "sha": "5266e428c697e8fbb314e47108c4a25c7dc74d63",
+      "bytes": 37785,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/ssc/ssc_rom.vhd",
+      "sha": "a3832eea497e38ae6cda9d516a54d217c164029f",
+      "bytes": 13187,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/ssc/super_serial_card.sv",
+      "sha": "1b7245e6948584673c35a43da765677060f62165",
+      "bytes": 6305,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/supersprite/supersprite.sv",
+      "sha": "f63baa8e7192044b35593d5abd92fd68cd56f286",
+      "bytes": 9983,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/YM2149.sv",
+      "sha": "63899b53f43251ddc2aa583f24c99bc3e7a7cf52",
+      "bytes": 10513,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/cdc.sv",
+      "sha": "278881b372e70eb41e779544e0c7047f4179f9e0",
+      "bytes": 474,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/cdc_denoise.sv",
+      "sha": "8a1ac910b90436534ad9580bd6521d37a962899d",
+      "bytes": 1075,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/cdc_fifo.sv",
+      "sha": "0dfc8636fe7781b1e07c8ed8849b01f8c30868aa",
+      "bytes": 407,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/cdc_sampling.sv",
+      "sha": "d68c8670e6e49883555e1605cd806a34f01ba165",
+      "bytes": 886,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/clock_enable_counter.sv",
+      "sha": "13940714b736f128a6df075b2229c9d5a191ad8c",
+      "bytes": 231,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/countdown.sv",
+      "sha": "108bb45335842354d1217f4d69e6c4c029ef4123",
+      "bytes": 1486,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/debounce.sv",
+      "sha": "44177ebb73fe4e5cd753a2f8ff0c8b8fadcc432c",
+      "bytes": 969,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/iir_filter.v",
+      "sha": "83f84e36250911bbc972ead294ac5b4999f0b8f1",
+      "bytes": 5443,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/pulse_crossing.v",
+      "sha": "0d974036d823bef9207d02d5d2cdbb52bdf8232d",
+      "bytes": 1153,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/pulse_generator.v",
+      "sha": "c5b096f164719941ac9a5f4ad995ce0dcc85824c",
+      "bytes": 980,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/rising_edge.sv",
+      "sha": "7b471f0f6b5419b4bb02eef38de8be360e9ecaf4",
+      "bytes": 231,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/rom.v",
+      "sha": "47ecff178d501593dc2017641059560ff385f411",
+      "bytes": 839,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/sdpram32.sv",
+      "sha": "d11bb2c62f1eb34b8efb4feb52800fcaa7b16123",
+      "bytes": 1371,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/srff.v",
+      "sha": "cc04124e2373bd8a43da5c752679944fd410124d",
+      "bytes": 447,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/timer.sv",
+      "sha": "a9f6086845a60c856af5123d158b8a061e359bab",
+      "bytes": 1052,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/uart_6551.v",
+      "sha": "8f83ba915c86d3d7336c04385bd6f0bcb48ff86d",
+      "bytes": 7789,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/uart_rx.v",
+      "sha": "c7bd0633f224a636e06a775a0818d795b7d421cb",
+      "bytes": 3523,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/uart_tx.v",
+      "sha": "7e5a62a1e275e03f7da8aec9d83077a1fb3bf218",
+      "bytes": 3425,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/via6522.vhd",
+      "sha": "ccf63afe809048d2b1785cd325b82465e93b20c4",
+      "bytes": 26669,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/support/ws2812.sv",
+      "sha": "42e8e07af36edcdb6e33857746c54e592b4d4e0c",
+      "bytes": 2847,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/uthernet2/uthernet2.sv",
+      "sha": "2ea15ce3eafb9b354274c1e7e0f8dfa45c838400",
+      "bytes": 10575,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/apple_video.sv",
+      "sha": "3c2339c7488f83711a6f90711377dbab5d0ebd75",
+      "bytes": 27606,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/apple_video_gen.sv",
+      "sha": "4ae7bc000a3cd824608fd19f2094d1cf254c2832",
+      "bytes": 33843,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/direct_display.sv",
+      "sha": "e161752a583d78443bc727719a1028b1f67d81f7",
+      "bytes": 7572,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/framebuffer_writer.sv",
+      "sha": "dafb27f3d479cec5332ca5fb8eec12f158cf368f",
+      "bytes": 5381,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/pixel_stream_if.sv",
+      "sha": "73fb3dc8f14155bedb981e123221d237eef7f8a7",
+      "bytes": 2400,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/scan_timer.sv",
+      "sha": "e29f7b1a90c27b97e3f043db532f2a117f0f26d7",
+      "bytes": 17579,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/sdram_framebuffer.sv",
+      "sha": "38ca56243f449d9886aa353f5030fb5caf426067",
+      "bytes": 41242,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/vgc.sv",
+      "sha": "30a0bfdec0ccf3185d58ffaaba6c67169de9801a",
+      "bytes": 8611,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/vgc_gen.sv",
+      "sha": "2dad1b827ec831acd06f577e2bfd49f18aebdbaf",
+      "bytes": 17993,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/video_control_if.sv",
+      "sha": "4c31f5bd177d39c633c0255ad5fec10b32e45aa0",
+      "bytes": 4412,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/video/videx_gen.sv",
+      "sha": "94ba1eaee7b2cf83845a3173f36479ac7b5e9a7e",
+      "bytes": 10871,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "hdl/videx/videx_card.sv",
+      "sha": "8333a00c1552a46966e326e59b2332effb13d6ae",
+      "bytes": 11950,
+      "kind": "FPGA project"
+    },
+    {
+      "path": "reference/ssi263/pico-v1.0.1/LICENSE",
+      "sha": "5caf7427d687bede709b3ebd1390ee21db8a0a15",
+      "bytes": 1068,
+      "kind": "SSI reference"
+    },
+    {
+      "path": "reference/ssi263/pico-v1.0.1/ssi263.c",
+      "sha": "02500886cc75748d0360168a8ff1d7fd84f4fea7",
+      "bytes": 35006,
+      "kind": "SSI reference"
+    },
+    {
+      "path": "reference/ssi263/pico-v1.0.1/ssi263.h",
+      "sha": "b337d341e836369063442dc6166981453daac794",
+      "bytes": 7366,
+      "kind": "SSI reference"
+    },
+    {
+      "path": "reference/ssi263/pico-v1.0.1/ssi263_defaults.h",
+      "sha": "fd13c0ab295821fccbeff702124c5506417944d3",
+      "bytes": 3906,
+      "kind": "SSI reference"
+    },
+    {
+      "path": "reference/ssi263/pico-v1.0.1/ssi263dsp.c",
+      "sha": "1463e5cf6f0ac205ac29d8c447beffa9ef700645",
+      "bytes": 2968,
+      "kind": "SSI reference"
+    }
+  ],
+  "omittedProjectAssets": [
+    "hdl/disk/diskii.hex",
+    "hdl/disk/hdd_rom.hex",
+    "boards/a2n20v2-Enhanced/hdl/slots/slots.hex",
+    "hdl/videx/videx_rom.hex",
+    "hdl/videx/videx_charrom.hex",
+    "hdl/video/video.hex",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_p8_params.mem",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_p8_coefs.mem",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_p8_glottal.mem",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_p9_f2nas.mem",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_p9_outfir.mem",
+    "boards/a2n20v2-Enhanced/hdl/ssi263_voice.mem",
+    "boards/a2n20v2-Enhanced/hdl/piano_multisustain.mem"
+  ],
+  "missing": []
+}
