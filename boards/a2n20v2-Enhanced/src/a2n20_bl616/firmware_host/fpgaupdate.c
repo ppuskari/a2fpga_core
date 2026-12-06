@@ -9,24 +9,32 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "ff.h"
 #include "bflb_flash.h"
 #include "disk.h"
 #include "osd_console.h"
 #include "fwupdate.h"
 #include "fpgaupdate.h"
+#include "gowin_fs_decode.h"
 
 #define FPU_STAGE_ADDR 0x200000u
 #define FPU_STAGE_END  0x3ff000u
 #define FPU_MIN_SIZE   (256u * 1024u)
 #define FPU_CHUNK      4096u
+#define FPU_CAPACITY   (FPU_STAGE_END-FPU_STAGE_ADDR)
+/* Allow 8 ASCII bits per byte plus generous line/comment overhead. */
+#define FPU_FS_MAX     (24u*1024u*1024u)
 
 static volatile fpu_state_t s_state=FPU_IDLE;
 static char s_path[132],s_msg[80];
 static uint32_t s_size,s_off,s_crc,s_file_crc;
+static uint32_t s_source_size,s_source_off,s_fill;
+static bool s_ascii;
+static gowin_fs_decoder_t s_decoder;
 static bool s_dirty=true,s_file_open;
 static FIL s_file;
-static uint8_t s_buf[FPU_CHUNK];
+static uint8_t s_buf[FPU_CHUNK],s_input[FPU_CHUNK];
 
 static void set_msg(const char *fmt,...)
 {
@@ -77,8 +85,12 @@ bool fpgaupdate_request(const char *path)
     if(fwu!=FWU_IDLE && fwu!=FWU_ERROR) return false;
     if(fpgaupdate_owns_stage() || !path || !*path ||
        strlen(path)+4u>sizeof(s_path)) return false;
+    const char *ext=strrchr(path,'.');
+    if(!ext || (strcasecmp(ext,".fs") && strcasecmp(ext,".bin"))) return false;
+    s_ascii=!strcasecmp(ext,".fs");
     snprintf(s_path,sizeof(s_path),"0:/%s",path);
-    s_size=s_off=0u;
+    s_size=s_off=s_source_size=s_source_off=s_fill=0u;
+    memset(&s_decoder,0,sizeof(s_decoder));
     s_crc=0xffffffffu;
     set_msg("CHECKING FPGA IMAGE...");
     s_state=FPU_CHECKING;
@@ -115,46 +127,87 @@ static void check_file(void)
     if(f_open(&s_file,s_path,FA_READ)!=FR_OK) { fail("CANNOT OPEN FILE"); return; }
     s_file_open=true;
     FSIZE_t size=f_size(&s_file);
-    if(size<FPU_MIN_SIZE || size>FPU_STAGE_END-FPU_STAGE_ADDR) {
-        fail("IMAGE TOO SMALL OR LARGER THAN OTA STAGE"); return;
+    if(size<(s_ascii?8u*FPU_MIN_SIZE:FPU_MIN_SIZE) ||
+       size>(s_ascii?FPU_FS_MAX:FPU_CAPACITY)) {
+        fail("SOURCE SIZE OUT OF RANGE"); return;
     }
-    s_size=(uint32_t)size;
-    s_off=0u;
+    s_source_size=(uint32_t)size;
+    s_source_off=s_off=s_fill=0u;
     s_crc=0xffffffffu;
     s_state=FPU_STAGING;
-    set_msg("STAGING 0/%lu B",(unsigned long)s_size);
-    osd_log("FPGA STAGE: %lu B FROM %s",(unsigned long)s_size,
-            disk_backend_is_usb()?"USB":"SD");
+    set_msg("%s 0%% - STAGING FPGA",s_ascii?"DECODING FS":"COPYING BIN");
+    osd_log("FPGA STAGE: %s %lu B FROM %s",s_ascii?"FS":"BIN",
+            (unsigned long)s_source_size,disk_backend_is_usb()?"USB":"SD");
 }
-static void stage_chunk(void)
+/* Write a complete sector or the last partial sector. Only the packed
+ * binary occupies the reserved stage; never erase the settings sector. */
+static bool flush_stage(void)
 {
-    uint32_t n=s_size-s_off;
-    if(n>FPU_CHUNK) n=FPU_CHUNK;
-    UINT br=0;
-    if(disk_remount_pending() || f_read(&s_file,s_buf,n,&br)!=FR_OK || br!=n) {
-        fail("SOURCE READ ERROR"); return;
+    uint32_t n=s_fill;
+    if(!n) return true;
+    if(s_off>=FPU_CAPACITY || n>FPU_CAPACITY-s_off) {
+        fail("DECODED IMAGE LARGER THAN OTA STAGE"); return false;
     }
     if(!s_off && !valid_header(s_buf,n)) {
-        fail("NOT A GW2AR-18 GOWIN .BIN"); return;
+        fail("NOT A GW2AR-18 GOWIN BITSTREAM"); return false;
     }
-    /* s_off is sector-aligned except after the final chunk. The stage
-     * capacity is an exact multiple of 4 KiB, excluding settings. */
     if(bflb_flash_erase(FPU_STAGE_ADDR+s_off,FPU_CHUNK)!=0 ||
        bflb_flash_write(FPU_STAGE_ADDR+s_off,s_buf,n)!=0) {
-        fail("MCU STAGING FLASH ERROR"); return;
+        fail("MCU STAGING FLASH ERROR"); return false;
     }
     s_crc=crc_step(s_crc,s_buf,n);
     s_off+=n;
-    set_msg("STAGING %lu/%lu B (%lu%%)",(unsigned long)s_off,
-        (unsigned long)s_size,(unsigned long)((s_off*100u)/s_size));
-    if(s_off==s_size) {
+    s_fill=0u;
+    return true;
+}
+
+static void stage_chunk(void)
+{
+    /* One bounded FatFS read per disk poll. For FS, a 4 KiB source
+     * read yields at most 512 packed bytes. Parser state survives across
+     * reads (including partial bytes, comments, and CRLF boundaries). */
+    uint32_t n=s_source_size-s_source_off;
+    if(n>FPU_CHUNK) n=FPU_CHUNK;
+    UINT br=0;
+    if(disk_remount_pending() ||
+       f_read(&s_file,s_input,n,&br)!=FR_OK || br!=n) {
+        fail("SOURCE READ ERROR"); return;
+    }
+    for(unsigned i=0;i<br;++i) {
+        uint8_t byte=s_input[i];
+        if(s_ascii) {
+            int rc=gowin_fs_feed(&s_decoder,byte,&byte);
+            if(rc<0) { fail("MALFORMED FS BITSTREAM"); return; }
+            if(rc==0) continue;
+        }
+        if(s_off+s_fill>=FPU_CAPACITY) {
+            fail("DECODED IMAGE LARGER THAN OTA STAGE"); return;
+        }
+        s_buf[s_fill++]=byte;
+        if(s_fill==FPU_CHUNK && !flush_stage()) return;
+    }
+    s_source_off+=br;
+    set_msg("%s %lu%% - %lu B PACKED",s_ascii?"DECODING FS":"COPYING BIN",
+            (unsigned long)(((uint64_t)s_source_off*100u)/s_source_size),
+            (unsigned long)(s_off+s_fill));
+    if(s_source_off==s_source_size) {
+        if(s_ascii && gowin_fs_finish(&s_decoder)<0) {
+            fail("TRUNCATED FS BYTE OR COMMENT"); return;
+        }
+        if(s_off+s_fill<FPU_MIN_SIZE) {
+            fail("DECODED IMAGE TOO SMALL"); return;
+        }
+        if(!flush_stage()) return;
         FRESULT fr=f_close(&s_file);
         s_file_open=false;
         if(fr!=FR_OK) { fail("SOURCE CLOSE ERROR"); return; }
+        s_size=s_off;
         s_file_crc=~s_crc;
         s_crc=0xffffffffu;
-        s_off=0;
+        s_off=0u;
         s_state=FPU_VERIFYING;
+        osd_log("FPGA: PACKED %lu B CRC %08lX",(unsigned long)s_size,
+                (unsigned long)s_file_crc);
         set_msg("VERIFYING STAGED IMAGE...");
     }
 }
