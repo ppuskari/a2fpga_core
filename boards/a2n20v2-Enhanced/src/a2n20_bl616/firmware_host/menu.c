@@ -1050,6 +1050,9 @@ static void fw_pick(int id)
 static bool s_fw_installing;   /* freeze the UI: the install page owns it */
 static bool s_fw_boot_success;
 static bool s_fw_success_pending;
+static bool s_fpga_installing;
+static int s_fpga_boot_result;
+static bool s_fpga_result_pending;
 
 static void fw_install(int id)
 {
@@ -1194,6 +1197,30 @@ static bool fpga_core_version(char *out, size_t cap)
     return true;
 }
 
+static void fpga_install(int id)
+{
+    (void)id;
+    if (fpgaupdate_state()!=FPU_READY) {
+        set_status("FPGA IMAGE NOT READY");
+        return;
+    }
+    s_fpga_installing=true;
+    s_fw_installing=true;
+    fpga_screen_clear();
+    put_row(0,  "INSTALLING FPGA FIRMWARE (GOWIN CORE)", true);
+    put_row(3,  "STAGED IMAGE CRC WILL BE RECHECKED BEFORE ERASE.", false);
+    put_row(5,  "HDMI WILL GO DARK WHILE THE FPGA CONFIG FLASH IS PROGRAMMED.", false);
+    put_row(7,  "APPLE, STORAGE, AUDIO, USB AND NETWORK SERVICES WILL RESTART.", false);
+    put_row(9,  "AFTER VERIFIED READBACK THE CORE RELOADS AND THE MCU RESTARTS.", false);
+    put_row(12, "THE NEW FPGA UPDATE SCREEN WILL CONFIRM SUCCESS IF RELOAD WORKS.", false);
+    put_row(15, "IF RECOVERY IS NEEDED, USE PC JTAG PROGRAMMING OF A KNOWN-GOOD .FS.", false);
+    put_row(19, "PREPARING STORAGE AND FPGA FLASH COMMIT...", false);
+    put_row(23, "DO NOT POWER OFF DURING FPGA PROGRAMMING OR VERIFICATION", true);
+    fpga_spi_reg_write(REG_TEXT_MODE,1);
+    fpga_spi_reg_write(REG_VIDEO_ENABLE,1);
+    fpgaupdate_commit();
+}
+
 static void fpga_build(void)
 {
     menu_item_t *m;
@@ -1207,6 +1234,10 @@ static void fpga_build(void)
         mi_add(MI_INFO, line, "");
         mi_add(MI_INFO, "", "");
     }
+    if (s_fpga_boot_result>0)
+        mi_add(MI_INFO, "FPGA UPDATE SUCCESSFUL - CRC VERIFIED - CORE RELOADED", "");
+    else if (s_fpga_boot_result<0)
+        mi_add(MI_INFO, "FPGA UPDATE ABORTED - ORIGINAL FLASH NOT ERASED", "");
     fwu_state_t fw = fwupdate_state();
     if (fw != FWU_IDLE && fw != FWU_ERROR) {
         mi_add(MI_INFO, "MCU UPDATE OWNS THE SHARED OTA STAGING AREA", "");
@@ -1227,7 +1258,10 @@ static void fpga_build(void)
     case FPU_READY:
         mi_add(MI_INFO, fpgaupdate_message(), "");
         mi_add(MI_INFO, "", "");
-        mi_add(MI_INFO, "A2 CHECKPOINT: STAGING ONLY - NO FPGA ERASE", "");
+        mi_add(MI_INFO, "STOP APPLE DISK ACTIVITY, MOD PLAYBACK AND FTP FIRST.", "");
+        mi_add(MI_INFO, "HDMI WILL GO DARK; FPGA AND MCU WILL RESTART.", "");
+        m = mi_add(MI_ACTION, "INSTALL FPGA FIRMWARE NOW", "");
+        m->action = fpga_install;
         m = mi_add(MI_ACTION, "CANCEL", "");
         m->action = fpga_cancel;
         break;
@@ -1267,7 +1301,7 @@ static void update_build(void)
     m->id = 1;
     mi_add(MI_INFO, "", "");
     mi_add(MI_INFO, "MCU: BL616 FIRMWARE .BIN - STAGE, VERIFY, INSTALL", "");
-    mi_add(MI_INFO, "FPGA: .BINX / .FS / RAW .BIN - STAGE AND VERIFY", "");
+    mi_add(MI_INFO, "FPGA: .BINX / .FS / RAW .BIN - STAGE, VERIFY, INSTALL", "");
     mi_add(MI_INFO, "ONLY ONE UPDATE MAY OWN THE SHARED STAGING AREA", "");
     mi_add(MI_INFO, "CANCEL A STAGED IMAGE BEFORE SWITCHING TARGETS", "");
     if (fpgaupdate_owns_stage())
@@ -2136,8 +2170,21 @@ void menu_request_update_success(void)
     s_fw_success_pending = true;
 }
 
+void menu_request_fpga_update_result(bool success)
+{
+    s_fpga_boot_result=success?1:-1;
+    s_fpga_result_pending=true;
+}
+
 void menu_input(uint16_t buttons)
 {
+    if (s_fpga_installing && fpgaupdate_state()==FPU_ERROR) {
+        s_fpga_installing=false;
+        s_fw_installing=false;
+        screen_refresh();
+        set_status(fpgaupdate_message());
+        paint();
+    }
     if (s_fw_installing)
         return;   /* install page owns the screen until the MCU stops */
 
@@ -2172,6 +2219,16 @@ void menu_input(uint16_t buttons)
         screen_push(&SCR_FWUPDATE);
         enter_view(VIEW_MENU);
         set_status("UPDATE SUCCESSFUL - TAB: APPLE VIDEO  Y: CONSOLE");
+        paint();
+    }
+
+    if (s_fpga_result_pending) {
+        s_fpga_result_pending=false;
+        screen_push(&SCR_UPDATE_HUB);
+        screen_push(&SCR_FPGAUPDATE);
+        enter_view(VIEW_MENU);
+        set_status(s_fpga_boot_result>0 ? "FPGA UPDATE SUCCESSFUL - TAB: APPLE VIDEO  Y: CONSOLE" :
+                                         "FPGA UPDATE ABORTED BEFORE ERASE - ORIGINAL CORE RELOADED");
         paint();
     }
 
