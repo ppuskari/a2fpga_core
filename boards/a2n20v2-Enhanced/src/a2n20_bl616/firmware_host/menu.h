@@ -63,6 +63,8 @@ void menu_request_menu_view(void);
 
 /* Startup only: queue the verified MCU update receipt for the UI thread. */
 void menu_request_update_success(void);
+/* Startup only: verified FPGA reload or safe pre-erase abort. */
+void menu_request_fpga_update_result(bool success);
 
 /* True when the MCU owns the display (menu or console view). */
 bool menu_mcu_view_active(void);
