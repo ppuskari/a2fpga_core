@@ -21,6 +21,7 @@
 
 #include "osd_console.h"
 #include "fwupdate.h"
+#include "fpgaupdate.h"
 
 /* Flash layout (4 MB part; settings live in the last 4 KB sector):
  *   0x000000  Sipeed Stage-1 bootloader (never touched)
@@ -260,6 +261,10 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
 /* ---- public API ---------------------------------------------------------- */
 bool fwupdate_request(const char *path)
 {
+    if (fpgaupdate_owns_stage()) {
+        osd_log("FWUPDATE: CANCEL FPGA STAGING FIRST");
+        return false;
+    }
     if (s_state == FWU_STAGING || s_state == FWU_VERIFYING ||
         s_state == FWU_COMMIT_REQ)
         return false;
@@ -279,7 +284,7 @@ void fwupdate_request_restart(void)
 
 void fwupdate_commit(void)
 {
-    if (s_state == FWU_STAGED) {
+    if (s_state == FWU_STAGED && !fpgaupdate_owns_stage()) {
         s_state = FWU_COMMIT_REQ;
         s_dirty = true;
     }
