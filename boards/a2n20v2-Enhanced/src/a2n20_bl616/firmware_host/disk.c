@@ -1296,6 +1296,24 @@ static bool               g_mod_dir_open;
 static DIR                g_media_dir;
 static bool               g_media_dir_open;
 
+bool disk_prepare_fpga_update(void)
+{
+    /* The disk thread is the exclusive FatFS owner. Never start erasing
+     * the core during a remote file transfer or active trace writer. */
+    int state=__atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE);
+    if(disk_remount_pending() || g_fs_fil_open || g_trace_fil_open ||
+       state==FS_PEND || state==FS_CLAIM)
+        return false;
+    for(int v=0;v<NDRV;++v)
+        if(g_mounted[v] && g_writable[v] && f_sync(&g_img[v])!=FR_OK)
+            return false;
+    for(int u=0;u<NHDD;++u)
+        if(g_hdd_mounted[u] && g_hdd_writable[u] && f_sync(&g_hdd_img[u])!=FR_OK)
+            return false;
+    /* No subsequent disk_poll will run on a successful terminal commit. */
+    return true;
+}
+
 int disk_fs_request(fs_req_t *r)
 {
     int expected;
