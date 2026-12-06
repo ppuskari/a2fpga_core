@@ -292,6 +292,13 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
 
     (void)flags;
     if (ok) {
+        /* A signature in the FPGA's volatile scratch registers survives
+         * the application jump, but not FPGA power-on reset. Publish stage
+         * last so an interrupted sequence cannot look like success. */
+        fwu_beacon(0x0C, 0xA2);
+        fwu_beacon(0x0D, 0xF6);
+        fwu_beacon(0x0E, 0x16);
+        fwu_beacon(0x0F, 0xC3);
         fwu_beacon(0x07, 0xF9);
         fwu_screen_row(FWU_ROW_OK);
         fwupdate_restart_app();
@@ -309,6 +316,20 @@ static void ATTR_TCM_SECTION commit_tcm(uint32_t app_base, uint32_t len,
     fwu_beacon(0x0E, errors);
     fwu_beacon(0x0F, 0xED);
     while (1) { }
+}
+
+/* Consume before the ordinary boot heartbeat overwrites scratch registers.
+ * A cold boot resets these registers; an older firmware cannot acknowledge
+ * this receipt, which is intentionally supported by new builds only. */
+bool fwupdate_consume_boot_receipt(void)
+{
+    bool ok=fpga_spi_reg_read(0x07)==0xF9 &&
+            fpga_spi_reg_read(0x0C)==0xA2 &&
+            fpga_spi_reg_read(0x0D)==0xF6 &&
+            fpga_spi_reg_read(0x0E)==0x16 &&
+            fpga_spi_reg_read(0x0F)==0xC3;
+    if (ok) fpga_spi_reg_write(0x07,0);
+    return ok;
 }
 
 /* ---- public API ---------------------------------------------------------- */
