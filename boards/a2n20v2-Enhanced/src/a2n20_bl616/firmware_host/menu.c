@@ -276,6 +276,7 @@ static const char *card_name(uint8_t id)
     case 5:    return "UTHERNET II";
     case 6:    return "PRODOS HDD";
     case CARD_VIDEX: return "VIDEX 80-COL";
+    case CARD_MEDIA_MAILBOX: return "A2MEDIA";
     case 0xFF: return "DEFAULT";
     default:   return "?";
     }
@@ -285,12 +286,12 @@ static const char *card_name(uint8_t id)
  * a Videx VideoTerm only ever works in slot 3 of an Apple ][+ (the
  * gateware refuses to enable it anywhere else, and settings_slot_effective
  * maps a stray one to EMPTY). */
-static const uint8_t k_slot_choices[] = { 0xFF, 0, 1, 2, 3, 4, 5, 6, CARD_VIDEX };
+static const uint8_t k_slot_choices[] = { 0xFF, 0, 2, 3, 4, 5, 6, CARD_VIDEX, CARD_MEDIA_MAILBOX };
 #define N_SLOT_CHOICES ((int)sizeof(k_slot_choices))
 
 static bool slot_choice_allowed(int slot, uint8_t card)
 {
-    return card != CARD_VIDEX || slot == CARD_VIDEX_SLOT;
+    return (card != CARD_VIDEX && card != CARD_MEDIA_MAILBOX) || slot == 3;
 }
 
 static uint8_t s_slot_draft[8];        /* edited map; 0xFF = hw default */
@@ -301,11 +302,7 @@ static bool    s_slot_back_warned;     /* B pressed once with unsaved edits */
  * rule as settings_slot_effective, applied to the draft). */
 static uint8_t slot_resolve(uint8_t c, int i)
 {
-    if (c == 0xFF)
-        c = settings_slot_hw_defaults[i];
-    if (c == CARD_VIDEX && i != CARD_VIDEX_SLOT)
-        c = 0;
-    return c;
+    return settings_slot_resolve(c,i);
 }
 
 static bool slots_dirty(void)
@@ -370,6 +367,8 @@ static void slots_change(int id, int dir)
     }
     if (!msg[0] && eff == CARD_VIDEX)
         snprintf(msg, sizeof(msg), " VIDEX: ][+ ONLY - PR#3 FOR 80 COL");
+    if (!msg[0] && eff == CARD_MEDIA_MAILBOX)
+        snprintf(msg, sizeof(msg), " A2MEDIA: SLOT 3 MAILBOX");
     if (!msg[0] && slots_dirty())
         snprintf(msg, sizeof(msg), " UNSAVED - SAVE TO KEEP");
     set_status(msg);
@@ -473,6 +472,9 @@ static void slots_build(void)
     m = mi_add(MI_ACTION, "LOAD HW DEFAULTS INTO DRAFT", "");
     m->action = slots_load_defaults;
     mi_add(MI_INFO, "* = UNSAVED EDIT   ! = CARD IN 2 SLOTS", "");
+    mi_add(MI_INFO, "SLOT 3: A2MEDIA DEFAULT / VIDEX ][+ ONLY / UTHERNET", "");
+    mi_add(MI_INFO, "MOVE UTHERNET TO A FREE SLOT TO KEEP A2MEDIA", "");
+    mi_add(MI_INFO, "SUPERSPRITE DEFERRED UNTIL RESOURCE TEST", "");
 }
 
 static const menu_screen_t SCR_SLOTS = { "SLOT ASSIGNMENTS", slots_build,
