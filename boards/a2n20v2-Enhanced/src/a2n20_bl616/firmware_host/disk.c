@@ -17,6 +17,7 @@
 #include "fpga_sd.h"
 #include "fpga_screen.h"
 #include "disk.h"
+#include "picker_catalog.h"
 #include "mod_filename.h"
 #include "diskio_host.h"   /* SD/USB backend selection */
 #include "usb_osal.h"      /* usb_osal_msleep */
@@ -130,8 +131,6 @@ static volatile bool          g_list_req;
 static volatile bool          g_list_done;
 static const char *const     *g_list_exts;
 static char                   g_list_path[SETTINGS_NAME_LEN + 4];
-static disk_list_ent_t        g_list_ents[DISK_LIST_MAX];
-static int                    g_list_count;
 static volatile int           g_list_fr;  /* FR_OK, FatFS error or 100=limit */
 
 /* Case-insensitive extension test ("dsk", "do", ...). */
@@ -144,28 +143,6 @@ static bool has_ext(const char *name, const char *ext)
         if ((name[n - x + i] | 0x20) != (ext[i] | 0x20))
             return false;
     return true;
-}
-
-/* Case-insensitive name compare for the directory listing sort. */
-static int name_cmp(const char *a, const char *b)
-{
-    while (*a && *b) {
-        int ca = *a | 0x20, cb = *b | 0x20;
-        if (ca != cb)
-            return ca - cb;
-        a++; b++;
-    }
-    return (*a & 0xff) - (*b & 0xff);
-}
-
-/* Global folder-first case-insensitive sort; MOD pages share one snapshot. */
-static int list_entry_cmp(const void *lhs, const void *rhs)
-{
-    const disk_list_ent_t *a = (const disk_list_ent_t *)lhs;
-    const disk_list_ent_t *b = (const disk_list_ent_t *)rhs;
-    if (a->is_dir != b->is_dir)
-        return a->is_dir ? -1 : 1;
-    return name_cmp(a->name, b->name);
 }
 
 /* Format + sector order from the filename extension. .2mg is resolved from its
@@ -1045,7 +1022,7 @@ void disk_poll(void)
         uint32_t readdir_end_us=scan_start_us;
         unsigned raw_seen=0u, directories=0u, mod_files=0u;
         unsigned nonmods=0u, mod_prefixes=0u, too_long=0u;
-        g_list_count=0;
+        picker_catalog_reset();
         g_list_fr=FR_OK;
         DIR dir;
         FILINFO fno;
@@ -1082,21 +1059,17 @@ void disk_poll(void)
                        mod_filename_matches(fno.fname))
                         ++mod_prefixes;
                 }
-                if(strlen(fno.fname)>=sizeof(g_list_ents[0].name)) {
+                if(strlen(fno.fname)>=DISK_LIST_NAME_CAP) {
                     ++too_long;
                     continue;
                 }
-                if(g_list_count>=DISK_LIST_MAX) {
-                    /* This is not an empty folder; report a distinct error.
-                     * No partial or falsely 'complete' pagination. */
-                    g_list_fr=100;
-                    osd_log("PICK DIR LIMIT: %s exceeds %u visible entries",
-                            g_list_path,(unsigned)DISK_LIST_MAX);
-                    break;
+                const int append_fr=picker_catalog_append(fno.fname,is_dir);
+                if(append_fr!=0) {
+                    g_list_fr=append_fr;
+                    osd_log("PICK LIMIT RC=%d N=%u B=%u",append_fr,
+                            picker_catalog_count(),picker_catalog_used());
+                    break; /* never publish a partial successful snapshot */
                 }
-                disk_list_ent_t *entry=&g_list_ents[g_list_count++];
-                snprintf(entry->name,sizeof(entry->name),"%s",fno.fname);
-                entry->is_dir=is_dir;
                 if(is_dir)++directories; else ++mod_files;
             }
             fr=f_closedir(&dir);
@@ -1106,20 +1079,20 @@ void disk_poll(void)
             }
         }
         readdir_end_us=(uint32_t)bflb_mtimer_get_time_us();
-        if(g_list_fr==FR_OK && g_list_count>1)
-            qsort(g_list_ents,(size_t)g_list_count,
-                  sizeof(g_list_ents[0]),list_entry_cmp);
+        if(g_list_fr==FR_OK) picker_catalog_sort();
         const uint32_t sort_end_us=(uint32_t)bflb_mtimer_get_time_us();
         osd_log("PICK DIR: %s raw=%u dirs=%u mods=%u other=%u prefix=%u long=%u rc=%d",
                 g_list_path,raw_seen,directories,mod_files,
                 nonmods,mod_prefixes,too_long,g_list_fr);
+        osd_log("PICK PACKED: N=%u BYTES=%u/%u",picker_catalog_count(),
+                picker_catalog_used(),(unsigned)PICKER_NAME_BYTES);
         osd_log("PICK TIMING: /%s",g_list_path);
         osd_log("  OPEN=%lu READ=%lu SORT=%lu ms",
                 (unsigned long)((opendir_end_us-scan_start_us)/1000u),
                 (unsigned long)((readdir_end_us-opendir_end_us)/1000u),
                 (unsigned long)((sort_end_us-readdir_end_us)/1000u));
         g_list_req=false;
-        g_list_done=true;
+        __atomic_store_n(&g_list_done,true,__ATOMIC_RELEASE);
     }
 
     for (int v = 0; v < NDRV; v++)
@@ -1649,7 +1622,7 @@ static void fs_service(void)
 
 void disk_list_begin(const char *path, const char *const *exts)
 {
-    g_list_done = false;
+    __atomic_store_n(&g_list_done,false,__ATOMIC_RELEASE);
     g_list_fr = FR_OK;
     g_list_exts = exts;
     snprintf(g_list_path, sizeof(g_list_path), "0:/%s", path ? path : "");
@@ -1658,16 +1631,11 @@ void disk_list_begin(const char *path, const char *const *exts)
 
 int disk_list_poll_page(disk_list_ent_t *ents,int max,int offset,int *total)
 {
-    if (!g_list_done)return -1;
-    /* -1 is pending, -2-code is completed with error (100=over 512). */
+    if (!__atomic_load_n(&g_list_done,__ATOMIC_ACQUIRE))return -1;
+    /* -1 pending; -2-code is completed with error (100/101/102 limits). */
     if(g_list_fr!=FR_OK)return -2-(int)g_list_fr;
-    if(total)*total=g_list_count;
-    if(offset<0 || max<0 || offset>g_list_count)return 0;
-    int available=g_list_count-offset;
-    int n=available<max?available:max;
-    if(n>0)memcpy(ents,g_list_ents+offset,
-                  (size_t)n*sizeof(disk_list_ent_t));
-    return n;
+    if(total)*total=(int)picker_catalog_count();
+    return picker_catalog_page(ents,max,offset);
 }
 
 int disk_list_poll(disk_list_ent_t *ents, int max)

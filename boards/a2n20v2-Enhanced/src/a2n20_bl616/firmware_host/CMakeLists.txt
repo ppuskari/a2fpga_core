@@ -87,6 +87,7 @@ target_sources(app PRIVATE
     ../../../../../reference/ssi263/pico-v1.0.1/ssi263dsp.c
     w5100.c
     disk.c
+    picker_catalog.c
     # Software ProTracker playback -> independent HDMI PCM (no DOC ownership).
     mcu_mod_audio.c
     mcu_hdmi_meter.c

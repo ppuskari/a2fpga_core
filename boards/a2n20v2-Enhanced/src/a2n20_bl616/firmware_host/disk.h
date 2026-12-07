@@ -58,8 +58,12 @@ bool disk_prepare_fpga_update(void);
  * NULL-terminated list of extensions (no dot, case-insensitive).
  * Directories sort before files; each group is sorted alphabetically. */
 #define DISK_LIST_MAX 512 /* full sorted snapshot, up to 500+ MODs per folder */
+#define DISK_LIST_NAME_CAP 80
+#define DISK_LIST_ERR_COUNT 100
+#define DISK_LIST_ERR_BYTES 101
+#define DISK_LIST_ERR_NAME 102
 typedef struct {
-    char name[80];   /* entry name within the directory (LFN; longer skipped) */
+    char name[DISK_LIST_NAME_CAP];   /* entry name within the directory (LFN; longer skipped) */
     bool is_dir;
 } disk_list_ent_t;
 void disk_list_begin(const char *path, const char *const *exts);

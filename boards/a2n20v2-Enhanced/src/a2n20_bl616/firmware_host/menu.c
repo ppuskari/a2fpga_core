@@ -491,7 +491,7 @@ static void picker_load(void)
 }
 
 /* The disk thread already holds the full, alphabetically sorted snapshot
- * in g_list_ents[0..g_list_count). Paging within the SAME folder must only
+ * in the compact picker catalog. Paging within the SAME folder must only
  * copy 48 entries at offset page*48. Do not call disk_list_begin() here:
  * doing so rereads and resorts all ~500 SD/FatFS entries on every keystroke.
  *
@@ -715,7 +715,9 @@ static void picker_build(void)
         snprintf(fs_error,sizeof fs_error,"ERROR %d",s_pick_fs_error);
         mi_add(MI_INFO,s_pick_fs_error==255 ?
                "DIRECTORY SCAN TIMEOUT" :
-               s_pick_fs_error==100 ? "DIRECTORY LIMIT >512" :
+               s_pick_fs_error==DISK_LIST_ERR_COUNT ? "DIRECTORY LIMIT >512" :
+               s_pick_fs_error==DISK_LIST_ERR_BYTES ? "DIRECTORY NAME BUDGET EXCEEDED" :
+               s_pick_fs_error==DISK_LIST_ERR_NAME ? "DIRECTORY NAME INVALID" :
                "FAT DIRECTORY READ FAILED",fs_error);
     } else if (!s_pick_count) {
         mi_add(MI_INFO, "NO MATCHING IMAGES OR FOLDERS", "");
