@@ -1,24 +1,19 @@
-/* M8 A2R3: no allocation probes, new tasks, or rendering-path calls.
- * malloc is the SDK heap_3 backend. mallinfo is committed arena telemetry,
- * NOT linker total free heap; keepcost is not the largest free block.
- * If the SDK lacks mallinfo, build with A2_HEAP_USE_MALLINFO=0.
+/* M8 A2R4: Bouffalo SDK v2.3.27 allocator telemetry.
+ * heap_3 -> libc malloc -> _malloc_r -> kmalloc -> TLSF.
+ * Never call Newlib mallinfo: it links a competing allocator.
+ * Lifecycle snapshots use the SDK's O(1) cached free-byte counts.
+ * Full pool walks (largest free block) are explicit manual requests only.
  */
 #include "heap_diag.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "osd_console.h"
+#include "mm.h"
 #include <limits.h>
-#ifndef A2_HEAP_USE_MALLINFO
-#define A2_HEAP_USE_MALLINFO 1
-#endif
-#if A2_HEAP_USE_MALLINFO
-#include <malloc.h>
-#endif
 
 static unsigned s_bytes[2],s_peak[2],s_ftp;
-#if A2_HEAP_USE_MALLINFO
-static unsigned s_min_free=UINT_MAX,s_max_used;
-#endif
+static unsigned s_min_free[CONFIG_MM_HEAP_COUNT];
+static unsigned s_seen[CONFIG_MM_HEAP_COUNT];
 
 void heap_diag_catalog(heap_diag_catalog_t which,unsigned bytes)
 {
@@ -34,48 +29,60 @@ void heap_diag_ftp(bool active)
     s_ftp=active?1u:0u;
     taskEXIT_CRITICAL();
 }
+static void heap_diag_pool(unsigned id,bool detail)
+{
+    unsigned total=0u,avail=0u,minimum=0u,largest=0u,nodes=0u;
+    bool active=false,have_detail=false;
+    /* The SDK itself uses mm_lock_save around queries and nested locks
+     * in mm_debug.c. No logging or allocation under this lock. */
+    uintptr_t flags=mm_lock_save();
+    mm_heap_t *heap=g_mem_manager.heaps[id];
+    if(heap && heap->is_active && heap->allocator_id<CONFIG_MM_ALLOCATOR_COUNT){
+        const mm_allocator_t *a=g_mem_manager.allocators[heap->allocator_id];
+        if(a && a->get_free_size){
+            active=true;
+            total=(unsigned)heap->total_size;
+            avail=(unsigned)a->get_free_size(heap);
+            if(!s_seen[id] || avail<s_min_free[id])s_min_free[id]=avail;
+            s_seen[id]=1u;
+            minimum=s_min_free[id];
+            if(detail && a->get_usage_info){
+                struct mm_usage_info info={0};
+                a->get_usage_info(heap,&info);
+                largest=(unsigned)info.max_free_size;
+                nodes=(unsigned)info.free_node;
+                have_detail=true;
+            }
+        }
+    }
+    mm_unlock_restore(flags);
+    if(!active)return;
+    /* Heap IDs are printed explicitly: OCRAM=2, WRAM=3 in SDK v2.3.27.
+     * total-free includes allocator bookkeeping, not just user payload. */
+    const char *name=id==MM_HEAP_OCRAM_0?"OCRAM":id==MM_HEAP_WRAM_0?"WRAM":id==MM_HEAP_PSRAM_0?"PSRAM":"OTHER";
+    if(avail<=total){
+        osd_log("MEM %s T=%u U=%u F=%u",name,total,total-avail,avail);
+        osd_log("MEM %s SAMPLED MIN=%u",name,minimum);
+        if(have_detail)osd_log("MEM %s MAXBLOCK=%u N=%u",name,largest,nodes);
+    }else osd_log("MEM %s STATS INVALID",name);
+}
 void heap_diag_snapshot(const char *where)
 {
     unsigned j,jp,m,mp,ftp;
-#if A2_HEAP_USE_MALLINFO
-    /* Same task serialization as heap_3 and existing catalog malloc.
-     * Do not format, log, probe, or scan stacks while scheduler is locked.
-     * No claims about untouched linker arena or largest contiguous block. */
-    vTaskSuspendAll();
-    const struct mallinfo mi=mallinfo();
-    const unsigned free_bytes=(unsigned)mi.fordblks;
-    const unsigned used=(unsigned)mi.uordblks;
-    const unsigned arena=(unsigned)mi.arena;
-    const bool valid=arena>0u && arena<0x1000000u &&
-                     free_bytes<=arena && used<=arena &&
-                     free_bytes<=arena-used;
-    if(valid){
-        if(free_bytes<s_min_free)s_min_free=free_bytes;
-        if(used>s_max_used)s_max_used=used;
-    }
-    const unsigned min_free=s_min_free,max_used=s_max_used;
-    (void)xTaskResumeAll();
-#endif
     taskENTER_CRITICAL();
     j=s_bytes[0];jp=s_peak[0];m=s_bytes[1];mp=s_peak[1];ftp=s_ftp;
     taskEXIT_CRITICAL();
     const unsigned stack=(unsigned)uxTaskGetStackHighWaterMark(NULL)*sizeof(StackType_t);
     osd_log("MEM %s STACKLOW=%uB",where,stack);
-#if A2_HEAP_USE_MALLINFO
-    if(valid){
-        osd_log("MEM LIBC ARENA=%u USED=%u FREE=%u",arena,used,free_bytes);
-        osd_log("MEM SAMPLED MINFREE=%u MAXUSED=%u",min_free,max_used);
-    }else osd_log("MEM LIBC STATS UNAVAILABLE");
-#else
-    osd_log("MEM LIBC STATS DISABLED");
-#endif
+    for(unsigned i=1;i<CONFIG_MM_HEAP_COUNT;++i)heap_diag_pool(i,false);
     osd_log("MEM JUKE=%u/%u M2=%u/%u FTP=%u",j,jp,m,mp,ftp);
 }
 void heap_diag_stack_report(void)
 {
-    /* Explicit menu action only. All names here are long-lived service tasks.
-     * Serialize lookup and measurement per task; never hold scheduler lock
-     * during console output. Stack scan cost scales with unused stack size. */
+    /* Manual menu action only: full TLSF walks briefly mask IRQs.
+     * Run once at idle first, then check PCM UDR under workload.
+     * Largest raw free block is not an exact aligned malloc limit. */
+    for(unsigned i=1;i<CONFIG_MM_HEAP_COUNT;++i)heap_diag_pool(i,true);
     static const char *const names[]={"xinput","w5100","disk","modpcm","media","ssi263","ftpd","ftps"};
     for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);++i){
         vTaskSuspendAll();
