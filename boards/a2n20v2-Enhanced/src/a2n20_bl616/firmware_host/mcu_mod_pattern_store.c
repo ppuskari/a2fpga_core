@@ -1,7 +1,7 @@
-/* J2R8: 16-KiB variable-size LRU HxCMOD pattern cache in MCU SRAM.
- * The 16-KiB area contains sixteen 1-KiB pages, supporting:
- *  - sixteen 4-channel patterns (1024B each)
- *  - eight 6/8-channel patterns (1536/2048B each)
+/* J2R8/M8R2: variable-size LRU HxCMOD pattern cache in MCU SRAM.
+ * Eight 1-KiB pages by default, 16 optional:
+ *  - eight 4-channel patterns (1024B each)
+ *  - four 6/8-channel patterns (1536/2048B each)
  * Every pattern is still stored in FPGA SDRAM at byte 0x600000.
  * HxCMOD consumes each returned pointer synchronously for one row.
  * No dynamic allocation or copying is required on a cache hit.
@@ -11,8 +11,9 @@
 #include <string.h>
 
 _Static_assert(sizeof(note)==4u, "MOD pattern events must be four bytes");
-_Static_assert(MOD_PATTERN_CACHE_BYTES==16u*MOD_PATTERN_CACHE_PAGE_BYTES,
-               "cache page partition must cover exactly 16 KiB");
+_Static_assert(MOD_PATTERN_CACHE_PAGES>=2u &&
+               MOD_PATTERN_CACHE_PAGE_BYTES==1024u,
+               "cache must hold a complete 8-channel pattern");
 
 typedef struct {
     unsigned pattern;
@@ -22,7 +23,7 @@ typedef struct {
     bool valid;
 } pattern_slot_t;
 
-/* 16384B exactly, plus small separately accounted slot metadata. */
+/* Payload size is configurable; metadata scales with page count. */
 static note s_cache[MOD_PATTERN_CACHE_BYTES/sizeof(note)];
 static pattern_slot_t s_slot[MOD_PATTERN_CACHE_PAGES];
 static uint32_t s_clock;
@@ -109,7 +110,7 @@ note *mod_patterns_get(void *opaque,unsigned pattern,unsigned channels)
                           MOD_PATTERN_CACHE_PAGE_BYTES;
     /* All patterns are <=2 KiB and use at most two contiguous pages.
      * Prefer the lowest eviction count, then the oldest resident entries.
-     * Metadata search is bounded to <=16*16 comparisons per miss. */
+     * Metadata search is bounded by the square of the page count. */
     unsigned best_start=0u,best_conflicts=MOD_PATTERN_CACHE_PAGES+1u;
     uint64_t best_age=0u;
     for(unsigned start=0;start+pages<=MOD_PATTERN_CACHE_PAGES;start++) {
@@ -138,7 +139,7 @@ note *mod_patterns_get(void *opaque,unsigned pattern,unsigned channels)
     for(unsigned i=0;i<MOD_PATTERN_CACHE_PAGES;i++) {
         if(!s_slot[i].valid) { meta=i; break; }
     }
-    /* If all sixteen metadata slots were occupied then at least one
+    /* If all metadata slots were occupied then at least one
      * resident pattern was evicted immediately above. */
     if(meta==MOD_PATTERN_CACHE_PAGES) {
         ++s_faults;

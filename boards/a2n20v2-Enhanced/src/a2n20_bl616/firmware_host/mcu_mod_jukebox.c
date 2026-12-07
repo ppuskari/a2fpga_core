@@ -13,6 +13,7 @@
 #include "osd_console.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "catalog_heap_probe.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -201,6 +202,7 @@ bool mod_jukebox_scan(const char *root,bool recursive)
     if(!s_dirs[tail]) {
         s_last_error=true;
         osd_log("MCU JUKE: LOW HEAP BEFORE DIR OPEN");
+        catalog_heap_probe_log("JUKE OOM");
         return false;
     }
     ++tail;
@@ -286,7 +288,9 @@ bool mod_jukebox_scan(const char *root,bool recursive)
         osd_log("MCU JUKE: FAIL MEM=%uB NAMES=%uB DIRBYTES=%uB FALLBACK=%u",
                 s_track_alloc_bytes,s_name_bytes,s_dir_alloc_bytes,
                 s_chunk_fallbacks);
+        catalog_heap_probe_log("JUKE FAIL");
         mod_jukebox_clear();
+        catalog_heap_probe_log("JUKE CLEAR");
         s_last_error=true;
         return false;
     }

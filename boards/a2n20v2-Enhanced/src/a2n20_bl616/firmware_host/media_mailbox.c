@@ -15,6 +15,7 @@
 #include <stdlib.h>
 
 #include "FreeRTOS.h"
+#include "catalog_heap_probe.h"
 #include "task.h"
 #include "fpga_spi.h"
 #include "osd_console.h"
@@ -129,10 +130,17 @@ static const char *m2_path(void)
 #define M2_CHUNK_BYTES 1024u
 #define M2_CHUNK_MIN_BYTES 256u
 #define M2_CHUNK_LIMIT 136u
+/* RV32: pointer + bool was padded to 8 bytes. Four-byte references retain
+ * the complete 512-entry catalog, sort in RAM, and save 2048 B of BSS.
+ * The chunks stay owned by this task until m2_catalog_clear(). */
 typedef struct {
-    char *name;
-    bool is_dir;
+    uint16_t offset;
+    uint8_t chunk_id;
+    uint8_t is_dir;
 } m2_browser_entry_t;
+_Static_assert(sizeof(m2_browser_entry_t)==4u, "M2 compact catalog index");
+_Static_assert(M2_CHUNK_LIMIT<=256u && M2_CHUNK_BYTES<=65536u,
+               "M2 chunk reference capacity");
 static m2_browser_entry_t s_m2_catalog[M2_SORT_MAX];
 static char *s_m2_chunks[M2_CHUNK_LIMIT];
 static unsigned s_m2_chunk_count,s_m2_chunk_used,s_m2_chunk_capacity;
@@ -177,12 +185,16 @@ static int m2_name_icmp(const char *a,const char *b)
     }
     return (unsigned char)*a-(unsigned char)*b;
 }
+static const char *m2_entry_name(const m2_browser_entry_t *entry)
+{
+    return s_m2_chunks[entry->chunk_id]+entry->offset;
+}
 static int m2_catalog_cmp(const void *a,const void *b)
 {
     const m2_browser_entry_t *x=(const m2_browser_entry_t *)a;
     const m2_browser_entry_t *y=(const m2_browser_entry_t *)b;
     if(x->is_dir!=y->is_dir)return x->is_dir ? -1:1;
-    return m2_name_icmp(x->name,y->name);
+    return m2_name_icmp(m2_entry_name(x),m2_entry_name(y));
 }
 static bool m2_visible(const char *name,uint8_t attr)
 {
@@ -324,6 +336,7 @@ static void m2_scan_consume_entry(void)
             osd_log("M2 CAT LOW HEAP: entries=%u chunks=%u need=%u alloc=%uB",
                     s_m2_catalog_count,s_m2_chunk_count,
                     needed,s_m2_alloc_bytes);
+            catalog_heap_probe_log("M2 OOM");
             s_m2_scan_failed=true;
             s_m2_scan_finishing=true;
             return;
@@ -335,8 +348,9 @@ static void m2_scan_consume_entry(void)
         s_m2_alloc_bytes+=cap;
     }
     m2_browser_entry_t *entry=&s_m2_catalog[s_m2_catalog_count++];
-    entry->name=s_m2_chunks[s_m2_chunk_count-1u]+s_m2_chunk_used;
-    memcpy(entry->name,s_m2_fs_job.name,needed);
+    entry->chunk_id=(uint8_t)(s_m2_chunk_count-1u);
+    entry->offset=(uint16_t)s_m2_chunk_used;
+    memcpy(s_m2_chunks[entry->chunk_id]+entry->offset,s_m2_fs_job.name,needed);
     s_m2_chunk_used+=needed;
     s_m2_name_bytes+=needed;
     entry->is_dir=(s_m2_fs_job.attr&AM_DIR_BIT)!=0u;
@@ -443,7 +457,7 @@ static uint8_t m2_dir_next(void)
     if(s_m2_catalog_next>=s_m2_catalog_count)
         return MEDIA_RESULT_M2_EOF;
     const m2_browser_entry_t *entry=&s_m2_catalog[s_m2_catalog_next++];
-    const char *name=entry->name;
+    const char *name=m2_entry_name(entry);
     const size_t n=strlen(name);
     m2_reply_reset();
     m2_reply_byte((uint8_t)(n+1u));
