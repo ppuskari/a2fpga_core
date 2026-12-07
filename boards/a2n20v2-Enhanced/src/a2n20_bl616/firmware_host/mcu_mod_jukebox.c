@@ -59,22 +59,15 @@ static int icmp(const char *a, const char *b)
     return (unsigned char)*a-(unsigned char)*b;
 }
 
-/* The shared FreeRTOS heap_3 wraps libc malloc under a scheduler lock, but
- * the pvPortMalloc failure hook is fatal to USB HID/audio. Bypass only the
- * fatal hook; keep the SAME scheduler serialization for each allocation. */
+/* A2R5: CPU-only names/path storage prefers WRAM, with normal SDK
+ * fallback and no fatal FreeRTOS allocation hook. */
 static void *juke_try_alloc(size_t n)
 {
-    vTaskSuspendAll();
-    void *p=malloc(n);
-    (void)xTaskResumeAll();
-    return p;
+    return heap_diag_catalog_alloc(HEAP_DIAG_JUKE,n);
 }
 static void juke_free(char *p)
 {
-    if(!p)return;
-    vTaskSuspendAll();
-    free(p);
-    (void)xTaskResumeAll();
+    heap_diag_catalog_free(HEAP_DIAG_JUKE,p);
 }
 static char *juke_strdup(const char *s)
 {
@@ -209,6 +202,7 @@ bool mod_jukebox_scan(const char *root,bool recursive)
     if(!s_dirs[tail]) {
         s_last_error=true;
         osd_log("MCU JUKE: LOW HEAP BEFORE DIR OPEN");
+        heap_diag_snapshot("JUKE OOM");
         catalog_heap_probe_log("JUKE OOM");
         return false;
     }

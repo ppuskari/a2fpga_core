@@ -148,20 +148,14 @@ static unsigned s_m2_chunk_count,s_m2_chunk_used,s_m2_chunk_capacity;
 static unsigned s_m2_name_bytes,s_m2_alloc_bytes,s_m2_chunk_fallbacks;
 static unsigned s_m2_catalog_count,s_m2_catalog_next;
 
-/* heap_3 wraps exactly libc malloc/free under vTaskSuspendAll; direct use
- * with the same scheduler lock permits OOM to be a recoverable error. */
+/* A2R5: CPU-only browser names prefer WRAM, with recoverable fallback. */
 static void *m2_try_alloc(size_t n)
 {
-    vTaskSuspendAll();
-    void *result=malloc(n);
-    (void)xTaskResumeAll();
-    return result;
+    return heap_diag_catalog_alloc(HEAP_DIAG_M2,n);
 }
 static void m2_try_free(void *ptr)
 {
-    vTaskSuspendAll();
-    free(ptr);
-    (void)xTaskResumeAll();
+    heap_diag_catalog_free(HEAP_DIAG_M2,ptr);
 }
 static void m2_catalog_clear(void)
 {

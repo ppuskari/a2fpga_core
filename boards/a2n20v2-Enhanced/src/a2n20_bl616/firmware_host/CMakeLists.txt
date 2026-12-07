@@ -75,6 +75,18 @@ sdk_add_compile_definitions(-DFPGA_SD_BURST_READ=${FPGA_SD_BURST_READ})
 sdk_add_compile_definitions(-DFPGA_SPI_SD_BURST_PORTAL_BULK=${FPGA_SPI_SD_BURST_PORTAL_BULK})
 sdk_add_compile_definitions(-DFPGA_SD_BURST_VALIDATE_CRC=${FPGA_SD_BURST_VALIDATE_CRC})
 
+# A2R5: CPU-only catalog storage prefers the already registered WRAM heap.
+# Environment override works with M4.ps1's fresh CMake build.
+set(A2_CATALOG_WRAM_DEFAULT 1)
+if(DEFINED ENV{A2_CATALOG_WRAM})
+    set(A2_CATALOG_WRAM_DEFAULT "$ENV{A2_CATALOG_WRAM}")
+endif()
+set(A2_CATALOG_WRAM ${A2_CATALOG_WRAM_DEFAULT} CACHE STRING "1=WRAM-first catalogs, 0=SDK default order")
+if(NOT A2_CATALOG_WRAM MATCHES "^[01]$")
+    message(FATAL_ERROR "A2_CATALOG_WRAM must be 0 or 1")
+endif()
+sdk_add_compile_definitions(-DA2_CATALOG_WRAM=${A2_CATALOG_WRAM})
+message(STATUS "A2R5 A2_CATALOG_WRAM=${A2_CATALOG_WRAM}")
 sdk_add_compile_definitions(-DHXCMOD_MAXCHANNELS=8)
 
 target_sources(app PRIVATE
