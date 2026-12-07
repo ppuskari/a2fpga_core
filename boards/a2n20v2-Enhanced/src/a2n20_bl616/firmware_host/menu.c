@@ -14,6 +14,7 @@
 
 #include "usbh_xinput.h"
 #include "osd_console.h"
+#include "heap_diag.h"
 #include "settings.h"
 #include "disk.h"
 #include "mcu_mod_audio.h"
@@ -1964,6 +1965,13 @@ static void root_restart_mcu(int id)
     fwupdate_request_restart();   /* disk thread quiesces USB and jumps */
 }
 
+static void root_heap_diag(int id)
+{
+    (void)id;
+    heap_diag_snapshot("MANUAL");
+    heap_diag_stack_report();
+}
+
 static void root_reset_defaults(int id)
 {
     (void)id;
@@ -1985,7 +1993,9 @@ static void root_build(void)
         m->id = i;
     }
     mi_add(MI_INFO, "", "");
-    menu_item_t *m = mi_add(MI_ACTION, "RESTART MCU", "");
+    menu_item_t *m = mi_add(MI_ACTION, "MCU MEMORY SNAPSHOT", "");
+    m->action = root_heap_diag;
+    m = mi_add(MI_ACTION, "RESTART MCU", "");
     m->action = root_restart_mcu;
     m = mi_add(MI_ACTION, "RESET SETTINGS TO DEFAULTS", "");
     m->action = root_reset_defaults;

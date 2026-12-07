@@ -29,6 +29,7 @@
 
 #include "disk.h"
 #include "osd_console.h"
+#include "heap_diag.h"
 #include "ftpd.h"
 #include "lwip_alloc_guard.h"
 
@@ -564,11 +565,15 @@ static void session_thread(void *arg)
         lwip_setsockopt(fs->ctl,IPPROTO_TCP,TCP_KEEPCNT,&cnt,sizeof(cnt));
         osd_log("FTP: WORKER READY - SENDING 220");
         s_phase="FTP: CONTROL";
+        heap_diag_ftp(true);
+        heap_diag_snapshot("FTP OPEN");
         session(fs);
         s_phase="FTP: SESSION CLEANUP";
         pasv_close(fs);
         lwip_close(fs->ctl);
         fs->ctl=-1;
+        heap_diag_ftp(false);
+        heap_diag_snapshot("FTP CLOSE");
         __atomic_store_n(&fs->in_use,false,__ATOMIC_RELEASE);
         s_phase="FTP: IDLE";
         osd_log("FTP: CLIENT DISCONNECTED");

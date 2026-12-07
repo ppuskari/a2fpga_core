@@ -111,6 +111,7 @@ target_sources(app PRIVATE
     ftpd.c
     lwip_alloc_guard.c
     boot_timeline.c
+    heap_diag.c
     ../firmware/gcr_dsk.c
     ../firmware/fpga_spi.c
     ../firmware/fpga_screen.c

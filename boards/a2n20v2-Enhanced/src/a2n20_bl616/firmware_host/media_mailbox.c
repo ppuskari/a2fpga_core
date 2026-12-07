@@ -19,6 +19,7 @@
 #include "task.h"
 #include "fpga_spi.h"
 #include "osd_console.h"
+#include "heap_diag.h"
 #include "mcu_mod_audio.h"
 #include "mcu_mod_now_playing.h"
 #include "disk.h"
@@ -164,6 +165,7 @@ static void m2_try_free(void *ptr)
 }
 static void m2_catalog_clear(void)
 {
+    const bool had_catalog=s_m2_chunk_count!=0u;
     for(unsigned i=0;i<s_m2_chunk_count;i++) {
         m2_try_free(s_m2_chunks[i]);
         s_m2_chunks[i]=NULL;
@@ -175,6 +177,8 @@ static void m2_catalog_clear(void)
     s_m2_catalog_count=0u;
     s_m2_catalog_next=0u;
     s_m2_directory_open=false;
+    heap_diag_catalog(HEAP_DIAG_M2,0u);
+    if(had_catalog)heap_diag_snapshot("M2 CLEAR");
 }
 static int m2_name_icmp(const char *a,const char *b)
 {
@@ -283,6 +287,7 @@ static void m2_scan_finalize(void)
         qsort(s_m2_catalog,s_m2_catalog_count,
               sizeof(s_m2_catalog[0]),m2_catalog_cmp);
     s_m2_directory_open=true;
+    heap_diag_snapshot("M2 READY");
     osd_log("M2 FAT DIR: /%s visible=%u raw=%u skip=%u long=%u",
             s_m2_scan_path,s_m2_catalog_count,s_m2_scan_raw,
             s_m2_scan_filtered,s_m2_scan_long);
@@ -336,6 +341,7 @@ static void m2_scan_consume_entry(void)
             osd_log("M2 CAT LOW HEAP: entries=%u chunks=%u need=%u alloc=%uB",
                     s_m2_catalog_count,s_m2_chunk_count,
                     needed,s_m2_alloc_bytes);
+            heap_diag_snapshot("M2 OOM");
             catalog_heap_probe_log("M2 OOM");
             s_m2_scan_failed=true;
             s_m2_scan_finishing=true;
@@ -346,6 +352,7 @@ static void m2_scan_consume_entry(void)
         s_m2_chunk_used=0u;
         s_m2_chunk_capacity=cap;
         s_m2_alloc_bytes+=cap;
+        heap_diag_catalog(HEAP_DIAG_M2,s_m2_alloc_bytes);
     }
     m2_browser_entry_t *entry=&s_m2_catalog[s_m2_catalog_count++];
     entry->chunk_id=(uint8_t)(s_m2_chunk_count-1u);

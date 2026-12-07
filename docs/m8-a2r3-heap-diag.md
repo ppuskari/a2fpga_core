@@ -1,0 +1,13 @@
+# M8 A2R3 — instrumentation only
+
+Parent 581d278097bbea228f21e1658b064ab2ca1fa12c: user reports 11/11 regression passes, concurrent 8CH MOD, hybrid Ensoniq Mockingboard, heavy FTP/20,000-file library. Separate picker-heap branch is a sibling, not this validated 8-KiB cache firmware. M10 Pi A1 also predates heap recovery; do not flash it as a replacement.
+
+## Changes
+- Lifecycle snapshots after disk boot, picker completion, jukebox begin/ready/clear/failure, M2 ready/clear/OOM, FTP session open/close. No new task, probe, or change to MOD render loop, caches, network buffers, settings, FPGA, or task stack sizes. Existing failure-only allocation probe retained.
+- Root menu MCU MEMORY SNAPSHOT emits current catalog payload/peak and stack high-water (bytes) for named permanent tasks; Y returns to console. Stack scans occur only at explicit manual request or current-task lifecycle snapshot. No periodic telemetry. FTP is a 0/1 active worker marker, not socket byte accounting; libc stats include allocations only if same allocator.
+- LIBC ARENA/USED/FREE are mallinfo committed arena values; SAMPLED MINFREE/MAXUSED are extrema at observation events since boot, not true allocator lifetime minima and not remaining linker heap. Largest contiguous block is unavailable; existing failure probe is only a lower bound. No fake total or largest. Compare linker map and actual SDK malloc implementation before treating stats as capacity; if mallinfo is unsupported set A2_HEAP_USE_MALLINFO=0 in heap_diag.c and rebuild, preserving catalog/stack counters.
+- FREE in existing MOD log is PCM FIFO free frames, from status bytes 6/7, not memory. STOP deliberately retains playlist for NEXT/PREV; selecting single MOD or changing folder clears it.
+- Source reviewed only; cross compilation, link map, allocator validity, stack/API availability, and physical performance not yet verified. mallinfo may traverse free list under scheduler lock; manual stack scans can delay real-time work briefly. Check UDR and compare same workload before adopting.
+
+## Build
+Clone branch petar/m8-split-slots-a2r3-heap-diag and use M4.ps1 Build -DevRoot C:\\AppleIIgsDev_02 -Jobs 4. MCU Stage2 only; keep proven FPGA and recovery image. Use verified programming workflow, not disabled M4 Flash action. Capture serial/Telnet console and generated map/ELF. Compare BSS/data/linker heap region and code size against A2R2. Collect manual snapshots at idle, 500-track JUKE, A2MEDIA browse, active FTP transfer, hybrid/8CH, then FTP disconnect and select single MOD. Compare equivalent states and verify UDR=0. Do not combine M10 before qualification.

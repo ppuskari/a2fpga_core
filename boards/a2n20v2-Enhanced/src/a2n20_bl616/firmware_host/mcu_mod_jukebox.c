@@ -11,6 +11,7 @@
 #include "mod_filename.h"
 #include "disk.h"
 #include "osd_console.h"
+#include "heap_diag.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "catalog_heap_probe.h"
@@ -82,6 +83,7 @@ static char *juke_strdup(const char *s)
     if(p) {
         memcpy(p,s,n);
         s_dir_alloc_bytes+=(unsigned)n;
+        heap_diag_catalog(HEAP_DIAG_JUKE,s_track_alloc_bytes+s_dir_alloc_bytes);
     }
     return p;
 }
@@ -134,6 +136,7 @@ static bool juke_track_store(const char *name,unsigned dir_id)
         s_track_chunk_capacity=capacity;
         s_track_chunk_used=0u;
         s_track_alloc_bytes+=capacity;
+        heap_diag_catalog(HEAP_DIAG_JUKE,s_track_alloc_bytes+s_dir_alloc_bytes);
     }
     juke_track_t *t=&s_tracks[s_count];
     t->chunk_id=(uint8_t)(s_track_chunk_count-1u);
@@ -153,6 +156,7 @@ static bool safe_dir(const char *path)
 }
 void mod_jukebox_clear(void)
 {
+    const bool had_catalog=s_track_chunk_count!=0u || s_dir_count!=0u;
     for(unsigned i=0;i<s_track_chunk_count;i++) {
         juke_free(s_track_chunks[i]);
         s_track_chunks[i]=NULL;
@@ -167,6 +171,8 @@ void mod_jukebox_clear(void)
     s_count=0u;
     s_truncated=s_last_error=s_chunk_limit_error=false;
     s_path_scratch[0]=0;
+    heap_diag_catalog(HEAP_DIAG_JUKE,0u);
+    if(had_catalog)heap_diag_snapshot("JUKE CLEAR");
 }
 unsigned mod_jukebox_count(void){return s_count;}
 const char *mod_jukebox_track(unsigned index)
@@ -198,6 +204,7 @@ bool mod_jukebox_scan(const char *root,bool recursive)
         return false;
     }
     mod_jukebox_clear();
+    heap_diag_snapshot("JUKE BEGIN");
     s_dirs[tail]=juke_strdup(root);
     if(!s_dirs[tail]) {
         s_last_error=true;
@@ -288,6 +295,7 @@ bool mod_jukebox_scan(const char *root,bool recursive)
         osd_log("MCU JUKE: FAIL MEM=%uB NAMES=%uB DIRBYTES=%uB FALLBACK=%u",
                 s_track_alloc_bytes,s_name_bytes,s_dir_alloc_bytes,
                 s_chunk_fallbacks);
+        heap_diag_snapshot("JUKE FAIL");
         catalog_heap_probe_log("JUKE FAIL");
         mod_jukebox_clear();
         catalog_heap_probe_log("JUKE CLEAR");
@@ -303,5 +311,6 @@ bool mod_jukebox_scan(const char *root,bool recursive)
             s_dir_count,s_dir_alloc_bytes,s_chunk_fallbacks);
     osd_log("MCU JUKE: SEEN %u NONMOD %u DIR %u PATHLONG %u",
             entries,nonmod,dir_entries,longpath);
+    heap_diag_snapshot("JUKE READY");
     return s_count!=0;
 }

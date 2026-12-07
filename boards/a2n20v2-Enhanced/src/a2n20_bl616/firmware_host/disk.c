@@ -20,7 +20,8 @@
 #include "mod_filename.h"
 #include "diskio_host.h"   /* SD/USB backend selection */
 #include "usb_osal.h"      /* usb_osal_msleep */
-#include "osd_console.h"   /* shared boot/status console */
+#include "osd_console.h"
+#include "heap_diag.h"   /* shared boot/status console */
 #include "bflb_mtimer.h"   /* bflb_mtimer_get_time_us — load-latency timing */
 #include "gcr_dsk.h"       /* on-the-fly .dsk/.do <-> 6-and-2 GCR nibble codec */
 #include "settings.h"      /* persisted image overrides + boot preference */
@@ -1120,6 +1121,7 @@ void disk_poll(void)
                 (unsigned long)((sort_end_us-readdir_end_us)/1000u));
         g_list_req=false;
         g_list_done=true;
+        heap_diag_snapshot("PICK READY");
     }
 
     for (int v = 0; v < NDRV; v++)

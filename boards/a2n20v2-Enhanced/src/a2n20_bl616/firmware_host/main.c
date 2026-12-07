@@ -51,7 +51,8 @@
 bool g_slots_applied_early = false;
 #include "diskio_host.h"    /* SD/USB FatFS backend (g_msc_class) */
 #include "usbh_msc.h"       /* USB Mass Storage host class */
-#include "osd_console.h"    /* shared boot/status console */
+#include "osd_console.h"
+#include "heap_diag.h"    /* shared boot/status console */
 #include "settings.h"       /* persisted preferences (flash) */
 #include "menu.h"
 #include "fwupdate.h"
@@ -1021,6 +1022,7 @@ static void disk_thread(void *arg)
 {
     (void)arg;
     disk_init();
+    heap_diag_snapshot("BOOT DISK READY");
     for (;;) {
         disk_poll();
         vTaskDelay(pdMS_TO_TICKS(2));
