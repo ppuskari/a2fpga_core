@@ -2,6 +2,13 @@
 #include "fpga_spi.h"
 #include <stdint.h>
 #include <string.h>
+#ifdef A2_SMM_ENABLED
+#include "sdram_manager.h"
+static smm_region_t s_region;
+static uint32_t s_base;
+#else
+#define s_base MOD_SDRAM_BASE
+#endif
 
 /* J2R9B: 8-KiB SRAM per voice, four independently cached 2-KiB windows.
  * The LRU metadata adds only a few bytes per window, with all payload in
@@ -35,18 +42,35 @@ void mod_store_invalidate(void)
 bool mod_store_begin(const uint32_t lengths[31])
 {
     uint32_t cursor=0;
-    mod_store_invalidate();
+    mod_store_release();
     s_faults=s_misses=s_read_bytes=0;
     s_size=0;
     if(!lengths)return false;
     for(unsigned i=0;i<31;i++){
-        s_sample_token[i]=MOD_SDRAM_BASE+cursor;
         s_sample_length[i]=lengths[i];
         if(lengths[i]>MOD_SDRAM_CAPACITY-cursor)return false;
         cursor+=lengths[i];
     }
+#ifdef A2_SMM_ENABLED
+    /* Reserve a minimum 4-byte token even for silent modules; HxCMOD
+     * requires a nonzero external capacity and base. Page alignment
+     * ensures cache-window reads never cross another owner's region. */
+    if(!smm_alloc(SMM_MOD_SAMPLE,cursor?cursor:4u,MOD_STORE_FETCH_BYTES,&s_region))return false;
+    s_base=s_region.base;
+#endif
+    uint32_t offset=0;
+    for(unsigned i=0;i<31;i++){s_sample_token[i]=s_base+offset;offset+=lengths[i];}
     s_size=cursor;
     return true;
+}
+uint32_t mod_store_base(void){return s_base;}
+uint32_t mod_store_capacity(void){return s_size?s_size:4u;}
+void mod_store_release(void){
+    mod_store_invalidate();s_size=0;
+#ifdef A2_SMM_ENABLED
+    if(s_region.handle)smm_free(SMM_MOD_SAMPLE,s_region.handle);
+    memset(&s_region,0,sizeof s_region);s_base=0;
+#endif
 }
 uint32_t mod_store_size(void){return s_size;}
 uint32_t mod_store_faults(void){return s_faults;}
@@ -56,7 +80,7 @@ bool mod_store_stage(uint32_t offset,const uint8_t *data,uint16_t len)
 {
     if(!data || len==0 || offset>s_size || len>s_size-offset)
         return false;
-    fpga_spi_xfer_write(FPGA_SPACE_SDRAM,MOD_SDRAM_BASE+offset,data,len);
+    fpga_spi_xfer_write(FPGA_SPACE_SDRAM,s_base+offset,data,len);
     /* The audio task never stages and renders simultaneously. */
     return true;
 }
@@ -65,7 +89,7 @@ bool mod_store_verify(uint32_t offset,const uint8_t *expected,uint16_t len)
     uint8_t got[32];
     if(!expected || len==0 || len>sizeof(got) || offset>s_size ||
        len>s_size-offset)return false;
-    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,MOD_SDRAM_BASE+offset,got,len);
+    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,s_base+offset,got,len);
     return memcmp(got,expected,len)==0;
 }
 static bool resolve(sample_cache_t *c,uintptr_t token,uint32_t index,
@@ -87,8 +111,8 @@ static bool resolve(sample_cache_t *c,uintptr_t token,uint32_t index,
         if(!c->sample_valid)++s_faults;
         return false;
     }
-    if(token<MOD_SDRAM_BASE || token-MOD_SDRAM_BASE>s_size ||
-       index>s_size-(uint32_t)(token-MOD_SDRAM_BASE)) {
+    if(token<s_base || token-s_base>s_size ||
+       index>=s_size-(uint32_t)(token-s_base)) {
         ++s_faults;
         return false;
     }
@@ -134,8 +158,8 @@ mchar mod_store_read(void *unused,const mchar *virtual_base,
                 }
             }
         }
-        const uint32_t pageoff=page-MOD_SDRAM_BASE;
-        if(page<MOD_SDRAM_BASE || pageoff>=s_size){++s_faults;return 0;}
+        const uint32_t pageoff=page-s_base;
+        if(page<s_base || pageoff>=s_size){++s_faults;return 0;}
         const uint16_t len=(uint16_t)((s_size-pageoff)<MOD_STORE_FETCH_BYTES ?
                                       (s_size-pageoff) : MOD_STORE_FETCH_BYTES);
         hit=&c->window[victim];

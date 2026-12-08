@@ -37,4 +37,5 @@ uint32_t mod_patterns_evictions(void);
 uint32_t mod_patterns_read_bytes(void);
 uint32_t mod_patterns_faults(void);
 void mod_patterns_invalidate(void);
+void mod_patterns_release(void);
 #endif

@@ -42,6 +42,11 @@ message(STATUS "A2R7 NET PROFILE=${A2_NET_PROFILE} HEAP=${A2_NET_HEAP} PBUF=${A2
 # Multi-threaded SPI access (overlay writers + W5100 bridge task) -> enable the
 # FreeRTOS mutex in the shared fpga_spi.c. The device build omits this (no FreeRTOS).
 sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE)
+# Experimental SMM2 firmware only. Old host regressions retain legacy fixed addresses.
+set(A2_SMM_ENABLED 1 CACHE STRING "1=shared SDRAM manager, 0=legacy fixed MOD banks")
+if(A2_SMM_ENABLED)
+    sdk_add_compile_definitions(-DA2_SMM_ENABLED -DSMM_FREERTOS)
+endif()
 # J2R9 MCU-only MOD SPI acceleration; no FPGA bitstream changes.
 # Change to 0 in a separate local source checkout for known-good bytewise A/B.
 # Do NOT enable this for the non-host/device-mode build.
@@ -131,6 +136,7 @@ target_sources(app PRIVATE
     mcu_mod_now_playing.c
     mcu_mod_jukebox.c
     mcu_mod_format.c
+    sdram_manager.c
     mcu_mod_sample_store.c
     mcu_mod_pattern_store.c
     media_mailbox.c

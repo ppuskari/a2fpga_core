@@ -5,6 +5,9 @@
  * Full pool walks (largest free block) are explicit manual requests only.
  */
 #include "heap_diag.h"
+#ifdef A2_SMM_ENABLED
+#include "sdram_manager.h"
+#endif
 #include "FreeRTOS.h"
 #include "task.h"
 #include "osd_console.h"
@@ -177,6 +180,16 @@ void heap_diag_stack_report(void)
     osd_log("MAP WIFI BSS=%lu",(unsigned long)((uintptr_t)&__wifi_bss_end__-(uintptr_t)&__wifi_bss_start__));
     for(unsigned i=1;i<CONFIG_MM_HEAP_COUNT;++i)heap_diag_pool(i,true,true);
     catalog_report();
+#ifdef A2_SMM_ENABLED
+    smm_stats_t stat;
+    smm_region_t regions[SMM_SLOTS];
+    smm_snapshot(&stat,regions);
+    osd_log("SMM T=%lu U=%lu F=%lu",(unsigned long)stat.total,(unsigned long)stat.used,(unsigned long)stat.free_bytes);
+    osd_log("SMM MAX=%lu PEAK=%lu",(unsigned long)stat.largest,(unsigned long)stat.peak);
+    osd_log("SMM N=%u FAIL=%lu",stat.count,(unsigned long)stat.failures);
+    for(unsigned i=0;i<SMM_SLOTS;i++)if(regions[i].handle)
+        osd_log("SMM O=%u %06lX +%lu",regions[i].owner,(unsigned long)regions[i].base,(unsigned long)regions[i].size);
+#endif
     static const char *const names[]={"xinput","w5100","disk","modpcm","media","ssi263","ftpd","ftps"};
     for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);++i){
         vTaskSuspendAll();

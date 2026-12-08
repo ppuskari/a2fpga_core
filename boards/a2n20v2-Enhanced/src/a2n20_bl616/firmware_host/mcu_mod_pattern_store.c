@@ -9,6 +9,13 @@
 #include "mcu_mod_pattern_store.h"
 #include "fpga_spi.h"
 #include <string.h>
+#ifdef A2_SMM_ENABLED
+#include "sdram_manager.h"
+static smm_region_t s_region;
+static uint32_t s_base;
+#else
+#define s_base MOD_PATTERN_SDRAM_BASE
+#endif
 
 _Static_assert(sizeof(note)==4u, "MOD pattern events must be four bytes");
 _Static_assert(MOD_PATTERN_CACHE_PAGES>=2u &&
@@ -37,7 +44,7 @@ void mod_patterns_invalidate(void)
 }
 bool mod_patterns_begin(unsigned channels,unsigned pattern_count)
 {
-    mod_patterns_invalidate();
+    mod_patterns_release();
     s_total=s_fills=s_hits=s_reads=s_faults=s_evictions=0u;
     s_channels=s_count=0u;
     if(channels<1u || channels>8u ||
@@ -46,10 +53,21 @@ bool mod_patterns_begin(unsigned channels,unsigned pattern_count)
     const uint32_t total=(uint32_t)pattern_count*256u*channels;
     if(total>MOD_PATTERN_SDRAM_CAPACITY)
         return false;
+#ifdef A2_SMM_ENABLED
+    if(!smm_alloc(SMM_MOD_PATTERN,total,1024u,&s_region))return false;
+    s_base=s_region.base;
+#endif
     s_total=total;
     s_channels=channels;
     s_count=pattern_count;
     return true;
+}
+void mod_patterns_release(void){
+    mod_patterns_invalidate();s_total=0;s_channels=s_count=0;
+#ifdef A2_SMM_ENABLED
+    if(s_region.handle)smm_free(SMM_MOD_PATTERN,s_region.handle);
+    memset(&s_region,0,sizeof s_region);s_base=0;
+#endif
 }
 uint32_t mod_patterns_bytes(void) { return s_total; }
 uint32_t mod_patterns_fetch_count(void) { return s_fills; }
@@ -62,7 +80,7 @@ bool mod_patterns_stage(uint32_t offset,const uint8_t *data,uint16_t length)
     if(!data || !length || offset>s_total || length>s_total-offset)
         return false;
     fpga_spi_xfer_write(FPGA_SPACE_SDRAM,
-                        MOD_PATTERN_SDRAM_BASE+offset,data,length);
+                        s_base+offset,data,length);
     return true;
 }
 bool mod_patterns_verify(uint32_t offset,const uint8_t *expected,
@@ -73,7 +91,7 @@ bool mod_patterns_verify(uint32_t offset,const uint8_t *expected,
        offset>s_total || length>s_total-offset)
         return false;
     fpga_spi_xfer_read(FPGA_SPACE_SDRAM,
-                       MOD_PATTERN_SDRAM_BASE+offset,got,length);
+                       s_base+offset,got,length);
     return memcmp(got,expected,length)==0;
 }
 static bool overlaps(const pattern_slot_t *slot,unsigned start,unsigned pages)
@@ -149,7 +167,7 @@ note *mod_patterns_get(void *opaque,unsigned pattern,unsigned channels)
     }
     note *dst=s_cache+best_start*
                      (MOD_PATTERN_CACHE_PAGE_BYTES/sizeof(note));
-    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,MOD_PATTERN_SDRAM_BASE+offset,
+    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,s_base+offset,
                        (uint8_t *)dst,(uint16_t)length);
     s_slot[meta].pattern=pattern;
     s_slot[meta].start_page=best_start;

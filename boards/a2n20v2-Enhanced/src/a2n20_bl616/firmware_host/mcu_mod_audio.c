@@ -250,8 +250,8 @@ static void player_release(void)
     pcm_control(PCM_CTRL_ENABLE,0);
     pcm_control(PCM_CTRL_RESET,0xA5u);
     hxcmod_unload(&s_ctx);
-    mod_patterns_invalidate();
-    mod_store_invalidate();
+    mod_patterns_release();
+    mod_store_release();
 }
 /* J2R6: stage every pattern in a separate 256-KiB FPGA SDRAM bank;
  * the 2-KiB MCU active-pattern cache replaces the old 99+KiB heap
@@ -291,7 +291,7 @@ static bool player_load(const char *path)
     if(!mod_store_begin(fmt.lengths) ||
        !mod_patterns_begin(fmt.channels,fmt.pattern_count) ||
        fmt.pattern_bytes!=mod_patterns_bytes()) {
-        osd_log("MOD: FPGA PAT/SAMPLE CAPACITY ERROR");
+        osd_log("MOD: SHARED SDRAM ALLOCATION FAILED");
         goto finish;
     }
 
@@ -373,7 +373,7 @@ static bool player_load(const char *path)
     }
     if(!hxcmod_init(&s_ctx) ||
        !hxcmod_setcfg(&s_ctx,PCM_HZ,100,1))goto finish;
-    hxcmod_external_samples(&s_ctx,MOD_SDRAM_BASE,MOD_SDRAM_CAPACITY,
+    hxcmod_external_samples(&s_ctx,mod_store_base(),mod_store_capacity(),
                             NULL,mod_store_read,mod_store_write);
     hxcmod_external_patterns(&s_ctx,fmt.pattern_bytes,
                              NULL,mod_patterns_get);
@@ -428,8 +428,8 @@ finish:
     }
     if(!ok) {
         hxcmod_unload(&s_ctx);
-        mod_patterns_invalidate();
-        mod_store_invalidate();
+        mod_patterns_release();
+        mod_store_release();
     }
     return ok;
 }
