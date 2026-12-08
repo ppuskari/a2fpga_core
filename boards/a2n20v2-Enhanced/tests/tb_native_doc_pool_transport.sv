@@ -12,7 +12,8 @@ begin
 @(negedge clk);push_read=0;push_write=0;byte_addr=0;byte_data=0;
 wait(port_rd||port_wr);
 #1;if(port_addr!=={1'b0,a[21:2]}||port_be!==(4'b1<<a[1:0])||port_rd!==rd||(!rd&&port_data!=={4{v}}))$fatal(1,"address/lane payload");
-@(negedge clk);port_ready=1;@(negedge clk);port_ready=0;wait(!busy);
+// A memory completion follows the ISSUE edge, while FIFO waits for ACK.
+repeat(2) @(negedge clk);port_ready=1;@(negedge clk);port_ready=0;wait(!busy);
 if(rd && read_data!==(8'h11*(a[1:0]+1)))$fatal(1,"read lane");
 end endtask
 initial begin
