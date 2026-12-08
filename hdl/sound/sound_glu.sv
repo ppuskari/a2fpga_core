@@ -134,7 +134,8 @@ output [7:0] debug_128k_status_o,
     mem_port_if.client glu_mem_if,
     mem_port_if.client doc_mem_if,
 
-    output [7:0] glu_wq_drops_o   // sound-RAM write-queue overflow drops (diagnostics)
+    output [7:0] glu_wq_drops_o,
+    output wire native_transport_busy_o
     
 );
 
@@ -143,6 +144,13 @@ output [7:0] debug_128k_status_o,
     reg [7:0] sound_ptr_lo_r;       // Sound Pointer Lo Register
     reg [7:0] sound_ptr_hi_r;       // Sound Pointer Hi Register
 
+    wire slot_direct_w = MB_DOC_MODE && !USE_BSRAM && !a2bus_if.sw_gs;
+    wire [7:0] native_status_w, native_read_w, native_drops_w;
+    wire [15:0] native_done_w;
+    wire native_queue_busy_w;
+    reg native_read_req_r, native_clear_r;
+    reg [16:0] native_byte_addr_r;
+    assign native_transport_busy_o = native_queue_busy_w;
     localparam [15:0] SOUND_CONTROL_ADDR = 16'hC03C;
     localparam [15:0] SOUND_DATA_ADDR = 16'hC03D;
     localparam [15:0] SOUND_PTR_LO_ADDR = 16'hC03E;
@@ -255,7 +263,13 @@ assign debug_sound_control_o =
          a2bus_if.addr[3:0] == 4'h6 ? 8'h43 :   // 'C'
          a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
          a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
-         a2bus_if.addr[3:0] == 4'h9 ? debug_128k_status_o : 8'h00) :
+         a2bus_if.addr[3:0] == 4'h9 ? debug_128k_status_o :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hD ? 8'hD1 :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hE ? native_done_w[7:0] :
+         slot_direct_w && a2bus_if.addr[3:0] == 4'hF ? native_done_w[15:8] : 8'h00) :
         glu_reg_data_w;
 
     // write only for a2fpga, will need to implement reads at alternate address
@@ -300,6 +314,11 @@ assign debug_128k_status_o =
     // GLU mem_if driven to DDR3 when USE_BSRAM=0, idle when USE_BSRAM=1
     generate
         if (USE_BSRAM) begin : gen_glu_idle
+            assign native_queue_busy_w=1'b0;
+            assign native_status_w=8'h00;
+            assign native_read_w=8'h00;
+            assign native_drops_w=8'h00;
+            assign native_done_w=16'h0000;
             assign glu_wq_drops_o = 8'd0;
             assign glu_mem_if.rd = '0;
             assign glu_mem_if.wr = '0;
@@ -307,23 +326,42 @@ assign debug_128k_status_o =
             assign glu_mem_if.data = '0;
             assign glu_mem_if.byte_en = '0;
             assign glu_mem_if.burst = 1'b0;
-        end else if (MB_DOC_MODE) begin : gen_glu_m3_compat
-            // M4-P1C: retain M3 transport until ownership-safe queue integration.
-            assign glu_wq_drops_o = 8'd0;
-            assign glu_mem_if.rd = '0;
-            // The IIgs-native GLU and the Mockingboard sample loader
-            // remain exactly as their original exclusive personalities.
-            // The MCU MOD player NEVER owns DOC SDRAM or registers.
-            assign glu_mem_if.addr = mb_owner_w ? mb_ram_addr_i : glu_mem_addr_r;
-            assign glu_mem_if.wr = mb_owner_w ? mb_ram_wr_i : glu_mem_wr_r;
-            assign glu_mem_if.byte_en = mb_owner_w ?
-                mb_ram_byte_en_i : glu_mem_byte_en_r;
-            assign glu_mem_if.data = mb_owner_w ?
-                mb_ram_data_i :
-                {a2bus_if.data, a2bus_if.data,
-                 a2bus_if.data, a2bus_if.data};
+        end else if (MB_DOC_MODE) begin : gen_glu_direct
+            wire q_wr,q_rd;
+            wire [20:0] q_addr;
+            wire [31:0] q_data;
+            wire [3:0] q_be;
+            native_doc_transport transport (
+                .clk(a2bus_if.clk_logic), .rst_n(a2bus_if.system_reset_n),
+                .push_write(slot_direct_w && native_owner_w && glu_mem_wr_r),
+                .push_read(slot_direct_w && native_owner_w && native_read_req_r),
+                .clear(native_clear_r),
+                .byte_addr(native_byte_addr_r), .byte_data(sound_data_r),
+                .busy(native_queue_busy_w), .status(native_status_w),
+                .read_data(native_read_w), .drops(native_drops_w),
+                .completed(native_done_w),
+                .port_available(!mb_owner_w && glu_mem_if.available),
+                .port_ready(!mb_owner_w && glu_mem_if.ready),
+                .port_q(glu_mem_if.q), .port_wr(q_wr), .port_rd(q_rd),
+                .port_addr(q_addr), .port_data(q_data), .port_be(q_be)
+            );
+            assign glu_wq_drops_o = native_drops_w;
+            assign glu_mem_if.addr = mb_owner_w ? mb_ram_addr_i :
+                                      slot_direct_w ? q_addr : glu_mem_addr_r;
+            assign glu_mem_if.wr = mb_owner_w ? mb_ram_wr_i :
+                                    slot_direct_w ? q_wr : glu_mem_wr_r;
+            assign glu_mem_if.rd = !mb_owner_w && slot_direct_w && q_rd;
+            assign glu_mem_if.byte_en = mb_owner_w ? mb_ram_byte_en_i :
+                                         slot_direct_w ? q_be : glu_mem_byte_en_r;
+            assign glu_mem_if.data = mb_owner_w ? mb_ram_data_i :
+                slot_direct_w ? q_data : {4{a2bus_if.data}};
             assign glu_mem_if.burst = 1'b0;
         end else begin : gen_glu_ddr3
+            assign native_queue_busy_w=1'b0;
+            assign native_status_w=8'h00;
+            assign native_read_w=8'h00;
+            assign native_drops_w=8'h00;
+            assign native_done_w=16'h0000;
             // Sound-RAM uploads arrive as back-to-back 1 MHz bus writes
             // (auto-increment data register). The controller port serves one
             // request at a time, and re-pulsing while a request is still
@@ -395,6 +433,9 @@ assign debug_128k_status_o =
     always_ff @(posedge a2bus_if.clk_logic) begin
         if (!a2bus_if.system_reset_n) begin
             glu_mem_wr_r <= 1'b0;
+            native_read_req_r <= 1'b0;
+            native_clear_r <= 1'b0;
+            native_byte_addr_r <= 17'h0;
             glu_mem_addr_r <= 21'h0;
             glu_mem_byte_en_r <= 4'b1111;
             doc_wr_r <= 1'b0;
@@ -409,10 +450,17 @@ assign debug_128k_status_o =
             sound_ptr_hi_r <= 8'h00;
         end else begin
             glu_mem_wr_r <= 1'b0;
+            native_read_req_r <= 1'b0;
+            native_clear_r <= 1'b0;
             doc_wr_r <= 1'b0;
             doc_rd_r <= 1'b0;
 
-            if (ENABLE && glu_sel_w &&
+            if (ENABLE && slot_direct_w && native_owner_w && native_slot_sel_i &&
+                a2bus_if.addr[3:0] == 4'hA && a2bus_if.data_in_strobe && !a2bus_if.rw_n) begin
+                native_byte_addr_r <= {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
+                native_read_req_r <= a2bus_if.data[0];
+                native_clear_r <= a2bus_if.data[1] && !a2bus_if.data[0];
+            end else if (ENABLE && glu_sel_w &&
                 a2bus_if.data_in_strobe &&
                 !a2bus_if.rw_n) begin
                 case (a2bus_if.addr[1:0])
@@ -428,6 +476,7 @@ assign debug_128k_status_o =
                             // Native-compatible while locked: bit 4 is
                             // ignored and every upload targets bank 0.
                             glu_mem_wr_r <= 1'b1;
+                            native_byte_addr_r <= {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
                             sound_128k_key_state_r <= 3'd0;
 
                             if (sound_ram_bank_w)
@@ -841,7 +890,8 @@ assign debug_internal_ctrl_data_o =
     wire doc_host_wr_w = mb_owner_w ? mb_doc_wr_i : doc_wr_r;
     wire doc_host_rd_w = !mb_owner_w && doc_rd_r;
     wire [7:0] doc_host_addr_w = mb_owner_w ? mb_doc_addr_i : doc_addr_r;
-    wire [7:0] doc_host_data_w = mb_owner_w ? mb_doc_data_i : a2bus_if.data;
+    wire [7:0] doc_host_data_w = mb_owner_w ? mb_doc_data_i :
+        slot_direct_w ? sound_data_r : a2bus_if.data;
 
     wire [1:0] doc_mb_run_w;
     assign debug_mb_run_o = mb_owner_w ? doc_mb_run_w : 2'b00;
@@ -987,4 +1037,76 @@ end
     //assign audio_l_o = channel_w[1] >>> (4'd15 - volume_w);
     //assign audio_r_o = channel_w[2] >>> (4'd15 - volume_w);
 
+endmodule
+
+
+// Eight-operation FIFO, including active head. One issue edge per job.
+module native_doc_transport (
+    input wire clk,rst_n,push_write,push_read,clear,
+    input wire [16:0] byte_addr,
+    input wire [7:0] byte_data,
+    output wire busy,
+    output wire [7:0] status,
+    output reg [7:0] read_data,drops,
+    output reg [15:0] completed,
+    input wire port_available,port_ready,
+    input wire [31:0] port_q,
+    output wire port_wr,port_rd,
+    output wire [20:0] port_addr,
+    output wire [31:0] port_data,
+    output wire [3:0] port_be
+);
+    reg [25:0] fifo[0:7];
+    reg [2:0] wp,rp;
+    reg [3:0] count;
+    localparam IDLE=2'd0, ISSUE=2'd1, WAIT_ACK=2'd2;
+    reg [1:0] state;
+    reg read_valid;
+    wire request=push_write||push_read;
+    wire retire=(state==WAIT_ACK)&&port_ready;
+    wire full=(count==8);
+    wire accept=request&&(!full||retire);
+    wire [25:0] head=fifo[rp];
+    assign busy=(count!=0)||request;
+    assign status={busy,full,(drops!=0),read_valid,count};
+    assign port_wr=(state==ISSUE)&&!head[25];
+    assign port_rd=(state==ISSUE)&&head[25];
+    assign port_addr={6'b0,head[24:10]};
+    assign port_be=4'b0001<<head[9:8];
+    assign port_data={4{head[7:0]}};
+    always @(posedge clk) begin
+        if(!rst_n) begin
+            wp<=0;rp<=0;count<=0;state<=IDLE;
+            drops<=0;completed<=0;read_data<=0;read_valid<=0;
+        end else begin
+            if(clear&&!busy) begin
+                drops<=0;completed<=0;read_valid<=0;
+            end
+            if(push_read) read_valid<=0;
+            if(request&&!accept&&drops!=8'hff) drops<=drops+1'b1;
+            if(accept) begin
+                fifo[wp]<={push_read,byte_addr,byte_data};
+                wp<=wp+1'b1;
+            end
+            case({accept,retire})
+                2'b10: count<=count+1'b1;
+                2'b01: count<=count-1'b1;
+                default: ;
+            endcase
+            case(state)
+                IDLE: if(count!=0&&port_available&&!port_ready) state<=ISSUE;
+                ISSUE: state<=WAIT_ACK;
+                WAIT_ACK: if(port_ready) begin
+                    if(head[25]) begin
+                        read_data<=port_q[8*head[9:8]+:8];
+                        read_valid<=1;
+                    end
+                    completed<=completed+1'b1;
+                    rp<=rp+1'b1;
+                    state<=IDLE;
+                end
+                default: state<=IDLE;
+            endcase
+        end
+    end
 endmodule

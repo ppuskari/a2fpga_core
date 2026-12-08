@@ -1073,10 +1073,18 @@ module top #(
     // Enhanced keeps the M641 AY->DOC chain; Original and Shared use the
     // real YM2149 PSGs. Native/Shared get CPU Sound GLU register access.
     // Live 0x6F audio selection; Apple II reset is not involved.
-    wire audio_enhanced_w = AUDIO_MODE_MB_DOC && (mcu_audio_mode_w == 2'd0);
-    wire audio_original_w = AUDIO_MODE_MB_DOC && (mcu_audio_mode_w == 2'd1);
-    wire audio_native_w   = AUDIO_MODE_MB_DOC && (mcu_audio_mode_w == 2'd2);
-    wire audio_shared_w   = AUDIO_MODE_MB_DOC && (mcu_audio_mode_w == 2'd3);
+    wire native_transport_busy_w;
+    reg [1:0] active_audio_mode_r;
+    // Drain old owner before selecting new one; no new slot traffic during handoff.
+    always @(posedge clk_logic_w) begin
+        if (!system_reset_n_w) active_audio_mode_r <= 2'd0;
+        else if (!native_transport_busy_w && !mb_ram_wr_w)
+            active_audio_mode_r <= mcu_audio_mode_w;
+    end
+    wire audio_enhanced_w = AUDIO_MODE_MB_DOC && (active_audio_mode_r == 2'd0);
+    wire audio_original_w = AUDIO_MODE_MB_DOC && (active_audio_mode_r == 2'd1);
+    wire audio_native_w   = AUDIO_MODE_MB_DOC && (active_audio_mode_r == 2'd2);
+    wire audio_shared_w   = AUDIO_MODE_MB_DOC && (active_audio_mode_r == 2'd3);
     wire audio_native_doc_w = audio_native_w || audio_shared_w;
     wire audio_mb_enabled_w = !audio_native_w;
     wire audio_ay_enabled_w = audio_original_w || audio_shared_w;
@@ -1835,6 +1843,7 @@ wire [7:0] doc_128k_status_w;
     // Virtual slot's C0n0-C0nF device space; C0n0..3 are the GS-like GLU.
     // The MB occupies Cn00..CnFF, so Shared uses nonoverlapping addresses.
     wire native_doc_slot_w = AUDIO_MODE_MB_DOC && audio_native_doc_w &&
+        (active_audio_mode_r == mcu_audio_mode_w) &&
         !a2bus_if.sw_gs && !slot_if.dev_select_n &&
         (slot_if.card_id == MOCKINGBOARD_ID) && a2bus_if.phi0;
 
@@ -1927,7 +1936,7 @@ wire [7:0] doc_128k_status_w;
        // .MONO_MIX(1'b1) // If true, mono mix is used instead of stereo
     ) sg (
         .a2bus_if(a2bus_if),
-        .audio_mode_i(mcu_audio_mode_w),
+        .audio_mode_i(active_audio_mode_r),
         .mb_instrument_bank_i(mcu_instrument_bank_w),
         .mb_instrument_profile_i(mcu_instrument_profile_w),
         .native_slot_sel_i(native_doc_slot_w),
@@ -2046,7 +2055,8 @@ wire [7:0] doc_128k_status_w;
     
         .glu_mem_if(mem_ports[GLU_MEM_PORT]),
         .doc_mem_if(mem_ports[DOC_MEM_PORT]),
-        .glu_wq_drops_o(glu_drops_w)
+        .glu_wq_drops_o(glu_drops_w),
+        .native_transport_busy_o(native_transport_busy_w)
     );
 `else
     assign glu_drops_w = 8'd0;
@@ -2328,7 +2338,7 @@ wire [7:0] doc_128k_status_w;
                 // kind6: L/R write valid, mode, L reg/data, R reg/data,
                 // actual AY bypass mask, AY reset levels, publication mask,
                 // routing change, reserved.
-                trace_data_r <= {4'd6,mb_ay_l_wr_w,mb_ay_r_wr_w,mcu_audio_mode_w,
+                trace_data_r <= {4'd6,mb_ay_l_wr_w,mb_ay_r_wr_w,active_audio_mode_r,
                     mb_ay_l_reg_w,mb_ay_l_data_w,mb_ay_r_reg_w,mb_ay_r_data_w,
                     mb_fx_voice_mask_w,trace_reset_w,mb_trace_publish_w,trace_route_w,5'd0};
             end else begin
@@ -3015,7 +3025,7 @@ wire [15:0] audio_sample_word[1:0];
     reg [1:0] hdmi_mode_pixel_r;
     always @(posedge clk_pixel_w) begin
         if (!device_reset_n_w) hdmi_mode_pixel_r <= 2'd0;
-        else hdmi_mode_pixel_r <= mcu_audio_mode_w;
+        else hdmi_mode_pixel_r <= active_audio_mode_r;
     end
     wire hdmi_enhanced_w = AUDIO_MODE_MB_DOC && (hdmi_mode_pixel_r == 2'd0);
     wire hdmi_original_w = AUDIO_MODE_MB_DOC && (hdmi_mode_pixel_r == 2'd1);

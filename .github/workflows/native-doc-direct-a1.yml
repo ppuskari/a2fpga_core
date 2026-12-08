@@ -1,0 +1,16 @@
+name: Native DOC direct transport
+on:
+  push:
+    branches: ['petar/m8-native-doc-direct-a1']
+  workflow_dispatch:
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: |
+          mkdir -p /tmp/native-doc
+          sed -n '/^module native_doc_transport (/,$p' hdl/sound/sound_glu.sv > /tmp/native-doc/transport.sv
+          iverilog -g2012 -s tb_native_doc_transport -o /tmp/native-doc/test /tmp/native-doc/transport.sv boards/a2n20v2-Enhanced/tests/tb_native_doc_transport.sv
+          vvp /tmp/native-doc/test
