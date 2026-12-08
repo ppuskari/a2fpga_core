@@ -23,6 +23,6 @@ jobs:
           H="$ROOT/src/a2n20_bl616/firmware_host"
           S="$ROOT/src/a2n20_bl616/firmware"
           for T in test_mcu_mod_large test_mcu_mod_multichannel test_mcu_mod_pattern_cache test_mcu_mod_sample_windows; do
-            gcc -std=gnu11 -O2 -DHXCMOD_MAXCHANNELS=8 -I"$H" -I"$S" "$ROOT/tests/$T.c" "$H/mcu_mod_format.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" "$H/third_party/hxcmod/hxcmod.c" -lm -o /tmp/$T
+            gcc -std=gnu11 -O2 -DHXCMOD_MAXCHANNELS=8 -I"$H" -I"$S" -I"$H/third_party/hxcmod" "$ROOT/tests/$T.c" "$H/mcu_mod_format.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" "$H/third_party/hxcmod/hxcmod.c" -lm -o /tmp/$T
             /tmp/$T
           done
