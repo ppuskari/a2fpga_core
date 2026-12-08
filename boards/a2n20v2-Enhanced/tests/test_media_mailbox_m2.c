@@ -21,6 +21,12 @@ static uint8_t upload[256],response[256];
 static unsigned upload_head,upload_count,response_count;
 static uint8_t fake_cmd,fake_seq,fake_ack,fake_result;
 static bool pending;
+#ifdef A2_SMM_ENABLED
+#include "sdram_manager.h"
+static uint32_t fake_transfer_size;
+static uint16_t fake_overflows;
+static uint8_t fake_sdram[SMM_CAPACITY];
+#endif
 static bool fake_hw=true,fake_usb;
 static bool media_dir_open;
 static unsigned stress_mode;
@@ -139,6 +145,9 @@ static void fake_disk_tick(void)
 }
 void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
 {
+#ifdef A2_SMM_ENABLED
+    if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(dst,fake_sdram+addr-SMM_BASE,len);return;}
+#endif
     CHECK(space==7);
     memset(dst,0,len);
     if(addr==0x800000u) {
@@ -151,6 +160,10 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
         dst[8]=(uint8_t)upload_count;
         dst[9]=(uint8_t)(upload_count>>8);
         dst[10]=fake_seq;dst[11]=fake_ack;dst[12]=fake_result;
+#ifdef A2_SMM_ENABLED
+        for(unsigned j=0;j<4;j++)dst[0x16+j]=(uint8_t)(fake_transfer_size>>(8*j));
+        dst[13]=(uint8_t)fake_overflows;dst[14]=(uint8_t)(fake_overflows>>8);
+#endif
         dst[29]=fake_hw?'M':0;dst[30]=fake_hw?'2':0;
         return;
     }
@@ -163,6 +176,9 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
 }
 void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *src,uint16_t len)
 {
+#ifdef A2_SMM_ENABLED
+    if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(fake_sdram+addr-SMM_BASE,src,len);return;}
+#endif
     CHECK(space==7 && len==1);
     const uint8_t b=src[0];
     switch(addr) {
@@ -243,6 +259,29 @@ static uint8_t seek_catalog(unsigned offset)
 int main(void)
 {
     CHECK(command(MEDIA_CMD_PING)==MEDIA_RESULT_PONG);
+#ifdef A2_SMM_ENABLED
+    CHECK(command(MEDIA_CMD_SMM_CAPS)==0x53);
+    fake_transfer_size=9;
+    CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
+    CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(command(MEDIA_CMD_BEGIN_TEST)==MEDIA_RESULT_SMM_BUSY);
+    for(unsigned i=0;i<9;i++)upload[(upload_head+upload_count++)%256u]=(uint8_t)('1'+i);
+    fake_transfer_size=0xcbf43926u;
+    CHECK(command(MEDIA_CMD_SMM_COMMIT)==0);
+    CHECK(command(MEDIA_CMD_SMM_QUERY)==0);
+    CHECK(response_count==18 && response[0]==17 && response[1]==SMM_STAGE_READY);
+    CHECK(!memcmp(fake_sdram,"123456789",9));
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
+    fake_transfer_size=9;
+    CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
+    for(unsigned i=0;i<9;i++)upload[(upload_head+upload_count++)%256u]=(uint8_t)('1'+i);
+    fake_overflows++;
+    fake_transfer_size=0xcbf43926u;
+    CHECK(command(MEDIA_CMD_SMM_COMMIT)==MEDIA_RESULT_SMM_VERIFY);
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
+    smm_stats_t st;smm_snapshot(&st,NULL);CHECK(st.count==0);
+    puts("PASS real MCU mailbox SMM commands, verified CRC, overflow rejection, legacy isolation, release");
+#endif
     CHECK(command(MEDIA_CMD_M2_CAPS)==2u);
     fake_hw=false;
     CHECK(command(MEDIA_CMD_M2_CAPS)==MEDIA_RESULT_M2_OLD_FPGA);

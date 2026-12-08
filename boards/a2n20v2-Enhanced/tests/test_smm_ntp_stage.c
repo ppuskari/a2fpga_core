@@ -24,10 +24,11 @@ int main(void){
     const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
     uint8_t b[256];for(unsigned i=0;i<256;i++)b[i]=(uint8_t)i;
     for(uint32_t i=0;i<size;i+=sizeof b)assert(smm_ntp_push(b,sizeof b));
-    /* CRC independently calculated using Python zlib for repeated 0..255. */
+    /* CRC independently calculated for repeated 0..255. */
     assert(smm_ntp_commit(0xcde98fd4u));
     smm_stage_info_t st=smm_ntp_info();assert(st.received==size&&st.region.base>=mod.base+mod.size);
     for(uint32_t i=0;i<mod.size;i++)assert(ram[mod.base-SMM_BASE+i]==0x69);
+    for(uint32_t i=0;i<size;i++)assert(ram[st.region.base-SMM_BASE+i]==(uint8_t)i);
     smm_ntp_abort();assert(smm_free(SMM_MOD_SAMPLE,mod.handle));
     smm_stats_t stats;smm_snapshot(&stats,NULL);assert(stats.free_bytes==SMM_CAPACITY);
     puts("PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release");
