@@ -436,6 +436,50 @@ bool fpga_spi_sd_burst_bulk_ok(void)
     return s_sd_portal_checked && s_sd_portal_fast_ok;
 }
 
+/* M9 TX: reuse RX verification scratch; sole disk thread owns SD.
+ * Release shared SPI mutex between 128-byte frames. Retry ONLY RAM
+ * staging on mismatch, never a partially transmitted SD sector. */
+static bool s_sd_write_portal_fast_ok=(FPGA_SPI_SD_BURST_PORTAL_BULK!=0);
+static void sd_portal_write_frame(uint16_t offset,const uint8_t *src,
+                                  uint16_t n,bool bulk)
+{
+    spi_lock_take();
+    build_xfer_header(FPGA_SPACE_LOCAL,
+                      FPGA_SD_BURST_WINDOW_ADDR+(uint32_t)offset,n,0);
+    memcpy(&spi_tx_scratch[XFER_HDR_LEN],src,n);
+    cs_assert();
+    if(bulk) {
+        bflb_spi_poll_exchange(spi0,spi_tx_scratch,spi_rx_scratch,XFER_HDR_LEN+n);
+        bflb_mtimer_delay_us(FPGA_SPI_BULK_CS_HOLD_US);
+    } else {
+        for(uint16_t i=0;i<XFER_HDR_LEN+n;i++)
+            (void)spi_xchg_byte(spi_tx_scratch[i]);
+    }
+    cs_deassert();
+    spi_lock_give();
+}
+static bool sd_portal_stage_compare(const uint8_t *src,bool bulk)
+{
+    for(uint16_t off=0;off<FPGA_SD_BURST_WINDOW_SIZE;off+=SD_PORTAL_FRAME_BYTES)
+        sd_portal_write_frame(off,src+off,SD_PORTAL_FRAME_BYTES,bulk);
+    for(uint16_t off=0;off<FPGA_SD_BURST_WINDOW_SIZE;off+=SD_PORTAL_FRAME_BYTES)
+        sd_portal_read_frame(off,s_sd_portal_verify+off,SD_PORTAL_FRAME_BYTES,
+                             bulk && s_sd_portal_checked && s_sd_portal_fast_ok);
+    return memcmp(src,s_sd_portal_verify,FPGA_SD_BURST_WINDOW_SIZE)==0;
+}
+bool fpga_spi_sd_burst_buffer_stage(const uint8_t data[512])
+{
+    if(!data)return false;
+    if(s_sd_write_portal_fast_ok) {
+        if(sd_portal_stage_compare(data,true))return true;
+        s_sd_write_portal_fast_ok=false;
+    }
+    return sd_portal_stage_compare(data,false);
+}
+bool fpga_spi_sd_burst_write_bulk_ok(void)
+{
+    return s_sd_write_portal_fast_ok;
+}
 void fpga_spi_xfer_fill(uint8_t space, uint32_t addr, uint8_t val, uint16_t len)
 {
     uint16_t remaining = len;

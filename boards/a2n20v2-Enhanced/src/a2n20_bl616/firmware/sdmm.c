@@ -43,6 +43,11 @@
 #ifndef FPGA_SD_BURST_READ
 #define FPGA_SD_BURST_READ 0
 #endif
+#ifndef FPGA_SD_BURST_WRITE
+#define FPGA_SD_BURST_WRITE 0
+#endif
+#define SD_BURST_WRITE_CAP   0x08u
+#define SD_BURST_CMD_WRITE   0xA2u
 #define SD_BURST_CAP         0x80u
 #define SD_BURST_DONE        0x40u
 #define SD_BURST_ACTIVE      0x20u
@@ -54,7 +59,7 @@
 #define FPGA_SD_BURST_VALIDATE_CRC 1
 #endif
 
-#if FPGA_SD_BURST_READ && defined(FATFS_EXTERNAL_DISKIO)
+#if (FPGA_SD_BURST_READ || FPGA_SD_BURST_WRITE) && defined(FATFS_EXTERNAL_DISKIO)
 #include "FreeRTOS.h"
 #include "task.h"
 #include "osd_console.h"
@@ -86,6 +91,10 @@ static uint16_t sd_m3_crc16(const BYTE *data,UINT n)
 }
 #endif
 static bool s_sd_host_portal_reported;
+#if FPGA_SD_BURST_WRITE
+static int s_sd_write_cap=-1;
+static bool s_sd_write_reported;
+#endif
 
 uint32_t mmc_sd_burst_read_count(void){return s_sd_burst_reads;}
 uint32_t mmc_sd_burst_error_count(void){
@@ -343,6 +352,98 @@ int rcvr_datablock (	/* 1:OK, 0:Failed */
 /* Send a data packet to the card                                        */
 /*-----------------------------------------------------------------------*/
 
+#if FPGA_SD_BURST_WRITE
+/* Never resend an ambiguous SD data packet. Deselect and require remount. */
+static int sd_m9_write_fail(const char *why,BYTE status)
+{
+    CS_H();
+    fpga_spi_reg_write(SD_REG_STATUS,SD_BURST_CMD_ABORT);
+    Stat|=STA_NOINIT;
+    s_sd_write_cap=0;
+    SD_BURST_LOG("M9 SD TX FAIL %s ST=%02X",why,status);
+    return 0;
+}
+/* Checked exchange: timeout must not be interpreted as FF (card ready). */
+static bool sd_m9_exchange(BYTE tx,BYTE *rx)
+{
+    fpga_spi_reg_write(SD_REG_XFER,tx);
+    for(unsigned i=0;i<10000u;i++) {
+        BYTE st=fpga_spi_reg_read(SD_REG_STATUS);
+        if(st!=0xFF && !(st&1u)) {
+            *rx=fpga_spi_reg_read(SD_REG_XFER);
+            return true;
+        }
+    }
+    return false;
+}
+static int sd_m9_wait_ready(void)
+{
+    const uint32_t begin=(uint32_t)bflb_mtimer_get_time_us();
+    do {
+        BYTE d;
+        if(!sd_m9_exchange(0xFF,&d))return 0;
+        if(d==0xFF)return 1;
+        SD_BURST_WAIT();
+    } while((uint32_t)((uint32_t)bflb_mtimer_get_time_us()-begin)<500000u);
+    return 0;
+}
+static bool sd_m9_prepare(const BYTE *buff)
+{
+    if(s_sd_write_cap<0) {
+        BYTE st=fpga_spi_reg_read(SD_REG_STATUS);
+        s_sd_write_cap=(st!=0xFF &&
+            (st&(SD_BURST_CAP|SD_BURST_WRITE_CAP))==
+                (SD_BURST_CAP|SD_BURST_WRITE_CAP))?1:0;
+        SD_BURST_LOG("M9 SD TX FPGA=%s",s_sd_write_cap?"YES":"NO (LEGACY)");
+    }
+    if(!s_sd_write_cap)return false;
+    fpga_spi_reg_write(SD_REG_STATUS,SD_BURST_CMD_ABORT);
+    BYTE st=fpga_spi_reg_read(SD_REG_STATUS);
+    if(st==0xFF || (st&(SD_BURST_DONE|SD_BURST_ACTIVE|SD_BURST_ERROR|1u)) ||
+       (st&(SD_BURST_CAP|SD_BURST_WRITE_CAP))!=(SD_BURST_CAP|SD_BURST_WRITE_CAP)) {
+        sd_m9_write_fail("STAGE STATUS",st);
+        return false;
+    }
+    if(!fpga_spi_sd_burst_buffer_stage(buff)) {
+        s_sd_write_cap=0;
+        SD_BURST_LOG("M9 SD TX STAGE VERIFY FAILED; LEGACY");
+        return false;
+    }
+    return true;
+}
+static int sd_m9_transmit(void)
+{
+    fpga_spi_reg_write(SD_REG_STATUS,SD_BURST_CMD_WRITE);
+    const uint32_t begin=(uint32_t)bflb_mtimer_get_time_us();
+    for(;;) {
+        BYTE st=fpga_spi_reg_read(SD_REG_STATUS);
+        if(st==0xFF || (st&SD_BURST_ERROR) ||
+           (st&(SD_BURST_CAP|SD_BURST_WRITE_CAP))!=(SD_BURST_CAP|SD_BURST_WRITE_CAP))
+            return sd_m9_write_fail("ENGINE",st);
+        if((st&SD_BURST_DONE) && !(st&(SD_BURST_ACTIVE|1u)))break;
+        if((uint32_t)((uint32_t)bflb_mtimer_get_time_us()-begin)>=SD_BURST_LIMIT_US)
+            return sd_m9_write_fail("TIMEOUT",st);
+        SD_BURST_WAIT();
+    }
+    BYTE response=0xFF;
+    for(unsigned i=0;i<16;i++) {
+        if(!sd_m9_exchange(0xFF,&response))
+            return sd_m9_write_fail("RESPONSE TIMEOUT",0);
+        if(response!=0xFF)break;
+    }
+    if((response&0x1Fu)!=0x05u)
+        return sd_m9_write_fail("RESPONSE",response);
+    if(!sd_m9_wait_ready())
+        return sd_m9_write_fail("BUSY",0);
+    if(!s_sd_write_reported) {
+        s_sd_write_reported=true;
+        SD_BURST_LOG("M9 SD 512B TX READY HOST SPI=%s",
+            fpga_spi_sd_burst_write_bulk_ok()?"BULK":"BYTEWISE");
+    }
+    return 1;
+}
+#endif
+
 static
 int xmit_datablock (	/* 1:OK, 0:Failed */
 	const BYTE *buff,	/* 512 byte data block to be transmitted */
@@ -354,6 +455,22 @@ int xmit_datablock (	/* 1:OK, 0:Failed */
 
 	if (!wait_ready()) return 0;
 
+#if FPGA_SD_BURST_WRITE
+    if(token!=0xFD && buff && (CardType&CT_SDC)) {
+        bool staged=sd_m9_prepare(buff);
+        if(Stat&STA_NOINIT)return 0;
+        if(staged) {
+            if(!sd_m9_exchange(token,&d[0]))
+                return sd_m9_write_fail("TOKEN",0);
+            return sd_m9_transmit();
+        }
+    }
+    if(token==0xFD && s_sd_write_cap==1) {
+        if(!sd_m9_exchange(token,&d[0]) || !sd_m9_wait_ready())
+            return sd_m9_write_fail("STOP BUSY",0);
+        return 1;
+    }
+#endif
 	d[0] = token;
 	xmit_mmc(d, 1);				/* Xmit a token */
 	if (token != 0xFD) {		/* Is it data token? */
@@ -460,6 +577,10 @@ DSTATUS mmc_disk_initialize (
 	/* Set CS# high + slow clock for init sequence */
 	s_sd_burst_cap=-1;
 	s_sd_host_portal_reported=false;
+#if FPGA_SD_BURST_WRITE
+    s_sd_write_cap=-1;
+    s_sd_write_reported=false;
+#endif
 	sd_ctrl_r = 0x03;		/* [1]=slow_clk, [0]=CS# high */
 	fpga_spi_reg_write(SD_REG_CTRL, sd_ctrl_r);
 
@@ -572,10 +693,13 @@ DRESULT mmc_disk_write (
 				if (!xmit_datablock(buff, 0xFC)) break;
 				buff += 512;
 			} while (--count);
-			if (!xmit_datablock(0, 0xFD))	/* STOP_TRAN token */
-				count = 1;
+            /* Do not inject STOP into an ambiguous/incomplete M9 packet. */
+            if (Stat & STA_NOINIT) count=1;
+            else if (!xmit_datablock(0, 0xFD)) /* STOP_TRAN token */
+                count=1;
 		}
 	}
+    if(Stat & STA_NOINIT) return RES_ERROR; /* CS already high on M9 fail */
 	deselect();
 
 	return count ? RES_ERROR : RES_OK;

@@ -77,6 +77,9 @@ void fpga_spi_xfer_read(uint8_t space, uint32_t addr, uint8_t *data, uint16_t le
  * XFER path and permanently falls back if hardware disagrees. */
 void fpga_spi_sd_burst_buffer_read(uint8_t data[512]);
 bool fpga_spi_sd_burst_bulk_ok(void);
+/* M9: verify every staged byte before sending SD data token. */
+bool fpga_spi_sd_burst_buffer_stage(const uint8_t data[512]);
+bool fpga_spi_sd_burst_write_bulk_ok(void);
 
 /* XFER fill: write repeating byte to FPGA memory space */
 void fpga_spi_xfer_fill(uint8_t space, uint32_t addr, uint8_t val, uint16_t len);

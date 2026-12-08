@@ -30,7 +30,8 @@ $root=$PSScriptRoot
 $branch=(& git -C $root branch --show-current | Out-String).Trim()
 $allowedFpgaBranches=@(
     'petar/m3-sd-sector-burst-20261123',
-    'petar/m3-mb-timing-prodos-suite-20261123'
+    'petar/m3-mb-timing-prodos-suite-20261123',
+    'petar/m9-sd-burst-write-a1'
 )
 if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M3 branch; current '$branch'."
@@ -194,7 +195,7 @@ if($Action -eq 'Build') {
     Write-Host "SHA256: $((Get-FileHash -LiteralPath $bitstream -Algorithm SHA256).Hash)"
     Write-Host "Timing report: $report" -ForegroundColor Green
     Write-Warning 'Review actual Setup/Hold Violated Endpoints before FPGA SRAM programming.'
-    Write-Warning 'PROGRAM VOLATILE FPGA SRAM ONLY: leave the M2 golden FPGA flash untouched.'
+    Write-Warning 'PROGRAM VOLATILE FPGA SRAM ONLY: leave the known-good FPGA flash untouched.'
 } else {
     Write-Host 'Gowin synthesis completed; no bitstream is implied.' -ForegroundColor Green
 }

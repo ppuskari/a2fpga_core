@@ -88,6 +88,17 @@ sdk_add_compile_definitions(-DFATFS_EXTERNAL_DISKIO)
 # Bulk host SPI is independently A/B verified against the same FPGA buffer,
 # disabling only the fast portal if 20MHz CDC causes any byte mismatch.
 set(FPGA_SD_BURST_READ 1 CACHE STRING "0=all legacy SD bytes, 1=M3 FPGA-autonomous 512B SD RX")
+# M9: host-only capability-gated write acceleration, env override for A/B.
+set(A2_SD_BURST_WRITE_DEFAULT 1)
+if(DEFINED ENV{A2_SD_BURST_WRITE})
+    set(A2_SD_BURST_WRITE_DEFAULT "$ENV{A2_SD_BURST_WRITE}")
+endif()
+set(A2_SD_BURST_WRITE "${A2_SD_BURST_WRITE_DEFAULT}" CACHE STRING "0=legacy SD writes, 1=M9 verified SD burst TX")
+if(NOT A2_SD_BURST_WRITE MATCHES "^[01]$")
+    message(FATAL_ERROR "A2_SD_BURST_WRITE must be 0 or 1")
+endif()
+sdk_add_compile_definitions(-DFPGA_SD_BURST_WRITE=${A2_SD_BURST_WRITE})
+message(STATUS "M9 SD BURST WRITE=${A2_SD_BURST_WRITE}")
 set(FPGA_SPI_SD_BURST_PORTAL_BULK 1 CACHE STRING "0=bytewise XFER0, 1=fast 128-byte XFER0 frames with readback check")
 set(FPGA_SD_BURST_VALIDATE_CRC 1 CACHE STRING "0=legacy discard SD read CRC, 1=verify every accelerated 512-byte sector CRC16")
 foreach(flag FPGA_SD_BURST_READ FPGA_SPI_SD_BURST_PORTAL_BULK FPGA_SD_BURST_VALIDATE_CRC)
