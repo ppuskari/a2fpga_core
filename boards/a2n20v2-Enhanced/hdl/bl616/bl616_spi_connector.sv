@@ -464,7 +464,7 @@ module bl616_spi_connector #(
     reg       local_rd_valid_q;
 
     // SPACE0 high aperture 0x800000..0x8001FF is reserved for the
-    // M3 SD receive buffer. All legacy low 256-byte accesses stay intact.
+    // M3/M9 SD receive/transmit buffer. Legacy low 256-byte accesses stay intact.
     wire sd_burst_aperture_wr = (mem_wr_addr[23:9] == 15'h4000);
     wire sd_burst_aperture_rd = (mem_rd_addr[23:9] == 15'h4000);
     // Exact eight-byte aperture, not an alias of the 256-byte local RAM.
@@ -1313,7 +1313,7 @@ module bl616_spi_connector #(
             7'h6C: reg_rdata = {6'b0, sd_slow_clk_r, sd_cs_n_r};
             7'h6D: reg_rdata = sd_rx_data_w;
             // [7] M3 capability, [6] 512B ready, [5] burst active,
-            // [4] burst error, [0] original per-byte SD busy bit.
+            // [4] burst error, [3] M9 TX capability, [0] legacy SD busy.
             7'h6E: reg_rdata = {1'b1,sd_burst_done_w,sd_burst_active_w,
                                  sd_burst_error_w,1'b1,2'b00,sd_busy_w}; // [3] M9 TX cap
             7'h6F: reg_rdata = {6'b101000, audio_mode_r}; // 0xA0 | accepted request
@@ -1551,7 +1551,7 @@ module bl616_spi_connector #(
                             sd_tx_start_r <= 1'b1;
                         end
                     end
-                    // Previously write-ignored: M3 autonomous SD read.
+                    // M3/M9 autonomous SD read/write.
                     7'h6E: begin
                         if(reg_wdata==8'hA1) sd_burst_start_r<=1'b1;
                         if(reg_wdata==8'hA2) sd_burst_write_r<=1'b1;
