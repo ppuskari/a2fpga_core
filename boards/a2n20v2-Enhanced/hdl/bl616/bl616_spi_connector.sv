@@ -1115,7 +1115,7 @@ module bl616_spi_connector #(
     // writing A1 to SD_REG_STATUS (0x6E), polls completion without holding
     // SPI CS#, then fetches one SPACE0 512-byte XFER aperture. Legacy
     // register 0x6D byte exchanges, CS# and SD clock speed are unchanged.
-    reg sd_burst_start_r,sd_burst_abort_r;
+    reg sd_burst_start_r,sd_burst_write_r,sd_burst_abort_r;
     wire sd_burst_tx_start_w,sd_burst_active_w;
     wire sd_burst_done_w,sd_burst_error_w;
     wire [7:0] sd_burst_tx_data_w;
@@ -1124,7 +1124,8 @@ module bl616_spi_connector #(
 
     fpga_sd_burst sd_burst_inst (
         .clk(clk),.rst_n(rst_n),
-        .start_i(sd_burst_start_r),.abort_i(sd_burst_abort_r),
+        .start_i(sd_burst_start_r),.start_write_i(sd_burst_write_r),
+        .abort_i(sd_burst_abort_r),
         .cs_n_i(sd_cs_n_r),
         .sd_busy_i(sd_busy_w),.sd_rx_data_i(sd_rx_data_w),
         .sd_tx_start_o(sd_burst_tx_start_w),
@@ -1135,7 +1136,9 @@ module bl616_spi_connector #(
                   sd_burst_aperture_rd),
         .rd_addr_i(mem_rd_addr[8:0]),
         .rd_valid_o(sd_burst_rd_valid_w),
-        .rd_data_o(sd_burst_rd_data_w)
+        .rd_data_o(sd_burst_rd_data_w),
+        .wr_req_i(mem_wr_en && mem_space==3'd0 && sd_burst_aperture_wr),
+        .wr_addr_i(mem_wr_addr[8:0]),.wr_data_i(mem_wr_data)
     );
 
     fpga_sd_spi #(
@@ -1312,7 +1315,7 @@ module bl616_spi_connector #(
             // [7] M3 capability, [6] 512B ready, [5] burst active,
             // [4] burst error, [0] original per-byte SD busy bit.
             7'h6E: reg_rdata = {1'b1,sd_burst_done_w,sd_burst_active_w,
-                                 sd_burst_error_w,3'b000,sd_busy_w};
+                                 sd_burst_error_w,1'b1,2'b00,sd_busy_w}; // [3] M9 TX cap
             7'h6F: reg_rdata = {6'b101000, audio_mode_r}; // 0xA0 | accepted request
 
             // Page 7: Bus event FIFO
@@ -1411,6 +1414,7 @@ module bl616_spi_connector #(
             sd_tx_data_r     <= 8'hFF;
             sd_tx_start_r    <= 1'b0;
             sd_burst_start_r <= 1'b0;
+            sd_burst_write_r <= 1'b0;
             sd_burst_abort_r <= 1'b0;
             w5100_cmd_clr_r  <= 4'd0;
         end else begin
@@ -1426,6 +1430,7 @@ module bl616_spi_connector #(
             fifo_reg_pop_r    <= 1'b0;
             sd_tx_start_r     <= 1'b0;
             sd_burst_start_r  <= 1'b0;
+            sd_burst_write_r <= 1'b0;
             sd_burst_abort_r  <= 1'b0;
             w5100_cmd_clr_r   <= 4'd0;
 
@@ -1549,6 +1554,7 @@ module bl616_spi_connector #(
                     // Previously write-ignored: M3 autonomous SD read.
                     7'h6E: begin
                         if(reg_wdata==8'hA1) sd_burst_start_r<=1'b1;
+                        if(reg_wdata==8'hA2) sd_burst_write_r<=1'b1;
                         if(reg_wdata==8'hAF) sd_burst_abort_r<=1'b1;
                     end
                     7'h6F: begin
