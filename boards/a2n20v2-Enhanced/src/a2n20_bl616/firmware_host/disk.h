@@ -109,6 +109,7 @@ typedef enum {
     FSOP_MEDIA_LIST_CLOSE,
     FSOP_INST_OPEN, FSOP_INST_READ, FSOP_INST_CLOSE,
     FSOP_TRACE_OPEN, FSOP_TRACE_WRITE, FSOP_TRACE_CLOSE,
+    FSOP_FTP_READ_TIMED, FSOP_FTP_WRITE_TIMED,
 } fs_op_t;
 
 typedef struct {
@@ -122,6 +123,7 @@ typedef struct {
     uint8_t     attr;         /* FatFS AM_* bits            */
     uint16_t    fdate, ftime; /* FatFS packed date/time     */
     char        name[128];    /* LIST_NEXT entry name       */
+    uint32_t    service_us;  /* timed FTP data operations only */
 } fs_req_t;
 
 int  disk_fs_request(fs_req_t *r);          /* returns FRESULT */

@@ -26,6 +26,7 @@
 #include "usb_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "bflb_mtimer.h"
 
 #include "disk.h"
 #include "osd_console.h"
@@ -287,6 +288,42 @@ static bool send_list(int dfd, const char *path, bool names_only)
 }
 
 /* ---- transfers ------------------------------------------------------------ */
+/* A2R7: per-transfer stack-local totals; no new buffer/task or periodic
+ * logging. Times include preemption and queue waits. 64-bit accumulators
+ * avoid microsecond/byte overflow for long transfers. */
+typedef struct {
+    uint64_t start_us,bytes,fs_us,fat_us,net_us,close_us;
+    uint32_t chunks;
+} ftp_perf_t;
+
+static uint64_t perf_now(void)
+{
+    return bflb_mtimer_get_time_us();
+}
+
+static int perf_fs(ftp_perf_t *p,fs_req_t *r)
+{
+    uint64_t start=perf_now();
+    int rc=disk_fs_request(r);
+    p->fs_us+=perf_now()-start;
+    p->fat_us+=r->service_us;
+    return rc;
+}
+
+static void perf_report(const char *op,bool ok,const ftp_perf_t *p)
+{
+    const uint64_t elapsed=perf_now()-p->start_us;
+    const uint64_t rate=elapsed ? p->bytes*1000000ull/elapsed : 0;
+    const uint64_t wait=p->fs_us>=p->fat_us?p->fs_us-p->fat_us:0;
+    /* Integer rates and ms, no float printf or per-chunk output. */
+    osd_log("FTP PERF %s %s KIB=%lu MS=%lu",op,ok?"OK":"FAIL",
+        (unsigned long)(p->bytes/1024u),(unsigned long)(elapsed/1000u));
+    osd_log("FTP PERF B/S=%lu CHUNKS=%lu",(unsigned long)rate,(unsigned long)p->chunks);
+    osd_log("FTP PERF MS FAT=%lu WAIT=%lu NET=%lu",
+        (unsigned long)(p->fat_us/1000u),(unsigned long)(wait/1000u),
+        (unsigned long)(p->net_us/1000u));
+    osd_log("FTP PERF CLOSE MS=%lu",(unsigned long)(p->close_us/1000u));
+}
 static void do_retr(ftps_t *fs, const char *path)
 {
     usb_osal_mutex_take(s_fslock);
@@ -306,26 +343,35 @@ static void do_retr(ftps_t *fs, const char *path)
         return;
     }
     bool ok = true;
+    ftp_perf_t perf={.start_us=perf_now()};
     for (;;) {
-        fs_req_t rd = { .op = FSOP_READ, .buf = s_xbuf, .len = XFER_CHUNK };
-        if (disk_fs_request(&rd) != 0) {
+        fs_req_t rd = { .op = FSOP_FTP_READ_TIMED, .buf = s_xbuf, .len = XFER_CHUNK };
+        if (perf_fs(&perf,&rd) != 0) {
             ok = false;
             break;
         }
         if (rd.out == 0)
             break;
-        if (!send_all(dfd, s_xbuf, rd.out)) {
+        uint64_t start=perf_now();
+        bool sent=send_all(dfd,s_xbuf,rd.out);
+        perf.net_us+=perf_now()-start;
+        if (!sent) {
             ok = false;
             break;
         }
+        perf.bytes+=rd.out;
+        ++perf.chunks;
         if (rd.out < XFER_CHUNK)
             break;
     }
+    uint64_t close_start=perf_now();
     fs_req_t c = { .op = FSOP_CLOSE };
     if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
+    perf.close_us=perf_now()-close_start;
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
+    perf_report("RETR",ok,&perf);
 }
 
 static void do_stor(ftps_t *fs, const char *path)
@@ -347,25 +393,33 @@ static void do_stor(ftps_t *fs, const char *path)
         return;
     }
     bool ok = true;
+    ftp_perf_t perf={.start_us=perf_now()};
     for (;;) {
+        uint64_t start=perf_now();
         int r = lwip_recv(dfd, s_xbuf, XFER_CHUNK, 0);
+        perf.net_us+=perf_now()-start;
         if (r == 0)
             break;
         if (r < 0) {
             ok = false;
             break;
         }
-        fs_req_t wr = { .op = FSOP_WRITE, .buf = s_xbuf, .len = (uint32_t)r };
-        if (disk_fs_request(&wr) != 0 || wr.out != (uint32_t)r) {
+        fs_req_t wr = { .op = FSOP_FTP_WRITE_TIMED, .buf = s_xbuf, .len = (uint32_t)r };
+        if (perf_fs(&perf,&wr) != 0 || wr.out != (uint32_t)r) {
             ok = false;               /* volume full? */
             break;
         }
+        perf.bytes+=wr.out;
+        ++perf.chunks;
     }
+    uint64_t close_start=perf_now();
     fs_req_t c = { .op = FSOP_CLOSE };
     if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
+    perf.close_us=perf_now()-close_start;
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
+    perf_report("STOR",ok,&perf);
     if (ok)
         osd_log("FTP: STORED %s", path);
 }

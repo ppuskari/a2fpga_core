@@ -13,7 +13,10 @@
 #include <stdint.h>
 
 #if !LWIP_STATS || !MEM_STATS || !MEMP_STATS
-#error "A2R6 requires the existing lwIP heap and pool statistics"
+#error "A2R7 requires the existing lwIP heap and pool statistics"
+#endif
+#if !defined(A2_LWIPOPTS_USER_H) || MEM_SIZE != A2_NET_HEAP || MEMP_NUM_TCP_PCB != A2_NET_TCP
+#error "A2R7 lwIP profile override is missing or inconsistent"
 #endif
 
 static uint32_t s_errors[NET_DIAG_ERROR_COUNT];
@@ -89,7 +92,7 @@ void net_diag_snapshot(void)
 
     /* All formatting, OSD ring and Telnet activity happens outside the
      * IRQ-save region. osd_log buffers; no immediate FPGA repaint. */
-    osd_log("NET A2R6 U/C P=PEAK E=ERR");
+    osd_log("NET A2R7 U/C P=PEAK E=ERR");
     osd_log("NET HEAP %u/%u P=%u E=%u",heap.used,heap.capacity,heap.peak,heap.errors);
     for(unsigned i=0;i<POOL_COUNT;++i)
         osd_log("NET %s %u/%u P=%u E=%u",s_pools[i].name,pool[i].used,pool[i].capacity,pool[i].peak,pool[i].errors);
@@ -103,5 +106,10 @@ void net_diag_snapshot(void)
     osd_log("NET TCP DROP=%u MEM=%u",tcp_drop,tcp_mem);
 #endif
     osd_log("NET OCRAM F=%u WRAM F=%u",(unsigned)kfree_size(MM_HEAP_OCRAM_0),(unsigned)kfree_size(MM_HEAP_WRAM_0));
+    /* Check actual linked SDK pool sizes against app compile flags. */
+    if(heap.capacity!=(unsigned)A2_NET_HEAP ||
+       pool[0].capacity!=(unsigned)PBUF_POOL_SIZE ||
+       pool[3].capacity!=(unsigned)A2_NET_TCP)
+        osd_log("NET PROFILE MISMATCH - CHECK BUILD");
     osd_log("NET END");
 }

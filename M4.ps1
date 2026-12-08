@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m4-instrument-128k-a3-turbo2k')
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
@@ -245,10 +245,10 @@ function Build-Stage2 {
         Pop-Location
     }
     # Read-only linker audit: keep the generated map, never modify SDK linker files.
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory')) {
         $maps=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter '*.map' -File -Recurse)
         foreach($map in $maps) {
-            Write-Host "A2R5 linker map: $($map.FullName)"
+            Write-Host "Network/heap linker map: $($map.FullName)"
             Select-String -LiteralPath $map.FullName -Pattern '^\s*(ram_wifi\s+0x|wifi_bss\s+0x|\.wifi_bss\s+0x|.*\b_heap_wifi_(start|size)\b|.*\b__Heap(Base|Limit)\b)' -Context 0,2 | ForEach-Object { Write-Host $_.ToString() }
         }
         if($maps.Count -eq 0) { Write-Warning 'No linker map found; runtime pool telemetry is still available.' }
@@ -267,6 +267,83 @@ function Build-Stage2 {
         length=(Get-Item -LiteralPath $firmware).Length
         timestampUtc=(Get-Date).ToUniversalTime().ToString('o')
         readbackVerified=$false
+    }
+    if($record.branch -eq 'petar/m8-split-slots-a2r7-net-memory') {
+        $profileLine=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter 'CMakeCache.txt' -File -Recurse | Select-String -Pattern '^A2_NET_PROFILE:STRING=(BASELINE|HEAP_ONLY|TUNED)
+    Write-Host "SHA256: $hash"
+    Write-Host "Manifest: $manifest"
+    Write-Host "Length: $($record.length) bytes"
+    Write-Host ''
+    Write-Host 'BL616 Stage2 build succeeded. SHA256 manifest saved.' -ForegroundColor Green
+    Write-Host "Firmware: $firmware"
+    Write-Host 'Next: review build log and manifest; programming is disabled for this integration phase.'
+}
+
+function Invoke-Programmer([string[]]$arguments) {
+    Require-Executable 'py'
+    & py -3 $programmer @arguments
+    $status=$LASTEXITCODE
+    if($status -ne 0) {
+        Fail "MCU programmer returned exit code $status. Inspect its output."
+    }
+}
+
+function Detect-Device {
+    Assert-M4-Checkout
+    Invoke-Programmer -arguments @('--detect')
+    Write-Host 'Note: USB identification alone does not prove M3 Stage2 is running.'
+}
+
+function Flash-Stage2 {
+    Fail 'M4 initial integration: programming is disabled pending firmware and protocol review.'
+}
+
+function Check-Runtime {
+    Assert-M4-Checkout
+    Write-Host 'Checking USB identity after normal power-on (no UPDATE)...'
+    Invoke-Programmer -arguments @('--detect')
+    Write-Host ''
+    Write-Warning 'Stage1 may enumerate before Stage2 chain-loads. PARTIAL is not proof of bad flash.'
+    Write-Host 'Wait until the normal MCU menu appears; verify M3 cache sizes on the MOD OSD.'
+    Write-Host 'This does not byte-verify the flash contents.'
+}
+
+function Verify-Readback {
+    Assert-Built-Manifest
+    Write-Warning 'Optional diagnostic only. The Bouffalo readback path may fail even after a working Stage2 write.'
+    Write-Host 'Place BL616 into UPDATE/BootROM mode for the readback.'
+    $answer=Read-Host 'To read and compare Stage2 (without writing), type READBACK'
+    if($answer -cne 'READBACK') {
+        Fail 'Readback cancelled.'
+    }
+    $verifyArgs=@('--firmware',$firmware,'--addr','0x40000','--verify-flash',
+                  '--baudrate',[string]$BaudRate)
+    if($Port) { $verifyArgs+=@('--port',$Port) }
+    if($VerboseFlash) { $verifyArgs+='--verbose' }
+    try {
+        Invoke-Programmer -arguments $verifyArgs
+        Write-Host 'Stage2 bytes read back and matched the build image.' -ForegroundColor Green
+    } catch {
+        Write-Warning 'Byte readback NOT verified. This alone does not prove that Stage2 programming failed.'
+        throw
+    }
+}
+
+switch($Action) {
+    'Help' { Show-Help }
+    'SourceState' { $null=Show-Tracked-Source-State }
+    'Build' { Build-Stage2 }
+    'Detect' { Detect-Device }
+    'Flash' { Flash-Stage2 }
+    'BuildFlash' { Fail 'BuildFlash disabled; use Build only.' }
+    'CheckRuntime' { Check-Runtime }
+    'VerifyReadback' { Verify-Readback }
+    default { Show-Help }
+}
+)
+        if($profileLine.Count -ne 1) { Fail 'A2R7 network profile missing or ambiguous in generated CMake cache.' }
+        $record['networkProfile']=($profileLine[0].Line -split '=',2)[1]
+        Write-Host "A2R7 network profile: $($record.networkProfile)"
     }
     $record | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
     Write-Host "SHA256: $hash"

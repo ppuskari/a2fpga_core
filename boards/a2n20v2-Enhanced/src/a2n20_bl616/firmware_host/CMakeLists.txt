@@ -14,8 +14,31 @@ sdk_add_include_directories($ENV{BL_SDK_BASE}/components/net/lwip/lwip/lwip-port
 # is defined, which makes pbuf_alloc(PBUF_POOL) fail for EVERY received frame
 # (USB-Ethernet RX silently dropped -> no DHCP). Give it an Ethernet-sized pbuf
 # pool. (lwipopts uses #if !defined / #ifndef, so these compile defs win.)
-sdk_add_compile_definitions(-DPBUF_POOL_SIZE=16 -DPBUF_POOL_BUFSIZE=1600)
-message(STATUS "A2R6 NET DIAG: manual snapshots, 16x1600 PBUF pool unchanged")
+# A2R7: SDK opt.h checks for lwipopts_user.h before lwipopts.h.
+# Project-local wrapper overrides unguarded MEM_SIZE / TCP PCB defines.
+set(A2_NET_PROFILE_DEFAULT TUNED)
+if(DEFINED ENV{A2_NET_PROFILE})
+    set(A2_NET_PROFILE_DEFAULT "$ENV{A2_NET_PROFILE}")
+endif()
+set(A2_NET_PROFILE "${A2_NET_PROFILE_DEFAULT}" CACHE STRING "BASELINE, HEAP_ONLY, or TUNED")
+if(A2_NET_PROFILE STREQUAL "BASELINE")
+    set(A2_NET_PBUF 16)
+    set(A2_NET_HEAP 8192)
+    set(A2_NET_TCP 10)
+elseif(A2_NET_PROFILE STREQUAL "HEAP_ONLY")
+    set(A2_NET_PBUF 16)
+    set(A2_NET_HEAP 16384)
+    set(A2_NET_TCP 10)
+elseif(A2_NET_PROFILE STREQUAL "TUNED")
+    set(A2_NET_PBUF 10)
+    set(A2_NET_HEAP 16384)
+    set(A2_NET_TCP 12)
+else()
+    message(FATAL_ERROR "A2_NET_PROFILE must be BASELINE, HEAP_ONLY, or TUNED")
+endif()
+sdk_add_compile_definitions(-DPBUF_POOL_SIZE=${A2_NET_PBUF} -DPBUF_POOL_BUFSIZE=1600)
+sdk_add_compile_definitions(-DA2_NET_HEAP=${A2_NET_HEAP} -DA2_NET_TCP=${A2_NET_TCP})
+message(STATUS "A2R7 NET PROFILE=${A2_NET_PROFILE} HEAP=${A2_NET_HEAP} PBUF=${A2_NET_PBUF} TCP=${A2_NET_TCP}")
 # Multi-threaded SPI access (overlay writers + W5100 bridge task) -> enable the
 # FreeRTOS mutex in the shared fpga_spi.c. The device build omits this (no FreeRTOS).
 sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE)

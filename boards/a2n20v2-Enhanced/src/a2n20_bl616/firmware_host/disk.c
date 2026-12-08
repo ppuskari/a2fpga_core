@@ -1546,6 +1546,19 @@ static void fs_service(void)
                            : FR_NOT_ENABLED;
         r->out = n;
         break;
+    case FSOP_FTP_READ_TIMED:
+    case FSOP_FTP_WRITE_TIMED: {
+        /* FTP only: two timer reads around FatFS service. Normal MOD,
+         * media and disk image paths and broker scheduling are unchanged. */
+        const uint32_t start=(uint32_t)bflb_mtimer_get_time_us();
+        if(!g_fs_fil_open) fr=FR_NOT_ENABLED;
+        else if(r->op==FSOP_FTP_READ_TIMED)
+            fr=f_read(&g_fs_fil,r->buf,r->len,&n);
+        else fr=f_write(&g_fs_fil,r->buf,r->len,&n);
+        r->service_us=(uint32_t)bflb_mtimer_get_time_us()-start;
+        r->out=n;
+        break;
+    }
     case FSOP_CLOSE:
         if (g_fs_fil_open) {
             fr = f_close(&g_fs_fil);
