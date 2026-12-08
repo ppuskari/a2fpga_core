@@ -202,7 +202,8 @@ module doc5503 #(
     // must contribute exactly zero to every mixer.
     parameter bit FORCE_ZERO_VOLUME_MUTE = 1'b1,
     parameter bit ENABLE_MB_HALF_LOOP = 1'b0,
-    parameter bit ENABLE_MB_SUSTAIN_ONLY = 1'b0
+    parameter bit ENABLE_MB_SUSTAIN_ONLY = 1'b0,
+    parameter bit ENABLE_NATIVE_NTP_RETARGET = 1'b0
 
 ) (
     input clk_i,
@@ -210,6 +211,7 @@ module doc5503 #(
     input clk_en_i,
     input mb_half_loop_enable_i,
     input mb_sustain_only_i, // Enhanced external bank only
+    input ntp_loop_assist_i, // explicit native-slot player opt-in
 
     input cs_n_i,
     input we_n_i,
@@ -1026,7 +1028,9 @@ typedef enum logic [$clog2(OSC_STATE_COUNT)-1:0] {
     OSC_HALT,
     OSC_HALT_ONE_SHOT_OR_ZERO_BYTE,
     OSC_START_PARTNER,
-    OSC_RETRIGGER
+    OSC_RETRIGGER,
+    OSC_NTP_RETARGET_WAIT,
+    OSC_NTP_RETARGET_WRITE
 } osc_state_e;
 
 osc_state_e osc_state_r;
@@ -2000,6 +2004,12 @@ task automatic cycle_osc();
         OSC_START_PARTNER:
             osc_start_partner();
 
+        OSC_NTP_RETARGET_WAIT:
+            osc_ntp_retarget_wait();
+
+        OSC_NTP_RETARGET_WRITE:
+            osc_ntp_retarget_write();
+
         OSC_RETRIGGER:
             osc_retrigger();
 
@@ -2630,10 +2640,48 @@ debug_acc_start_pending_r[
     partner_osc_w
 ] <= 1'b1;
 
-    // Always finish the ordinary DOC SWAP partner-start sequence.
-    // Retains the August separately staged HALT and partner-RUN writes.
-    osc_state_r <= OSC_IDLE;
+    // The native player requests first-end retarget with an even
+    // running A=IRQ|SWAP and a halted B=SWAP, only after explicit opt-in.
+    // All ordinary SWAP, other oscillators and other owners are unchanged.
+    if (ENABLE_NATIVE_NTP_RETARGET && ntp_loop_assist_i &&
+        curr_osc_r < 5'd8 && !curr_osc_r[0] &&
+        curr_control_r[3:0] == 4'hE && partner_control_r[3:0] == 4'h7) begin
+        ram_wtp_osc_r <= partner_osc_w;
+        ram_rts_osc_r <= partner_osc_w;
+        osc_state_r <= OSC_NTP_RETARGET_WAIT;
+    end else
+        osc_state_r <= OSC_IDLE;
 endtask: osc_start_partner
+
+task automatic osc_ntp_retarget_wait();
+    // Keep the B read addresses selected until the WRITE state samples
+    // them. osc_reg_ram currently has an asynchronous read, and the
+    // global per-cycle default otherwise switches immediately back to A.
+    // Holding B here also tolerates a future synchronous-read variant.
+    ram_wtp_osc_r <= partner_osc_w;
+    ram_rts_osc_r <= partner_osc_w;
+    osc_state_r <= OSC_NTP_RETARGET_WRITE;
+endtask: osc_ntp_retarget_wait
+
+task automatic osc_ntp_retarget_write();
+    // Copy the partner's DOC waveform page and RTS into the halted
+    // first oscillator. Two oscillator metadata RAMs are independent.
+    ram_wtp_osc_r <= curr_osc_r;
+    ram_wtp_din_r <= ram_wtp_dout_w;
+    ram_wtp_we_r <= 1'b1;
+
+    ram_rts_osc_r <= curr_osc_r;
+    ram_rts_din_r <= ram_rts_dout_w;
+    ram_rts_we_r <= 1'b1;
+
+    // Preserve stereo and SWAP, disable IRQ, keep A halted until B ends.
+    ram_control_osc_r <= curr_osc_r;
+    ram_control_din_r <= (curr_control_r & 8'hF7) | 8'h01;
+    ram_control_we_r <= 1'b1;
+    osc_halt_shadow_r[curr_osc_r] <= 1'b1;
+
+    osc_state_r <= OSC_IDLE;
+endtask: osc_ntp_retarget_write
 
 
 

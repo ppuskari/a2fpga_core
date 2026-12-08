@@ -149,6 +149,7 @@ output [7:0] debug_128k_status_o,
     wire [15:0] native_done_w;
     wire native_queue_busy_w;
     reg native_read_req_r, native_clear_r;
+    reg native_pair_assist_r;
     reg [16:0] native_byte_addr_r;
     assign native_transport_busy_o = native_queue_busy_w;
     localparam [15:0] SOUND_CONTROL_ADDR = 16'hC03C;
@@ -263,7 +264,8 @@ assign debug_sound_control_o =
          a2bus_if.addr[3:0] == 4'h6 ? 8'h43 :   // 'C'
          a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
          a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
-         a2bus_if.addr[3:0] == 4'h9 ? debug_128k_status_o :
+         a2bus_if.addr[3:0] == 4'h9 ? (debug_128k_status_o |
+            (slot_direct_w ? {4'b0000,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
@@ -435,6 +437,7 @@ assign debug_128k_status_o =
             glu_mem_wr_r <= 1'b0;
             native_read_req_r <= 1'b0;
             native_clear_r <= 1'b0;
+            native_pair_assist_r <= 1'b0;
             native_byte_addr_r <= 17'h0;
             glu_mem_addr_r <= 21'h0;
             glu_mem_byte_en_r <= 4'b1111;
@@ -454,12 +457,15 @@ assign debug_128k_status_o =
             native_clear_r <= 1'b0;
             doc_wr_r <= 1'b0;
             doc_rd_r <= 1'b0;
+            if (!slot_direct_w || !native_owner_w) native_pair_assist_r <= 1'b0;
 
             if (ENABLE && slot_direct_w && native_owner_w && native_slot_sel_i &&
                 a2bus_if.addr[3:0] == 4'hA && a2bus_if.data_in_strobe && !a2bus_if.rw_n) begin
                 native_byte_addr_r <= {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
                 native_read_req_r <= a2bus_if.data[0];
                 native_clear_r <= a2bus_if.data[1] && !a2bus_if.data[0];
+                if (a2bus_if.data == 8'h04) native_pair_assist_r <= 1'b1;
+                if (a2bus_if.data == 8'h08) native_pair_assist_r <= 1'b0;
             end else if (ENABLE && glu_sel_w &&
                 a2bus_if.data_in_strobe &&
                 !a2bus_if.rw_n) begin
@@ -897,11 +903,13 @@ assign debug_internal_ctrl_data_o =
     assign debug_mb_run_o = mb_owner_w ? doc_mb_run_w : 2'b00;
     doc5503 #(
         .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK),
-        .ENABLE_MB_SUSTAIN_ONLY(ENABLE_MB_128K_BANKS)
+        .ENABLE_MB_SUSTAIN_ONLY(ENABLE_MB_128K_BANKS),
+        .ENABLE_NATIVE_NTP_RETARGET(MB_DOC_MODE && !USE_BSRAM)
     ) doc5503 (
         .clk_i(a2bus_if.clk_logic),
         .reset_n_i(a2bus_if.system_reset_n),
         .clk_en_i(a2bus_if.clk_7M_posedge),
+        .ntp_loop_assist_i(slot_direct_w && native_owner_w && native_pair_assist_r),
         .mb_half_loop_enable_i(mb_owner_w && ENABLE_MB_EXTERNAL_BANK &&
             (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2)),
         .cs_n_i(~(doc_host_wr_w || doc_host_rd_w)),

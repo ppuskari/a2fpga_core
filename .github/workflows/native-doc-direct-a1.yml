@@ -1,7 +1,7 @@
 name: Native DOC direct transport
 on:
   push:
-    branches: ['petar/m8-native-doc-direct-a1']
+    branches: ['petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget']
   workflow_dispatch:
 jobs:
   transport:
@@ -14,3 +14,8 @@ jobs:
           sed -n '/^module native_doc_transport (/,$p' hdl/sound/sound_glu.sv > /tmp/native-doc/transport.sv
           iverilog -g2012 -s tb_native_doc_transport -o /tmp/native-doc/test /tmp/native-doc/transport.sv boards/a2n20v2-Enhanced/tests/tb_native_doc_transport.sv
           vvp /tmp/native-doc/test
+      - run: |
+          iverilog -g2012 -s tb_native_doc_swap_no_ntp -o /tmp/native-doc/swap boards/a2n20v2-Enhanced/tests/tb_native_doc_swap_no_ntp.sv hdl/sound/doc5503.sv
+          vvp /tmp/native-doc/swap
+          iverilog -g2012 -s tb_native_doc_retarget -o /tmp/native-doc/retarget boards/a2n20v2-Enhanced/tests/tb_native_doc_retarget.sv hdl/sound/doc5503.sv
+          vvp /tmp/native-doc/retarget
