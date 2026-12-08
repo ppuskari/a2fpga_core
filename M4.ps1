@@ -269,78 +269,7 @@ function Build-Stage2 {
         readbackVerified=$false
     }
     if($record.branch -eq 'petar/m8-split-slots-a2r7-net-memory') {
-        $profileLine=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter 'CMakeCache.txt' -File -Recurse | Select-String -Pattern '^A2_NET_PROFILE:STRING=(BASELINE|HEAP_ONLY|TUNED)
-    Write-Host "SHA256: $hash"
-    Write-Host "Manifest: $manifest"
-    Write-Host "Length: $($record.length) bytes"
-    Write-Host ''
-    Write-Host 'BL616 Stage2 build succeeded. SHA256 manifest saved.' -ForegroundColor Green
-    Write-Host "Firmware: $firmware"
-    Write-Host 'Next: review build log and manifest; programming is disabled for this integration phase.'
-}
-
-function Invoke-Programmer([string[]]$arguments) {
-    Require-Executable 'py'
-    & py -3 $programmer @arguments
-    $status=$LASTEXITCODE
-    if($status -ne 0) {
-        Fail "MCU programmer returned exit code $status. Inspect its output."
-    }
-}
-
-function Detect-Device {
-    Assert-M4-Checkout
-    Invoke-Programmer -arguments @('--detect')
-    Write-Host 'Note: USB identification alone does not prove M3 Stage2 is running.'
-}
-
-function Flash-Stage2 {
-    Fail 'M4 initial integration: programming is disabled pending firmware and protocol review.'
-}
-
-function Check-Runtime {
-    Assert-M4-Checkout
-    Write-Host 'Checking USB identity after normal power-on (no UPDATE)...'
-    Invoke-Programmer -arguments @('--detect')
-    Write-Host ''
-    Write-Warning 'Stage1 may enumerate before Stage2 chain-loads. PARTIAL is not proof of bad flash.'
-    Write-Host 'Wait until the normal MCU menu appears; verify M3 cache sizes on the MOD OSD.'
-    Write-Host 'This does not byte-verify the flash contents.'
-}
-
-function Verify-Readback {
-    Assert-Built-Manifest
-    Write-Warning 'Optional diagnostic only. The Bouffalo readback path may fail even after a working Stage2 write.'
-    Write-Host 'Place BL616 into UPDATE/BootROM mode for the readback.'
-    $answer=Read-Host 'To read and compare Stage2 (without writing), type READBACK'
-    if($answer -cne 'READBACK') {
-        Fail 'Readback cancelled.'
-    }
-    $verifyArgs=@('--firmware',$firmware,'--addr','0x40000','--verify-flash',
-                  '--baudrate',[string]$BaudRate)
-    if($Port) { $verifyArgs+=@('--port',$Port) }
-    if($VerboseFlash) { $verifyArgs+='--verbose' }
-    try {
-        Invoke-Programmer -arguments $verifyArgs
-        Write-Host 'Stage2 bytes read back and matched the build image.' -ForegroundColor Green
-    } catch {
-        Write-Warning 'Byte readback NOT verified. This alone does not prove that Stage2 programming failed.'
-        throw
-    }
-}
-
-switch($Action) {
-    'Help' { Show-Help }
-    'SourceState' { $null=Show-Tracked-Source-State }
-    'Build' { Build-Stage2 }
-    'Detect' { Detect-Device }
-    'Flash' { Flash-Stage2 }
-    'BuildFlash' { Fail 'BuildFlash disabled; use Build only.' }
-    'CheckRuntime' { Check-Runtime }
-    'VerifyReadback' { Verify-Readback }
-    default { Show-Help }
-}
-)
+        $profileLine=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter 'CMakeCache.txt' -File -Recurse | Select-String -Pattern '^A2_NET_PROFILE:STRING=(BASELINE|HEAP_ONLY|TUNED)$')
         if($profileLine.Count -ne 1) { Fail 'A2R7 network profile missing or ambiguous in generated CMake cache.' }
         $record['networkProfile']=($profileLine[0].Line -split '=',2)[1]
         Write-Host "A2R7 network profile: $($record.networkProfile)"
