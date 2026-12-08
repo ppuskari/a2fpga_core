@@ -19,6 +19,7 @@ module tb_native_doc_retarget;
     doc5503 #(.ENABLE_NATIVE_NTP_RETARGET(1'b1)) dut (
         .clk_i(clk),.reset_n_i(reset_n),.clk_en_i(clk_en),
         .ntp_loop_assist_i(ntp_assist),
+        .mb_half_loop_enable_i(1'b0),.mb_sustain_only_i(1'b0),
         .cs_n_i(1'b1),.we_n_i(1'b1),.addr_i(8'h00),.data_i(8'h00),
         .data_o(),.wave_address_o(wave_addr),.wave_bank_o(wave_bank),
         .wave_rd_o(wave_rd),.wave_data_ready_i(wave_ready),
@@ -68,6 +69,11 @@ module tb_native_doc_retarget;
         end
         $display("PASS P2Y HDL: NTP assist disabled preserves normal DOC SWAP");
 
+        // Restart from a clean DOC rather than overwrite a live pair.
+        @(negedge clk);reset_n=0;
+        repeat(5) @(negedge clk);reset_n=1;
+        wait(ready);repeat(250) @(negedge clk);
+        dut.osc_en_r=8'h3E;
         ntp_assist=1;
         @(negedge clk);setup_pair();
         begin: wait_for_retarget
@@ -104,6 +110,10 @@ module tb_native_doc_retarget;
             $fatal(1,"Attack returned on sustain alternation");
         $display("PASS native DOC: sustain alternation never restores attack");
         terminate_sustain=0;
+        @(negedge clk);reset_n=0;
+        repeat(5) @(negedge clk);reset_n=1;
+        wait(ready);repeat(250) @(negedge clk);
+        dut.osc_en_r=8'h3E;
         @(negedge clk);setup_pair();
         dut.control_ram.osc_reg_r[0]=8'h16;
         repeat(15000) @(negedge clk);

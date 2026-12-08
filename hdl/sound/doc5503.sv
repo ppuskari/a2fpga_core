@@ -2645,7 +2645,7 @@ debug_acc_start_pending_r[
     // All ordinary SWAP, other oscillators and other owners are unchanged.
     if (ENABLE_NATIVE_NTP_RETARGET && ntp_loop_assist_i &&
         curr_osc_r < 5'd8 && !curr_osc_r[0] &&
-        curr_control_r[3:0] == 4'hE && partner_control_r[3:0] == 4'h7) begin
+        curr_control_r[3:1] == 3'b111 && partner_control_r[2:1] == 2'b11) begin
         ram_wtp_osc_r <= partner_osc_w;
         ram_rts_osc_r <= partner_osc_w;
         osc_state_r <= OSC_NTP_RETARGET_WAIT;
