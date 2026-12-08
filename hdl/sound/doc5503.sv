@@ -203,7 +203,8 @@ module doc5503 #(
     parameter bit FORCE_ZERO_VOLUME_MUTE = 1'b1,
     parameter bit ENABLE_MB_HALF_LOOP = 1'b0,
     parameter bit ENABLE_MB_SUSTAIN_ONLY = 1'b0,
-    parameter bit ENABLE_NATIVE_NTP_RETARGET = 1'b0
+    parameter bit ENABLE_NATIVE_NTP_RETARGET = 1'b0,
+    parameter bit ENABLE_NATIVE_STREAM = 1'b0
 
 ) (
     input clk_i,
@@ -212,6 +213,13 @@ module doc5503 #(
     input mb_half_loop_enable_i,
     input mb_sustain_only_i, // Enhanced external bank only
     input ntp_loop_assist_i, // explicit native-slot player opt-in
+    input native_stream_enable_i,
+    input native_stream_wr_i,
+    input [7:0] native_stream_reg_i,
+    input [7:0] native_stream_data_i,
+    output [7:0] native_stream_status_o,
+    output reg native_stream_wave_o,
+    output reg [18:0] native_stream_addr_o,
 
     input cs_n_i,
     input we_n_i,
@@ -725,6 +733,30 @@ reg [7:0] debug_vol_write_data_r;
     wire curr_osc_odd_w = curr_osc_r[0];
     wire curr_osc_even_w = ~curr_osc_odd_w;
     wire [4:0] partner_osc_w = curr_osc_r ^ 5'b1;
+    // Private long-sample cursor; only odd members of native pairs 0..3.
+    // It shares the real DOC fetch/mixer/frequency path, not a PCM engine.
+    wire stream_desc_active_w, stream_desc_end_w;
+    wire [18:0] stream_desc_addr_w;
+    reg stream_advance_r;
+    reg [1:0] stream_advance_track_r;
+    reg [7:0] stream_advance_step_r;
+    wire stream_current_w = ENABLE_NATIVE_STREAM && native_stream_enable_i &&
+        curr_osc_r < 5'd8 && curr_osc_odd_w && stream_desc_active_w &&
+        curr_control_r[2:0] == 3'b000 && curr_rts_r == 8'h09;
+    generate if (ENABLE_NATIVE_STREAM) begin : gen_native_stream
+        native_doc_stream_cursor cursor(
+            .clk(clk_i),.rst_n(reset_n_i),.enable(native_stream_enable_i),
+            .wr(native_stream_wr_i),.reg_addr(native_stream_reg_i),.data(native_stream_data_i),
+            .status(native_stream_status_o),.query_track(curr_osc_r[2:1]),
+            .active(stream_desc_active_w),.at_end(stream_desc_end_w),.addr(stream_desc_addr_w),
+            .advance(stream_advance_r),.advance_track(stream_advance_track_r),
+            .step(stream_advance_step_r));
+    end else begin : gen_no_native_stream
+        assign native_stream_status_o=8'h00;
+        assign stream_desc_active_w=1'b0;
+        assign stream_desc_end_w=1'b0;
+        assign stream_desc_addr_w=19'h0;
+    end endgenerate
 
     wire [2:0] curr_wts_w =
     curr_rts_r[5:3];
@@ -1319,6 +1351,11 @@ end
             osc_state_r <= OSC_IDLE;
             wave_address_o <= '0;
             wave_bank_o <= 1'b0;
+            native_stream_wave_o <= 1'b0;
+            native_stream_addr_o <= 19'h0;
+            stream_advance_r <= 1'b0;
+            stream_advance_track_r <= 2'b0;
+            stream_advance_step_r <= 8'h0;
             wave_rd_o <= '0;
             loaded_wds_pending_r <= '0;
 halt_zero_r <= 1'b0;
@@ -1441,6 +1478,7 @@ debug_mix_clip_r <= 8'h00;
         end else begin
 
             wave_rd_o <= '0;
+            stream_advance_r <= 1'b0;
 
             if (host_access_r) begin
                 host_request_pending_r <= 1'b1;
@@ -2134,11 +2172,22 @@ if (!halt_w) begin
             // RTS bit 6 selects the lower or upper
             // 64K waveform RAM bank.
             loaded_wds_pending_r <= 1'b0;
-            wave_address_o <= addr_w;
-            wave_bank_o <= curr_rts_r[6];
-            wave_rd_o <= 1'b1;
-
-            osc_state_r <= OSC_HANDLE_DATA;
+            native_stream_wave_o <= stream_current_w;
+            native_stream_addr_o <= stream_desc_addr_w;
+            if (stream_current_w && stream_desc_end_w) begin
+                // The cursor has reached exclusive EOF. Feed a real DOC zero
+                // stopper, without issuing an out-of-range SDRAM request.
+                ram_wds_we_r <= 1'b1;
+                ram_wds_din_r <= 8'h00;
+                curr_wds_r <= 8'h00;
+                halt_zero_r <= 1'b1;
+                osc_state_r <= OSC_HALT;
+            end else begin
+                wave_address_o <= addr_w;
+                wave_bank_o <= curr_rts_r[6];
+                wave_rd_o <= 1'b1;
+                osc_state_r <= OSC_HANDLE_DATA;
+            end
 
         end else begin
             // When halted but in one-shot mode, clear accumulator
@@ -2363,6 +2412,15 @@ task automatic osc_acc();
         curr_osc_r < 5'd8 && curr_rts_r[7] &&
         curr_mode_w == MODE_FREE && overflow) begin
         masked_acc_w = masked_acc_w | curr_acc_limit_w[24:1];
+        overflow = 1'b0;
+    end
+    if (stream_current_w) begin
+        // The normal RTS=09 accumulator supplies the 9-bit fractional
+        // phase. The difference in integer phase, modulo 256, is the
+        // number of source bytes advanced by this oscillator scan.
+        stream_advance_r <= 1'b1;
+        stream_advance_track_r <= curr_osc_r[2:1];
+        stream_advance_step_r <= temp_acc[16:9] - curr_acc_r[16:9];
         overflow = 1'b0;
     end
     halt_overflow_r <= overflow;
@@ -2754,4 +2812,86 @@ module osc_reg_ram #(
 
     assign data_o = osc_reg_r[osc_i];
 
+endmodule
+
+
+// 512 KiB backing pool. This experimental cursor is deliberately independent
+// of the standard DOC register map and is enabled only by native slot opt-in.
+// One selected descriptor is written while disabled, then committed with F1.
+// A one-shot EOF produces a zero stopper; a loop keeps fractional phase and
+// wraps by the exact integer overshoot. Tracker frequencies <=4096 imply
+// a maximum advance of 8 bytes per scan, so loops of >=8 bytes suffice.
+// Out-of-contract steps fail closed and set fault rather than reading a
+// wrong sample. No MCU work or memory-port request is issued by this module.
+module native_doc_stream_cursor (
+    input wire clk,rst_n,enable,wr,
+    input wire [7:0] reg_addr,data,
+    output wire [7:0] status,
+    input wire [1:0] query_track,
+    output wire active,at_end,
+    output wire [18:0] addr,
+    input wire advance,
+    input wire [1:0] advance_track,
+    input wire [7:0] step
+);
+    reg [1:0] selected;
+    reg [19:0] pos[0:3],limit[0:3],repeat_pos[0:3];
+    reg [3:0] armed,looped,fault;
+    wire [20:0] next_pos={1'b0,pos[advance_track]}+{13'b0,step};
+    wire [20:0] loop_next={1'b0,repeat_pos[advance_track]}+
+                          (next_pos-{1'b0,limit[advance_track]});
+    wire config_valid = pos[selected]<limit[selected] &&
+        limit[selected]<=20'h80000 &&
+        (!data[1] || (repeat_pos[selected]<limit[selected] &&
+        ({1'b0,repeat_pos[selected]}+21'd8)<={1'b0,limit[selected]}));
+    assign status={fault[selected],5'b0,looped[selected],armed[selected]};
+    assign active=enable && armed[query_track];
+    assign at_end=fault[query_track] || pos[query_track]>=limit[query_track];
+    assign addr=pos[query_track][18:0];
+    integer k;
+    always @(posedge clk) begin
+        if(!rst_n || !enable) begin
+            selected<=0;armed<=0;looped<=0;fault<=0;
+            for(k=0;k<4;k=k+1) begin
+                pos[k]<=0;limit[k]<=0;repeat_pos[k]<=0;
+            end
+        end else begin
+            if(advance && armed[advance_track] && !fault[advance_track]) begin
+                if(step>8) begin
+                    fault[advance_track]<=1;
+                    pos[advance_track]<=limit[advance_track];
+                end else if(next_pos >= {1'b0,limit[advance_track]}) begin
+                    if(looped[advance_track])
+                        pos[advance_track]<=loop_next[19:0];
+                    else
+                        pos[advance_track]<=limit[advance_track];
+                end else pos[advance_track]<=next_pos[19:0];
+            end
+            if(wr) begin
+                if(reg_addr==8'he7) selected<=data[1:0];
+                else if(reg_addr==8'hf1) begin
+                    if(!data[0]) begin
+                        armed[selected]<=0;looped[selected]<=0;fault[selected]<=0;
+                    end else if(!armed[selected]) begin
+                        armed[selected]<=config_valid;
+                        looped[selected]<=data[1] && config_valid;
+                        fault[selected]<=!config_valid;
+                    end
+                end else if(!armed[selected]) begin
+                    case(reg_addr)
+                        8'he8:pos[selected][7:0]<=data;
+                        8'he9:pos[selected][15:8]<=data;
+                        8'hea:pos[selected][19:16]<=data[3:0];
+                        8'heb:limit[selected][7:0]<=data;
+                        8'hec:limit[selected][15:8]<=data;
+                        8'hed:limit[selected][19:16]<=data[3:0];
+                        8'hee:repeat_pos[selected][7:0]<=data;
+                        8'hef:repeat_pos[selected][15:8]<=data;
+                        8'hf0:repeat_pos[selected][19:16]<=data[3:0];
+                        default: ;
+                    endcase
+                end
+            end
+        end
+    end
 endmodule

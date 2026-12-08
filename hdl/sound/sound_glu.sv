@@ -150,7 +150,21 @@ output [7:0] debug_128k_status_o,
     wire native_queue_busy_w;
     reg native_read_req_r, native_clear_r;
     reg native_pair_assist_r;
-    reg [16:0] native_byte_addr_r;
+    reg native_stream_enable_r,native_pool_select_r;
+    reg [2:0] native_pool_bank_r;
+    reg [21:0] native_byte_addr_r;
+    wire [7:0] native_stream_status_w;
+    wire native_stream_wave_w;
+    wire [18:0] native_stream_addr_w;
+    wire native_stream_live_w = slot_direct_w && native_owner_w && native_stream_enable_r;
+    // Physical pool $340000-$3BFFFF: relative to DOC base $040000.
+    wire [21:0] native_transfer_addr_w = native_stream_live_w && native_pool_select_r ?
+        {3'b110,native_pool_bank_r,sound_ptr_hi_r,sound_ptr_lo_r} :
+        {5'b0,sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
+    wire stream_ext_write_w = ENABLE && native_stream_live_w && sd_sel_w &&
+        a2bus_if.data_in_strobe && !a2bus_if.rw_n && access_doc_w &&
+        sound_ptr_hi_r==8'h00 && sound_ptr_lo_r>=8'he7 && sound_ptr_lo_r<=8'hf2;
+    wire stream_descriptor_wr_w=stream_ext_write_w && sound_ptr_lo_r!=8'hf2;
     assign native_transport_busy_o = native_queue_busy_w;
     localparam [15:0] SOUND_CONTROL_ADDR = 16'hC03C;
     localparam [15:0] SOUND_DATA_ADDR = 16'hC03D;
@@ -247,8 +261,11 @@ assign debug_sound_control_o =
         always_comb doc_shadow_q = doc_data_o_w;
     end endgenerate
 
-    wire [7:0] native_reg_data_w = (sound_ptr_lo_r == 8'hE1) ?
-        debug_osc_en_o : doc_shadow_q;
+    wire [7:0] native_reg_data_w =
+        native_stream_live_w && sound_ptr_hi_r==0 && sound_ptr_lo_r==8'hf1 ? native_stream_status_w :
+        native_stream_live_w && sound_ptr_hi_r==0 && sound_ptr_lo_r==8'hf2 ?
+            {native_pool_select_r,4'b0,native_pool_bank_r} :
+        (sound_ptr_lo_r == 8'hE1) ? debug_osc_en_o : doc_shadow_q;
     wire [7:0] glu_reg_data_w =
         (a2bus_if.addr[1:0] == 2'b00) ? sound_control_r :
         (a2bus_if.addr[1:0] == 2'b01) ?
@@ -265,7 +282,7 @@ assign debug_sound_control_o =
          a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
          a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
          a2bus_if.addr[3:0] == 4'h9 ? (debug_128k_status_o |
-            (slot_direct_w ? {4'b0000,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
+            (slot_direct_w ? {1'b0,native_stream_enable_r,1'b1,1'b0,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
@@ -333,7 +350,7 @@ assign debug_128k_status_o =
             wire [20:0] q_addr;
             wire [31:0] q_data;
             wire [3:0] q_be;
-            native_doc_transport transport (
+            native_doc_transport #(.ADDR_WIDTH(22)) transport (
                 .clk(a2bus_if.clk_logic), .rst_n(a2bus_if.system_reset_n),
                 .push_write(slot_direct_w && native_owner_w && glu_mem_wr_r),
                 .push_read(slot_direct_w && native_owner_w && native_read_req_r),
@@ -438,7 +455,10 @@ assign debug_128k_status_o =
             native_read_req_r <= 1'b0;
             native_clear_r <= 1'b0;
             native_pair_assist_r <= 1'b0;
-            native_byte_addr_r <= 17'h0;
+            native_stream_enable_r <= 1'b0;
+            native_pool_select_r <= 1'b0;
+            native_pool_bank_r <= 3'b0;
+            native_byte_addr_r <= 22'h0;
             glu_mem_addr_r <= 21'h0;
             glu_mem_byte_en_r <= 4'b1111;
             doc_wr_r <= 1'b0;
@@ -457,15 +477,26 @@ assign debug_128k_status_o =
             native_clear_r <= 1'b0;
             doc_wr_r <= 1'b0;
             doc_rd_r <= 1'b0;
-            if (!slot_direct_w || !native_owner_w) native_pair_assist_r <= 1'b0;
+            if (!slot_direct_w || !native_owner_w) begin
+                native_pair_assist_r <= 1'b0;
+                native_stream_enable_r <= 1'b0;
+                native_pool_select_r <= 1'b0;
+                native_pool_bank_r <= 0;
+            end
 
             if (ENABLE && slot_direct_w && native_owner_w && native_slot_sel_i &&
                 a2bus_if.addr[3:0] == 4'hA && a2bus_if.data_in_strobe && !a2bus_if.rw_n) begin
-                native_byte_addr_r <= {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
+                native_byte_addr_r <= native_transfer_addr_w;
                 native_read_req_r <= a2bus_if.data[0];
                 native_clear_r <= a2bus_if.data[1] && !a2bus_if.data[0];
                 if (a2bus_if.data == 8'h04) native_pair_assist_r <= 1'b1;
                 if (a2bus_if.data == 8'h08) native_pair_assist_r <= 1'b0;
+                if (a2bus_if.data == 8'h10) native_stream_enable_r <= 1'b1;
+                if (a2bus_if.data == 8'h20) begin
+                    native_stream_enable_r <= 1'b0;
+                    native_pool_select_r <= 1'b0;
+                    native_pool_bank_r <= 0;
+                end
             end else if (ENABLE && glu_sel_w &&
                 a2bus_if.data_in_strobe &&
                 !a2bus_if.rw_n) begin
@@ -482,7 +513,7 @@ assign debug_128k_status_o =
                             // Native-compatible while locked: bit 4 is
                             // ignored and every upload targets bank 0.
                             glu_mem_wr_r <= 1'b1;
-                            native_byte_addr_r <= {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
+                            native_byte_addr_r <= native_transfer_addr_w;
                             sound_128k_key_state_r <= 3'd0;
 
                             if (sound_ram_bank_w)
@@ -498,7 +529,13 @@ assign debug_128k_status_o =
                             glu_mem_byte_en_r <=
                                 1'b1 << sound_ptr_lo_r[1:0];
                         end else if (access_doc_w) begin
-                            if (ENABLE_128K_EXTENSION &&
+                            if (stream_ext_write_w) begin
+                                if (sound_ptr_lo_r==8'hf2) begin
+                                    native_pool_select_r <= a2bus_if.data[7];
+                                    native_pool_bank_r <= a2bus_if.data[2:0];
+                                end
+                                sound_128k_key_state_r <= 3'd0;
+                            end else if (ENABLE_128K_EXTENSION &&
                                 extension_addr_w) begin
                                 // Consume extension commands instead of
                                 // forwarding the unused $E2-$E6 addresses
@@ -629,7 +666,7 @@ wire doc_mem_rd_w;
 
     always_ff @(posedge a2bus_if.clk_logic) begin
         if (doc_mem_rd_w) begin
-            doc_mem_offset_r <= wave_addr_w[1:0];
+            doc_mem_offset_r <= native_stream_wave_w ? native_stream_addr_w[1:0] : wave_addr_w[1:0];
         end
     end
 
@@ -691,7 +728,8 @@ wire doc_mem_rd_w;
             // New external 128KiB slots: byte $080000-$09FFFF and
             // $0A0000-$0BFFFF, relative to the DOC port base $040000.
             // Native bank unlock and physical $040000-$05FFFF unchanged.
-            assign doc_mem_if.addr = (ENABLE_MB_128K_BANKS && external_bank_w) ?
+            assign doc_mem_if.addr = native_stream_wave_w ? {4'b0110,native_stream_addr_w[18:2]} :
+                (ENABLE_MB_128K_BANKS && external_bank_w) ?
                 {4'b0000,1'b1,(mb_instrument_bank_i == 2'd2),wave_bank_w,wave_addr_w[15:2]} :
                 {5'b00000, external_bank_w,
                  external_bank_w ? (mb_instrument_bank_i == 2'd2) : wave_bank_active_w,
@@ -904,12 +942,20 @@ assign debug_internal_ctrl_data_o =
     doc5503 #(
         .ENABLE_MB_HALF_LOOP(ENABLE_MB_EXTERNAL_BANK),
         .ENABLE_MB_SUSTAIN_ONLY(ENABLE_MB_128K_BANKS),
-        .ENABLE_NATIVE_NTP_RETARGET(MB_DOC_MODE && !USE_BSRAM)
+        .ENABLE_NATIVE_NTP_RETARGET(MB_DOC_MODE && !USE_BSRAM),
+        .ENABLE_NATIVE_STREAM(MB_DOC_MODE && !USE_BSRAM)
     ) doc5503 (
         .clk_i(a2bus_if.clk_logic),
         .reset_n_i(a2bus_if.system_reset_n),
         .clk_en_i(a2bus_if.clk_7M_posedge),
         .ntp_loop_assist_i(slot_direct_w && native_owner_w && native_pair_assist_r),
+        .native_stream_enable_i(native_stream_live_w),
+        .native_stream_wr_i(stream_descriptor_wr_w),
+        .native_stream_reg_i(sound_ptr_lo_r),
+        .native_stream_data_i(a2bus_if.data),
+        .native_stream_status_o(native_stream_status_w),
+        .native_stream_wave_o(native_stream_wave_w),
+        .native_stream_addr_o(native_stream_addr_w),
         .mb_half_loop_enable_i(mb_owner_w && ENABLE_MB_EXTERNAL_BANK &&
             (mb_instrument_bank_i == 2'd1 || mb_instrument_bank_i == 2'd2)),
         .cs_n_i(~(doc_host_wr_w || doc_host_rd_w)),
@@ -1049,9 +1095,9 @@ endmodule
 
 
 // Eight-operation FIFO, including active head. One issue edge per job.
-module native_doc_transport (
+module native_doc_transport #(parameter int ADDR_WIDTH=17) (
     input wire clk,rst_n,push_write,push_read,clear,
-    input wire [16:0] byte_addr,
+    input wire [ADDR_WIDTH-1:0] byte_addr,
     input wire [7:0] byte_data,
     output wire busy,
     output wire [7:0] status,
@@ -1064,7 +1110,7 @@ module native_doc_transport (
     output wire [31:0] port_data,
     output wire [3:0] port_be
 );
-    reg [25:0] fifo[0:7];
+    reg [ADDR_WIDTH+8:0] fifo[0:7];
     reg [2:0] wp,rp;
     reg [3:0] count;
     localparam IDLE=2'd0, ISSUE=2'd1, WAIT_ACK=2'd2;
@@ -1074,12 +1120,12 @@ module native_doc_transport (
     wire retire=(state==WAIT_ACK)&&port_ready;
     wire full=(count==8);
     wire accept=request&&(!full||retire);
-    wire [25:0] head=fifo[rp];
+    wire [ADDR_WIDTH+8:0] head=fifo[rp];
     assign busy=(count!=0)||request;
     assign status={busy,full,(drops!=0),read_valid,count};
-    assign port_wr=(state==ISSUE)&&!head[25];
-    assign port_rd=(state==ISSUE)&&head[25];
-    assign port_addr={6'b0,head[24:10]};
+    assign port_wr=(state==ISSUE)&&!head[ADDR_WIDTH+8];
+    assign port_rd=(state==ISSUE)&&head[ADDR_WIDTH+8];
+    assign port_addr={{(23-ADDR_WIDTH){1'b0}},head[ADDR_WIDTH+7:10]};
     assign port_be=4'b0001<<head[9:8];
     assign port_data={4{head[7:0]}};
     always @(posedge clk) begin
@@ -1105,7 +1151,7 @@ module native_doc_transport (
                 IDLE: if(count!=0&&port_available&&!port_ready) state<=ISSUE;
                 ISSUE: state<=WAIT_ACK;
                 WAIT_ACK: if(port_ready) begin
-                    if(head[25]) begin
+                    if(head[ADDR_WIDTH+8]) begin
                         read_data<=port_q[8*head[9:8]+:8];
                         read_valid<=1;
                     end
