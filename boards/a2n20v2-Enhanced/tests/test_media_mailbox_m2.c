@@ -205,6 +205,11 @@ static void *m2_test_malloc(size_t n)
     return (m2_force_low_heap || (m2_max_alloc && n>m2_max_alloc))?
         NULL:malloc(n);
 }
+#include "heap_diag.h"
+void *heap_diag_catalog_alloc(heap_diag_catalog_t which,size_t bytes){(void)which;return m2_test_malloc(bytes);}
+void heap_diag_catalog_free(heap_diag_catalog_t which,void *ptr){(void)which;free(ptr);}
+void heap_diag_catalog(heap_diag_catalog_t which,unsigned bytes){(void)which;(void)bytes;}
+void heap_diag_snapshot(const char *where){(void)where;}
 #define malloc m2_test_malloc
 /* Include real source to exercise static mb_service_once(). */
 #include "media_mailbox.c"
