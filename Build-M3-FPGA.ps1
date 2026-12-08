@@ -30,8 +30,7 @@ $root=$PSScriptRoot
 $branch=(& git -C $root branch --show-current | Out-String).Trim()
 $allowedFpgaBranches=@(
     'petar/m3-sd-sector-burst-20261123',
-    'petar/m3-mb-timing-prodos-suite-20261123',
-    'petar/m9-sd-burst-write-a1'
+    'petar/m3-mb-timing-prodos-suite-20261123'
 )
 if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M3 branch; current '$branch'."
