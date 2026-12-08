@@ -47,6 +47,18 @@
 #define MEDIA_RESULT_M2_RETRY    0xEAu /* concurrent now-playing snapshot */
 
 
+/* SMM3 staging-only protocol over existing slot 3 FIFO:
+ * BEGIN: size in write registers +8..B; ACK then send FIFO bytes.
+ * COMMIT: CRC32 in +8..B; drain before commit; QUERY reply length 17.
+ * ABORT releases staging region. No DOC binding is implemented here. */
+#define MEDIA_CMD_SMM_CAPS      0x30u
+#define MEDIA_CMD_SMM_BEGIN     0x31u
+#define MEDIA_CMD_SMM_COMMIT    0x32u
+#define MEDIA_CMD_SMM_QUERY     0x33u
+#define MEDIA_CMD_SMM_ABORT     0x34u
+#define MEDIA_RESULT_SMM_BUSY   0xF0u
+#define MEDIA_RESULT_SMM_NOMEM  0xF1u
+#define MEDIA_RESULT_SMM_VERIFY 0xF2u
 #define MEDIA_RESULT_OK         0x00u
 #define MEDIA_RESULT_PONG       0xA5u
 #define MEDIA_RESULT_NO_SONG    0xE2u

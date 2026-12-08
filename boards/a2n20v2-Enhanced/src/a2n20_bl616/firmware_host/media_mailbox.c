@@ -26,6 +26,10 @@
 #include <ctype.h>
 #include "media_mailbox.h"
 #include "mod_filename.h"
+#ifdef A2_SMM_ENABLED
+#include "smm_ntp_stage.h"
+static uint16_t s_ntp_overflow_start;
+#endif
 
 #define MB_STATUS_ADDR         0x800000u
 #define MB_ACK_ADDR            0x800010u
@@ -553,6 +557,12 @@ static void mb_drain(uint16_t remaining)
         const uint16_t n=(remaining>MB_RX_CHUNK)?MB_RX_CHUNK:remaining;
         // XFER7 stream read pops n Apple bytes, one per read strobe.
         fpga_spi_xfer_read(MEDIA_SPACE,0,s_rx,n);
+#ifdef A2_SMM_ENABLED
+        const uint8_t state=smm_ntp_info().state;
+        if(state==SMM_STAGE_RECEIVING || state==SMM_STAGE_FAULT){
+            if(state==SMM_STAGE_RECEIVING)(void)smm_ntp_push(s_rx,n);
+        } else
+#endif
         if(s_test_active){
             for(uint16_t j=0;j<n;j++)s_xor^=s_rx[j];
             s_received+=(uint32_t)n;
@@ -570,7 +580,39 @@ static void mb_drain(uint16_t remaining)
 
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
+#ifdef A2_SMM_ENABLED
+    const smm_stage_info_t st=smm_ntp_info();
+    /* Staging owns the inbound FIFO until commit/abort. Do not allow
+     * legacy commands to reinterpret or clear a partial upload. */
+    if((st.state==SMM_STAGE_RECEIVING||st.state==SMM_STAGE_FAULT) &&
+       cmd!=MEDIA_CMD_SMM_COMMIT && cmd!=MEDIA_CMD_SMM_ABORT &&
+       cmd!=MEDIA_CMD_SMM_QUERY && cmd!=MEDIA_CMD_SMM_CAPS)return MEDIA_RESULT_SMM_BUSY;
+#endif
     switch(cmd){
+#ifdef A2_SMM_ENABLED
+    case MEDIA_CMD_SMM_CAPS:return s_m2_hw?0x53u:MEDIA_RESULT_M2_OLD_FPGA;
+    case MEDIA_CMD_SMM_BEGIN:
+        if(!s_m2_hw||s_test_active||s_m2_armed||s_info.queued||
+           s_info.overflows==UINT16_MAX||st.state!=SMM_STAGE_IDLE)return MEDIA_RESULT_SMM_BUSY;
+        if(!smm_ntp_begin(s_info.expected_len))return MEDIA_RESULT_SMM_NOMEM;
+        s_ntp_overflow_start=s_info.overflows;
+        osd_log("SMM NTP BEGIN %lu",(unsigned long)s_info.expected_len);
+        return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_COMMIT:
+        if(s_info.overflows!=s_ntp_overflow_start)smm_ntp_fault();
+        if(!smm_ntp_commit(s_info.expected_len))return MEDIA_RESULT_SMM_VERIFY;
+        osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
+        return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_ABORT:
+        smm_ntp_abort();return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_QUERY: {
+        if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
+        m2_reply_reset();m2_reply_byte(17u);m2_reply_byte(st.state);
+        uint32_t fields[4]={st.region.base,st.region.size,st.received,st.crc};
+        for(unsigned i=0;i<4;i++)for(unsigned j=0;j<4;j++)m2_reply_byte((uint8_t)(fields[i]>>(8*j)));
+        return MEDIA_RESULT_OK;
+    }
+#endif
     case MEDIA_CMD_PING:
         return MEDIA_RESULT_PONG;
     case MEDIA_CMD_M2_CAPS:
@@ -687,8 +729,17 @@ static bool mb_service_once(void)
     const uint8_t cmd=s[4],seq=s[10];
     if(cmd_pending && cmd==MEDIA_CMD_BEGIN_TEST)
         s_expected=s_info.expected_len;
-    if(cmd_pending && cmd==MEDIA_CMD_BEGIN_TEST)
+    if(cmd_pending && cmd==MEDIA_CMD_BEGIN_TEST){
+#ifdef A2_SMM_ENABLED
+        if(smm_ntp_info().state==SMM_STAGE_RECEIVING || smm_ntp_info().state==SMM_STAGE_FAULT){
+            mb_drain(s_info.queued);
+            mb_write(MB_RESULT_ADDR,MEDIA_RESULT_SMM_BUSY);
+            mb_write(MB_ACK_ADDR,seq);
+            return true;
+        }
+#endif
         (void)mb_handle_cmd(cmd);
+    }
 
     // Always empty the FIFO: a stale/aborted Apple transfer cannot block
     // another new transfer. Store only the diagnostic count and XOR in M1.
@@ -724,6 +775,9 @@ static bool mb_service_once(void)
 
 static void mb_selftest(void)
 {
+#ifdef A2_SMM_ENABLED
+    if(smm_ntp_info().state!=SMM_STAGE_IDLE){osd_log("M1 SELFTEST: SMM BUSY");return;}
+#endif
     if(!s_info.online || s_info.queued ||
        (s_info.flags & MB_F_CMD_PENDING) || s_test_active){
         osd_log("M1 SELFTEST: BUSY/OFFLINE");

@@ -1,0 +1,34 @@
+#include "smm_ntp_stage.h"
+#include "fpga_spi.h"
+#include <assert.h>
+#include <string.h>
+#include <stdio.h>
+static uint8_t ram[SMM_CAPACITY];
+static bool corrupt;
+void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_t len){
+    assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
+    memcpy(ram+addr-SMM_BASE,data,len);
+}
+void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
+    assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
+    memcpy(data,ram+addr-SMM_BASE,len);if(corrupt)data[0]^=1;
+}
+int main(void){
+    static const uint8_t check[]="123456789";
+    assert(smm_ntp_begin(9));assert(smm_ntp_push(check,4));assert(smm_ntp_push(check+4,5));
+    assert(smm_ntp_commit(0xcbf43926u));assert(smm_ntp_info().state==SMM_STAGE_READY);
+    assert(!smm_ntp_begin(9)&&!smm_ntp_push(check,9));smm_ntp_abort();
+    assert(smm_ntp_begin(10));assert(smm_ntp_push(check,9));assert(!smm_ntp_commit(0xcbf43926u));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();
+    assert(smm_ntp_begin(9));corrupt=true;assert(!smm_ntp_push(check,9));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();corrupt=false;
+    smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
+    const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
+    uint8_t b[256];for(unsigned i=0;i<256;i++)b[i]=(uint8_t)i;
+    for(uint32_t i=0;i<size;i+=sizeof b)assert(smm_ntp_push(b,sizeof b));
+    /* CRC independently calculated using Python zlib for repeated 0..255. */
+    assert(smm_ntp_commit(0xcde98fd4u));
+    smm_stage_info_t st=smm_ntp_info();assert(st.received==size&&st.region.base>=mod.base+mod.size);
+    for(uint32_t i=0;i<mod.size;i++)assert(ram[mod.base-SMM_BASE+i]==0x69);
+    smm_ntp_abort();assert(smm_free(SMM_MOD_SAMPLE,mod.handle));
+    smm_stats_t stats;smm_snapshot(&stats,NULL);assert(stats.free_bytes==SMM_CAPACITY);
+    puts("PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release");
+}

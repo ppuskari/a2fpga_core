@@ -17,12 +17,14 @@ jobs:
           /tmp/smm
           gcc -std=c11 -O2 -Wall -Wextra -Werror -DA2_SMM_ENABLED -DHXCMOD_MAXCHANNELS=8 -I"$H" -I"$S" "$ROOT/tests/test_smm_mod_coexist.c" "$H/sdram_manager.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" -o /tmp/smm-mod
           /tmp/smm-mod
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp
+          /tmp/smm-ntp
       - name: Legacy MOD cache and renderer regression
         run: |
           ROOT=boards/a2n20v2-Enhanced
           H="$ROOT/src/a2n20_bl616/firmware_host"
           S="$ROOT/src/a2n20_bl616/firmware"
           for T in test_mcu_mod_large test_mcu_mod_multichannel test_mcu_mod_pattern_cache test_mcu_mod_sample_windows; do
-            gcc -std=gnu11 -O2 -DHXCMOD_MAXCHANNELS=8 -I"$H" -I"$S" -I"$H/third_party/hxcmod" "$ROOT/tests/$T.c" "$H/mcu_mod_format.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" "$H/third_party/hxcmod/hxcmod.c" -lm -o /tmp/$T
+            gcc -std=gnu11 -O2 -DHXCMOD_MAXCHANNELS=8 -DMOD_PATTERN_CACHE_PAGES=16 -I"$H" -I"$S" -I"$H/third_party/hxcmod" "$ROOT/tests/$T.c" "$H/mcu_mod_format.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" "$H/third_party/hxcmod/hxcmod.c" -lm -o /tmp/$T
             /tmp/$T
           done
