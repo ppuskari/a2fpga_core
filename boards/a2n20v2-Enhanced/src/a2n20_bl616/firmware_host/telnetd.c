@@ -31,6 +31,7 @@
 #include "menu.h"
 #include "usbh_xinput.h"
 #include "telnetd.h"
+#include "ftpd.h"
 #include "fpga_spi.h"
 #include "boot_timeline.h"   /* 'b' = boot-milestone timeline */
 #include "media_mailbox.h" /* p/P = slot-3 media mailbox probe/loopback */
@@ -84,6 +85,14 @@ static int tn_send(int fd, const void *buf, int len)
 static void tn_puts(int fd, const char *s)
 {
     tn_send(fd, s, (int)strlen(s));
+}
+
+/* Direct response from the Telnet task; never goes through the tee ring. */
+static void tn_ftp_perf_line(void *ctx,const char *line)
+{
+    int fd=*(const int *)ctx;
+    tn_puts(fd,line);
+    tn_puts(fd,"\r\n");
 }
 
 /* ---- bus-event FIFO snapshot (diagnostic; 'd' in the console) -------------
@@ -360,7 +369,7 @@ static void session(int fd)
     tn_send(fd, nego, sizeof(nego));
     tn_puts(fd, "\r\nA2FPGA a2n20v2-Enhanced remote console\r\n"
                 "keys: c=console m=menu p/P=media test, j/J=jukebox folder/tree, n/N=next/prev, 1/0=once/repeat, k=stop\r\n"
-                "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
+                "other: f=last FTP timings d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
 
@@ -435,6 +444,12 @@ static void session(int fd)
             if(esc_st==0 && !menu_mode && ch=='k') {
                 mod_audio_request_stop();
                 tn_puts(fd,"\r\n-- MOD STOP REQUESTED --\r\n");
+                continue;
+            }
+            if (esc_st == 0 && ch == 'f' && !menu_mode) {
+                tn_puts(fd,"\r\n-- FTP SAVED TIMINGS (SINCE BOOT) --\r\n");
+                ftpd_perf_dump(false,tn_ftp_perf_line,&fd);
+                ftpd_perf_dump(true,tn_ftp_perf_line,&fd);
                 continue;
             }
             if (esc_st == 0 && ch == 'p' && !menu_mode) {

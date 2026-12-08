@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k')
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m8-split-slots-a2r7a-ftp-report','petar/m4-instrument-128k-a3-turbo2k')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
@@ -245,7 +245,7 @@ function Build-Stage2 {
         Pop-Location
     }
     # Read-only linker audit: keep the generated map, never modify SDK linker files.
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m8-split-slots-a2r7a-ftp-report')) {
         $maps=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter '*.map' -File -Recurse)
         foreach($map in $maps) {
             Write-Host "Network/heap linker map: $($map.FullName)"
@@ -268,7 +268,7 @@ function Build-Stage2 {
         timestampUtc=(Get-Date).ToUniversalTime().ToString('o')
         readbackVerified=$false
     }
-    if($record.branch -eq 'petar/m8-split-slots-a2r7-net-memory') {
+    if($record.branch -in @('petar/m8-split-slots-a2r7-net-memory','petar/m8-split-slots-a2r7a-ftp-report')) {
         $profileLine=@(Get-ChildItem -LiteralPath (Join-Path $hostDir 'build') -Filter 'CMakeCache.txt' -File -Recurse | Select-String -Pattern '^A2_NET_PROFILE:STRING=(BASELINE|HEAP_ONLY|TUNED)$')
         if($profileLine.Count -ne 1) { Fail 'A2R7 network profile missing or ambiguous in generated CMake cache.' }
         $record['networkProfile']=($profileLine[0].Line -split '=',2)[1]

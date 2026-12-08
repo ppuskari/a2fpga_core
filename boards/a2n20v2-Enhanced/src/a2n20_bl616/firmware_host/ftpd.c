@@ -27,6 +27,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "bflb_mtimer.h"
+#include "mm.h"
 
 #include "disk.h"
 #include "osd_console.h"
@@ -310,19 +311,94 @@ static int perf_fs(ftp_perf_t *p,fs_req_t *r)
     return rc;
 }
 
-static void perf_report(const char *op,bool ok,const ftp_perf_t *p)
+/* Keep a completed record for each direction independent of the lossy
+ * eight-line Telnet tee. State is separate so a previous result cannot
+ * be mistaken for the active transfer. No allocations or network I/O
+ * while the SDK IRQ-save lock is held. */
+typedef struct {
+    ftp_perf_t perf;
+    uint64_t elapsed;
+    uint32_t seq;
+    bool ok;
+} ftp_saved_t;
+enum { FTP_PERF_IDLE, FTP_PERF_DATA, FTP_PERF_CLOSE, FTP_PERF_REPLY };
+static ftp_saved_t s_perf_last[2];
+static unsigned s_perf_state[2];
+
+static void perf_state(bool upload,unsigned state)
+{
+    uintptr_t flags=mm_lock_save();
+    s_perf_state[upload?1:0]=state;
+    mm_unlock_restore(flags);
+}
+
+static void perf_save(bool upload,bool ok,const ftp_perf_t *p)
 {
     const uint64_t elapsed=perf_now()-p->start_us;
-    const uint64_t rate=elapsed ? p->bytes*1000000ull/elapsed : 0;
+    uintptr_t flags=mm_lock_save();
+    ftp_saved_t *s=&s_perf_last[upload?1:0];
+    s->perf=*p;
+    s->elapsed=elapsed;
+    if(++s->seq==0) s->seq=1;
+    s->ok=ok;
+    s_perf_state[upload?1:0]=FTP_PERF_REPLY;
+    mm_unlock_restore(flags);
+}
+
+static void perf_print(bool upload,const ftp_saved_t *s,
+                       void (*emit)(void *,const char *),void *ctx)
+{
+    char line[OSD_CONSOLE_LINE_CAP];
+    const ftp_perf_t *p=&s->perf;
+    const uint64_t rate=s->elapsed ? p->bytes*1000000ull/s->elapsed : 0;
     const uint64_t wait=p->fs_us>=p->fat_us?p->fs_us-p->fat_us:0;
-    /* Integer rates and ms, no float printf or per-chunk output. */
-    osd_log("FTP PERF %s %s KIB=%lu MS=%lu",op,ok?"OK":"FAIL",
-        (unsigned long)(p->bytes/1024u),(unsigned long)(elapsed/1000u));
-    osd_log("FTP PERF B/S=%lu CHUNKS=%lu",(unsigned long)rate,(unsigned long)p->chunks);
-    osd_log("FTP PERF MS FAT=%lu WAIT=%lu NET=%lu",
+    snprintf(line,sizeof(line),"FTP PERF %s %s KIB=%lu MS=%lu",
+        upload?"STOR":"RETR",s->ok?"OK":"FAIL",
+        (unsigned long)(p->bytes/1024u),(unsigned long)(s->elapsed/1000u));
+    emit(ctx,line);
+    snprintf(line,sizeof(line),"FTP PERF B/S=%lu CHUNKS=%lu",(unsigned long)rate,(unsigned long)p->chunks);
+    emit(ctx,line);
+    snprintf(line,sizeof(line),"FTP PERF MS FAT=%lu WAIT=%lu NET=%lu",
         (unsigned long)(p->fat_us/1000u),(unsigned long)(wait/1000u),
         (unsigned long)(p->net_us/1000u));
-    osd_log("FTP PERF CLOSE MS=%lu",(unsigned long)(p->close_us/1000u));
+    emit(ctx,line);
+    snprintf(line,sizeof(line),"FTP PERF CLOSE MS=%lu",(unsigned long)(p->close_us/1000u));
+    emit(ctx,line);
+}
+
+void ftpd_perf_dump(bool upload,void (*emit)(void *,const char *),void *ctx)
+{
+    if(!emit) return;
+    ftp_saved_t s;
+    unsigned state;
+    uintptr_t flags=mm_lock_save();
+    s=s_perf_last[upload?1:0];
+    state=s_perf_state[upload?1:0];
+    mm_unlock_restore(flags);
+    const char *phase=state==FTP_PERF_DATA?"DATA":
+        state==FTP_PERF_CLOSE?"CLOSE":state==FTP_PERF_REPLY?"REPLY":"IDLE";
+    char line[OSD_CONSOLE_LINE_CAP];
+    snprintf(line,sizeof(line),"FTP LAST %s SEQ=%lu STATE=%s",
+        upload?"STOR":"RETR",(unsigned long)s.seq,phase);
+    emit(ctx,line);
+    if(s.seq) perf_print(upload,&s,emit,ctx);
+    else emit(ctx,"FTP PERF NO COMPLETED TRANSFER SINCE BOOT");
+}
+
+static void perf_osd(void *ctx,const char *line)
+{
+    (void)ctx;
+    osd_log("%s",line);
+}
+
+static void perf_report(bool upload)
+{
+    ftp_saved_t s;
+    uintptr_t flags=mm_lock_save();
+    s=s_perf_last[upload?1:0];
+    s_perf_state[upload?1:0]=FTP_PERF_IDLE;
+    mm_unlock_restore(flags);
+    perf_print(upload,&s,perf_osd,NULL);
 }
 static void do_retr(ftps_t *fs, const char *path)
 {
@@ -344,6 +420,7 @@ static void do_retr(ftps_t *fs, const char *path)
     }
     bool ok = true;
     ftp_perf_t perf={.start_us=perf_now()};
+    perf_state(false,FTP_PERF_DATA);
     for (;;) {
         fs_req_t rd = { .op = FSOP_FTP_READ_TIMED, .buf = s_xbuf, .len = XFER_CHUNK };
         if (perf_fs(&perf,&rd) != 0) {
@@ -364,14 +441,17 @@ static void do_retr(ftps_t *fs, const char *path)
         if (rd.out < XFER_CHUNK)
             break;
     }
+    perf_state(false,FTP_PERF_CLOSE);
     uint64_t close_start=perf_now();
     fs_req_t c = { .op = FSOP_CLOSE };
     if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
     perf.close_us=perf_now()-close_start;
+    /* Save before the control reply: it may block or fail independently. */
+    perf_save(false,ok,&perf);
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
-    perf_report("RETR",ok,&perf);
+    perf_report(false);
 }
 
 static void do_stor(ftps_t *fs, const char *path)
@@ -394,6 +474,7 @@ static void do_stor(ftps_t *fs, const char *path)
     }
     bool ok = true;
     ftp_perf_t perf={.start_us=perf_now()};
+    perf_state(true,FTP_PERF_DATA);
     for (;;) {
         uint64_t start=perf_now();
         int r = lwip_recv(dfd, s_xbuf, XFER_CHUNK, 0);
@@ -412,14 +493,17 @@ static void do_stor(ftps_t *fs, const char *path)
         perf.bytes+=wr.out;
         ++perf.chunks;
     }
+    perf_state(true,FTP_PERF_CLOSE);
     uint64_t close_start=perf_now();
     fs_req_t c = { .op = FSOP_CLOSE };
     if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
     perf.close_us=perf_now()-close_start;
+    /* Save before the control reply: it may block or fail independently. */
+    perf_save(true,ok,&perf);
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
-    perf_report("STOR",ok,&perf);
+    perf_report(true);
     if (ok)
         osd_log("FTP: STORED %s", path);
 }
