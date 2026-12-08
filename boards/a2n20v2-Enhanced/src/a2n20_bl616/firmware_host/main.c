@@ -53,6 +53,7 @@ bool g_slots_applied_early = false;
 #include "usbh_msc.h"       /* USB Mass Storage host class */
 #include "osd_console.h"
 #include "heap_diag.h"    /* shared boot/status console */
+#include "net_diag.h"
 #include "settings.h"       /* persisted preferences (flash) */
 #include "menu.h"
 #include "fwupdate.h"
@@ -481,6 +482,7 @@ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
     (void)netif;
     uint8_t *txbuf = usbh_cdc_ecm_get_eth_txbuf();
     if (txbuf == NULL || p->tot_len > 1514) {
+        net_diag_error(NET_DIAG_TX);
         return ERR_BUF;
     }
     uint8_t *q = txbuf;
@@ -489,7 +491,11 @@ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
         q += it->len;
     }
     g_eth_tx++;
-    return (usbh_cdc_ecm_eth_output(p->tot_len) < 0) ? ERR_IF : ERR_OK;
+    if (usbh_cdc_ecm_eth_output(p->tot_len) < 0) {
+        net_diag_error(NET_DIAG_TX);
+        return ERR_IF;
+    }
+    return ERR_OK;
 }
 
 /* Deliver a received frame to lwIP (guarded against pre-netif_add). */
@@ -500,10 +506,12 @@ void usbh_cdc_ecm_eth_input(uint8_t *buf, uint32_t buflen)
     }
     struct pbuf *p = pbuf_alloc(PBUF_RAW, buflen, PBUF_POOL);
     if (p == NULL) {
+        net_diag_error(NET_DIAG_RX_ALLOC);
         return;
     }
     memcpy(p->payload, buf, buflen);
     if (g_ecm_netif.input(p, &g_ecm_netif) != ERR_OK) {
+        net_diag_error(NET_DIAG_RX_INPUT);
         pbuf_free(p);
     }
 }
@@ -754,11 +762,13 @@ void usbh_rtl8152_eth_input(uint8_t *buf, uint32_t buflen)
     }
     struct pbuf *p = pbuf_alloc(PBUF_RAW, buflen, PBUF_POOL);
     if (p == NULL) {
+        net_diag_error(NET_DIAG_RX_ALLOC);
         return;
     }
     pbuf_take(p, buf, buflen);
     g_rtl_rx++;
     if (g_rtl_netif.input(p, &g_rtl_netif) != ERR_OK) {
+        net_diag_error(NET_DIAG_RX_INPUT);
         pbuf_free(p);
     }
 }
@@ -769,11 +779,16 @@ static err_t rtl_linkoutput(struct netif *netif, struct pbuf *p)
     (void)netif;
     uint8_t *txbuf = usbh_rtl8152_get_eth_txbuf();
     if (txbuf == NULL) {
+        net_diag_error(NET_DIAG_TX);
         return ERR_IF;
     }
     pbuf_copy_partial(p, txbuf, p->tot_len, 0);
     g_rtl_tx++;
-    return (usbh_rtl8152_eth_output(p->tot_len) < 0) ? ERR_IF : ERR_OK;
+    if (usbh_rtl8152_eth_output(p->tot_len) < 0) {
+        net_diag_error(NET_DIAG_TX);
+        return ERR_IF;
+    }
+    return ERR_OK;
 }
 
 static err_t rtl_netif_init(struct netif *netif)
@@ -1047,11 +1062,13 @@ void usbh_asix_eth_input(uint8_t *buf, uint32_t buflen)
     }
     struct pbuf *p = pbuf_alloc(PBUF_RAW, buflen, PBUF_POOL);
     if (p == NULL) {
+        net_diag_error(NET_DIAG_RX_ALLOC);
         return;
     }
     pbuf_take(p, buf, buflen);
     g_asix_rx++;
     if (g_asix_netif.input(p, &g_asix_netif) != ERR_OK) {
+        net_diag_error(NET_DIAG_RX_INPUT);
         pbuf_free(p);
     }
 }
@@ -1061,11 +1078,16 @@ static err_t asix_linkoutput(struct netif *netif, struct pbuf *p)
     (void)netif;
     uint8_t *txbuf = usbh_asix_get_eth_txbuf();
     if (txbuf == NULL) {
+        net_diag_error(NET_DIAG_TX);
         return ERR_IF;
     }
     pbuf_copy_partial(p, txbuf, p->tot_len, 0);
     g_asix_tx++;
-    return (usbh_asix_eth_output(p->tot_len) < 0) ? ERR_IF : ERR_OK;
+    if (usbh_asix_eth_output(p->tot_len) < 0) {
+        net_diag_error(NET_DIAG_TX);
+        return ERR_IF;
+    }
+    return ERR_OK;
 }
 
 static err_t asix_netif_init(struct netif *netif)

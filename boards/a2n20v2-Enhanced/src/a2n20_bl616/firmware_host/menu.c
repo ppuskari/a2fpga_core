@@ -15,6 +15,7 @@
 #include "usbh_xinput.h"
 #include "osd_console.h"
 #include "heap_diag.h"
+#include "net_diag.h"
 #include "settings.h"
 #include "disk.h"
 #include "mcu_mod_audio.h"
@@ -1974,6 +1975,12 @@ static void root_heap_diag(int id)
     heap_diag_stack_report();
 }
 
+static void root_net_diag(int id)
+{
+    (void)id;
+    net_diag_snapshot();
+}
+
 static void root_reset_defaults(int id)
 {
     (void)id;
@@ -1997,6 +2004,8 @@ static void root_build(void)
     mi_add(MI_INFO, "", "");
     menu_item_t *m = mi_add(MI_ACTION, "MCU MEMORY SNAPSHOT", "");
     m->action = root_heap_diag;
+    m = mi_add(MI_ACTION, "MCU NETWORK SNAPSHOT", "");
+    m->action = root_net_diag;
     m = mi_add(MI_ACTION, "RESTART MCU", "");
     m->action = root_restart_mcu;
     m = mi_add(MI_ACTION, "RESET SETTINGS TO DEFAULTS", "");
