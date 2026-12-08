@@ -22,7 +22,8 @@ module fpga_sd_burst (
     reg write_mode;
     reg [8:0] byte_index;
     reg [15:0] crc;
-    reg [7:0] buffer [0:511];
+    // Force this sector RAM into BSRAM, not a 4096-bit register bank.
+    reg [7:0] buffer [0:511] /* synthesis syn_ramstyle = "block_ram" */;
     reg [7:0] ram_q;
     function automatic [15:0] crc16_byte;
         input [15:0] c;
@@ -42,17 +43,30 @@ module fpga_sd_burst (
         tx_phase==CRC_HI ? crc[15:8] :
         tx_phase==CRC_LO ? crc[7:0] : ram_q;
     assign rd_data_o=ram_q;
-    // Single synchronous RAM read port; host uses aperture only inactive.
+    // Explicit muxes BEFORE the RAM ports. Gowin must see exactly one
+    // indexed write and one indexed synchronous read, not two mutually
+    // exclusive writes/read expressions that may defeat RAM inference.
+    // No reset on the array or data output. All reset/ownership logic
+    // is external to the memory template.
+    wire host_wr = rst_n && wr_req_i && !active_o &&
+                   !start_i && !start_write_i && !abort_i;
+    wire rx_wr = rst_n && state==WAIT_DONE && !write_mode &&
+                 !sd_busy_i && !abort_i && !cs_n_i &&
+                 !start_i && !start_write_i;
+    wire ram_we = host_wr || rx_wr;
+    wire [8:0] ram_waddr = host_wr ? wr_addr_i : byte_index;
+    wire [7:0] ram_wdata = host_wr ? wr_data_i : sd_rx_data_i;
+    wire tx_rd = active_o && write_mode;
+    wire ram_re = tx_rd || rd_req_i;
+    wire [8:0] ram_raddr = tx_rd ? byte_index : rd_addr_i;
+
     always @(posedge clk) begin
-        if(active_o && write_mode) ram_q<=buffer[byte_index];
-        else if(rd_req_i) ram_q<=buffer[rd_addr_i];
-        if(rst_n) begin
-            if(wr_req_i && !active_o && !start_i && !start_write_i)
-                buffer[wr_addr_i]<=wr_data_i;
-            else if(state==WAIT_DONE && !write_mode && !sd_busy_i &&
-                    !abort_i && !cs_n_i && !start_i && !start_write_i)
-                buffer[byte_index]<=sd_rx_data_i;
-        end
+        if(ram_we)
+            buffer[ram_waddr] <= ram_wdata;
+    end
+    always @(posedge clk) begin
+        if(ram_re)
+            ram_q <= buffer[ram_raddr];
     end
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) rd_valid_o<=0;
