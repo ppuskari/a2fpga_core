@@ -261,16 +261,23 @@ module mb_doc_bridge #(
     wire selected_chip_w = voice_r >= 3'd3;
     wire [1:0] selected_channel_w =
         selected_chip_w ? 2'(voice_r - 3'd3) : voice_r[1:0];
-    wire [3:0] tone_lo_idx_w = {1'b0, selected_channel_w, 1'b0};
-    wire [3:0] tone_hi_idx_w = tone_lo_idx_w + 4'd1;
-    wire [3:0] amplitude_idx_w = 4'd8 + {2'b00, selected_channel_w};
-
-    wire [11:0] selected_period_w = {
-        doc_regs[selected_chip_w][tone_hi_idx_w][3:0],
-        doc_regs[selected_chip_w][tone_lo_idx_w]
-    };
-    wire [7:0] selected_amp_w =
-        doc_regs[selected_chip_w][amplitude_idx_w];
+    // The scanner visits exactly six physical AY tone channels. Decode
+    // that index once instead of three independent 16-entry register
+    // selectors with synthesized address arithmetic.
+    logic [19:0] selected_note_w;
+    always_comb begin
+        case (voice_r)
+            3'd0: selected_note_w = {doc_regs[0][1][3:0],doc_regs[0][0],doc_regs[0][8]};
+            3'd1: selected_note_w = {doc_regs[0][3][3:0],doc_regs[0][2],doc_regs[0][9]};
+            3'd2: selected_note_w = {doc_regs[0][5][3:0],doc_regs[0][4],doc_regs[0][10]};
+            3'd3: selected_note_w = {doc_regs[1][1][3:0],doc_regs[1][0],doc_regs[1][8]};
+            3'd4: selected_note_w = {doc_regs[1][3][3:0],doc_regs[1][2],doc_regs[1][9]};
+            3'd5: selected_note_w = {doc_regs[1][5][3:0],doc_regs[1][4],doc_regs[1][10]};
+            default: selected_note_w = 20'd0;
+        endcase
+    end
+    wire [11:0] selected_period_w = selected_note_w[19:8];
+    wire [7:0] selected_amp_w = selected_note_w[7:0];
     wire [7:0] selected_mixer_w =
         doc_regs[selected_chip_w][7];
     wire tone_allowed_w = !selected_mixer_w[selected_channel_w];
@@ -415,14 +422,16 @@ module mb_doc_bridge #(
         voice_level_direct_r ? voice_level_base_r :
         8'((({8'b0,voice_level_base_r} *
              {8'b0,voice_level_decay_r}) + 16'd255) >> 8);
+    // Release and normal slew use one arithmetic datapath. The slow
+    // external half-loop release and reset/retrigger priority are unchanged.
+    wire [7:0] slew_target_w = voice_declick_hold_r ? 8'd0 : calculated_volume_w;
+    wire [7:0] slew_result_w = declick_slew(declick_volume_r[voice_r],slew_target_w);
     wire [7:0] declick_next_volume_w = !voice_reset_n_r ? 8'd0 :
         voice_declick_hold_r ?
             ((a2_bank_w && prev_half_loop_r[voice_r] && !voice_level_active_r) ?
                 ((declick_volume_r[voice_r] > 8'd2) ?
-                    declick_volume_r[voice_r] - 8'd2 : 8'd0) :
-                declick_slew(declick_volume_r[voice_r],8'd0)) :
-        (note_restart_r || voice_tail_swap_r) ? 8'd0 :
-            declick_slew(declick_volume_r[voice_r],calculated_volume_w);
+                    declick_volume_r[voice_r] - 8'd2 : 8'd0) : slew_result_w) :
+        (note_restart_r || voice_tail_swap_r) ? 8'd0 : slew_result_w;
     // Run the oscillator at VOL=0 so it starts silently before attack.
     wire voice_should_run_w = (voice_volume_r != 8'd0) ||
         (DECLICK_ENABLE && note_restart_r && voice_level_active_r &&
@@ -764,33 +773,43 @@ module mb_doc_bridge #(
             end
         end
 
-        integer pub_r;
+        // Each register has a static local write enable. Publication
+        // uses the same edge for all DOC registers, including the final
+        // R14 bypass, instead of duplicating the whole snapshot assignment
+        // in the ordered-burst and idle-timeout control branches.
+        genvar pr;
+        for (pr=0; pr<16; pr=pr+1) begin : gen_shadow_reg
+            wire reg_write_w = chip_wr_w && chip_reg_w == 4'(pr);
+            always_ff @(posedge clk_i) begin
+                if (!reset_n_i || !chip_reset_n_w) begin
+                    ay_regs[pub_chip][pr] <= 8'h00;
+                    doc_regs[pub_chip][pr] <= 8'h00;
+                end else begin
+                    if (reg_write_w) ay_regs[pub_chip][pr] <= chip_data_w;
+                    if (COHERENT_PUBLISH_ENABLE) begin
+                        if (native_publish_w)
+                            doc_regs[pub_chip][pr] <= reg_write_w ?
+                                chip_data_w : ay_regs[pub_chip][pr];
+                    end else if (reg_write_w)
+                        doc_regs[pub_chip][pr] <= chip_data_w;
+                end
+            end
+        end
         always_ff @(posedge clk_i) begin
             if (!reset_n_i || !chip_reset_n_w) begin
-                for (pub_r=0; pub_r<16; pub_r=pub_r+1) begin
-                    ay_regs[pub_chip][pub_r] <= 8'h00;
-                    doc_regs[pub_chip][pub_r] <= 8'h00;
-                end
                 pub_dirty_r[pub_chip] <= 1'b0;
                 pub_next_reg_r[pub_chip] <= 4'd0;
                 pub_idle_r[pub_chip] <= '0;
             end else if (chip_wr_w) begin
                 // Immediately reflect every physical AY write. The native
                 // YM2149 still receives it on the original write strobe.
-                ay_regs[pub_chip][chip_reg_w] <= chip_data_w;
-                if (!COHERENT_PUBLISH_ENABLE) begin
-                    doc_regs[pub_chip][chip_reg_w] <= chip_data_w;
-                end else begin
+                if (COHERENT_PUBLISH_ENABLE) begin
                     pub_dirty_r[pub_chip] <= 1'b1;
                     pub_idle_r[pub_chip] <= '0;
                     // Recognize the original MCS R0..R14 burst. Do not
                     // publish after a partial low/high period update.
                     if (chip_reg_w == pub_next_reg_r[pub_chip]) begin
                         if (chip_reg_w == 4'd14) begin
-                            for (pub_r=0; pub_r<16; pub_r=pub_r+1)
-                                doc_regs[pub_chip][pub_r] <=
-                                    (pub_r == 14) ? chip_data_w :
-                                    ay_regs[pub_chip][pub_r];
                             pub_dirty_r[pub_chip] <= 1'b0;
                             pub_next_reg_r[pub_chip] <= 4'd0;
                         end else
@@ -806,9 +825,6 @@ module mb_doc_bridge #(
                 // 10,800 cycles / 54MHz ~= 200us after the final write.
                 if (pub_idle_r[pub_chip] >=
                     COHERENT_IDLE_W'(COHERENT_IDLE_CYCLES-1)) begin
-                    for (pub_r=0; pub_r<16; pub_r=pub_r+1)
-                        doc_regs[pub_chip][pub_r] <=
-                            ay_regs[pub_chip][pub_r];
                     pub_dirty_r[pub_chip] <= 1'b0;
                     pub_next_reg_r[pub_chip] <= 4'd0;
                     pub_idle_r[pub_chip] <= '0;
