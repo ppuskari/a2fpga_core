@@ -65,6 +65,10 @@ module bl616_spi_connector #(
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
+    output reg stream_lease_o,
+    output reg [22:0] stream_base_o,stream_size_o,
+    input wire stream_drained_i,
+
     // CardROM
     input  wire        cardrom_active_i,
     output wire        cardrom_release_o,
@@ -473,6 +477,30 @@ module bl616_spi_connector #(
     // Transparent A2 diagnostics: SPACE0 $800400..$80041F.
     // Write +4: A5 snapshots all counts; 5A clears live and snapshot.
     // Read +0..3 RTD1; +4 status, +8..27 L then R, five LE16 counts.
+    // MCU-only lease aperture SPACE0 $800500-$80050F. No Apple write path.
+    wire stream_ap_wr=mem_space==3'd0 && mem_wr_addr[23:4]==20'h80050;
+    wire stream_ap_rd=mem_rd_addr[23:4]==20'h80050;
+    wire [23:0] stream_end_w={1'b0,stream_base_o}+{1'b0,stream_size_o};
+    wire stream_range_ok=stream_base_o>=23'h240000 && stream_base_o[8:0]==0 &&
+        stream_size_o!=0 && stream_end_w<=24'h700000;
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n)begin stream_lease_o<=0;stream_base_o<=0;stream_size_o<=0;end
+        else if(mem_wr_en && stream_ap_wr)begin
+            if(mem_wr_addr[3:0]==10 && mem_wr_data==8'h5a)stream_lease_o<=0;
+            else if(!stream_lease_o && stream_drained_i)begin
+                case(mem_wr_addr[3:0])
+                    4:stream_base_o[7:0]<=mem_wr_data;
+                    5:stream_base_o[15:8]<=mem_wr_data;
+                    6:stream_base_o[22:16]<=mem_wr_data[6:0];
+                    7:stream_size_o[7:0]<=mem_wr_data;
+                    8:stream_size_o[15:8]<=mem_wr_data;
+                    9:stream_size_o[22:16]<=mem_wr_data[6:0];
+                    10:if(mem_wr_data==8'ha5 && stream_range_ok)stream_lease_o<=1;
+                    default:;
+                endcase
+            end
+        end
+    end
     wire rt_aperture_wr = mem_wr_addr[23:5] == 19'h40020;
     wire rt_aperture_rd = mem_rd_addr[23:5] == 19'h40020;
     wire rt_command_w = mem_wr_en && mem_space == 3'd0 &&
@@ -673,7 +701,7 @@ module bl616_spi_connector #(
         end
     end
     always @(posedge clk) begin
-        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr && !rt_aperture_wr && !trace_ap_wr)
+        if (mem_wr_en && (mem_space == 3'd0) && !sd_burst_aperture_wr && !inst_aperture_wr && !inst_meta_wr && !rt_aperture_wr && !trace_ap_wr && !stream_ap_wr)
             local_mem[mem_wr_addr[7:0]] <= mem_wr_data;
     end
 
@@ -685,7 +713,22 @@ module bl616_spi_connector #(
             local_rd_valid_q <= 1'b0;
             if (mem_rd_req && (mem_rd_space == 3'd0) &&
                 !sd_burst_aperture_rd) begin
-                if (trace_ap_rd) begin
+                if(stream_ap_rd)begin
+                    case(mem_rd_addr[3:0])
+                        0:local_rd_data_q<=8'h4e;
+                        1:local_rd_data_q<=8'h54;
+                        2:local_rd_data_q<=8'h53;
+                        3:local_rd_data_q<=8'h31;
+                        4:local_rd_data_q<=stream_base_o[7:0];
+                        5:local_rd_data_q<=stream_base_o[15:8];
+                        6:local_rd_data_q<={1'b0,stream_base_o[22:16]};
+                        7:local_rd_data_q<=stream_size_o[7:0];
+                        8:local_rd_data_q<=stream_size_o[15:8];
+                        9:local_rd_data_q<={1'b0,stream_size_o[22:16]};
+                        10:local_rd_data_q<={5'b0,stream_range_ok,stream_drained_i,stream_lease_o};
+                        default:local_rd_data_q<=0;
+                    endcase
+                end else if (trace_ap_rd) begin
                     local_rd_data_q <= trace_read_data_w;
                 end else if (rt_aperture_rd) begin
                     local_rd_data_q <= rt_read_data_w;
