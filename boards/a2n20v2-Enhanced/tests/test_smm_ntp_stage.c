@@ -17,7 +17,12 @@ int main(void){
     static const uint8_t check[]="123456789";
     assert(smm_ntp_begin(9));assert(smm_ntp_push(check,4));assert(smm_ntp_push(check+4,5));
     assert(smm_ntp_commit(0xcbf43926u));assert(smm_ntp_info().state==SMM_STAGE_READY);
+    uint8_t out[32];
+    assert(smm_ntp_read(0,out,sizeof out)==9&&!memcmp(out,check,9));
+    assert(smm_ntp_read(8,out,sizeof out)==1&&out[0]=='9');
+    assert(!smm_ntp_read(9,out,sizeof out)&&!smm_ntp_read(UINT32_MAX,out,sizeof out));
     assert(!smm_ntp_begin(9)&&!smm_ntp_push(check,9));smm_ntp_abort();
+    assert(!smm_ntp_read(0,out,sizeof out));
     assert(smm_ntp_begin(10));assert(smm_ntp_push(check,9));assert(!smm_ntp_commit(0xcbf43926u));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();
     assert(smm_ntp_begin(9));corrupt=true;assert(!smm_ntp_push(check,9));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();corrupt=false;
     smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
