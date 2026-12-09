@@ -22,6 +22,7 @@
 module IIR_filter
 #(
 	parameter use_params = 1,                     // set to 1 to use following parameters, 0 for input port variables.
+	parameter PIPELINE_X = 0, // requires at least one idle clk between ce pulses; coefficients stable
 	parameter stereo   =  1,                      // 0 for mono (input_l)
 
 	parameter coeff_x  =  0.00000774701983513660, // Base gain value for X. Float. Range: 0.0 ... 0.999(9)
@@ -63,7 +64,16 @@ wire [23:0] vcoeff_y2 = use_params ? pcoeff_y2[23:0] : cy2;
 
 wire [59:0] inp_mul = $signed(inp) * $signed(vcoeff);
 
-wire [39:0] x = inp_mul[59:20];
+wire [39:0] x;
+generate if (PIPELINE_X) begin : gen_x_pipeline
+    // Input is captured on ce. The following idle edge captures its exact
+    // scaled value, before the next ce consumes it. No extra sample delay.
+    reg [39:0] x_q;
+    always @(posedge clk) x_q <= inp_mul[59:20];
+    assign x = x_q;
+end else begin : gen_x_legacy
+    assign x = inp_mul[59:20];
+end endgenerate
 wire [39:0] y = x + tap0;
 
 wire [39:0] tap0;
