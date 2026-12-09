@@ -24,3 +24,7 @@ jobs:
           vvp /tmp/native-doc/cursor
           iverilog -g2012 -s tb_native_doc_stream_fetch -o /tmp/native-doc/stream boards/a2n20v2-Enhanced/tests/tb_native_doc_stream_fetch.sv hdl/sound/doc5503.sv
           vvp /tmp/native-doc/stream
+      - run: |
+          sed -n '/^module smm_doc_lease(/,$p' boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_connector.sv > /tmp/native-doc/lease.sv
+          iverilog -g2012 -s tb_smm_doc_lease -o /tmp/native-doc/lease /tmp/native-doc/lease.sv boards/a2n20v2-Enhanced/tests/tb_smm_doc_lease.sv
+          vvp /tmp/native-doc/lease
