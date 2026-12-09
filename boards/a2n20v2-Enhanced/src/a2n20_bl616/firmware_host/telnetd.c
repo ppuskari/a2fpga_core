@@ -41,7 +41,7 @@
  * priority. Eight full-width lines avoid extra MCU heap/SRAM pressure.
  * The primary 23-line HDMI OSD backlog remains independent. */
 #define TEE_LINES       8
-#define TEE_COLS        OSD_CONSOLE_COLS
+#define TEE_COLS        (OSD_CONSOLE_COLS + 24) /* full log + uptime prefix */
 
 /* ---- console tee ring (written by osd_log from any thread) -------------- */
 static char     s_tee[TEE_LINES][TEE_COLS + 1];
