@@ -17,6 +17,9 @@ typedef struct { uint32_t total,used,free_bytes,largest,peak,failures; unsigned 
  * No eviction or relocation of active regions. */
 bool smm_alloc(uint8_t owner,uint32_t bytes,uint32_t align,smm_region_t *out);
 bool smm_free(uint8_t owner,smm_handle_t handle);
+/* Reference-counted hardware/consumer leases. Free fails while pinned. */
+bool smm_pin(uint8_t owner,smm_handle_t handle);
+bool smm_unpin(uint8_t owner,smm_handle_t handle);
 bool smm_get(uint8_t owner,smm_handle_t handle,smm_region_t *out);
 void smm_snapshot(smm_stats_t *out,smm_region_t regions[SMM_SLOTS]);
 #endif
