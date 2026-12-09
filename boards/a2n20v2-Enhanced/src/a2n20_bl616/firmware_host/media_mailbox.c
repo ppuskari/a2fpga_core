@@ -28,7 +28,11 @@
 #include "mod_filename.h"
 #ifdef A2_SMM_ENABLED
 #include "smm_ntp_stage.h"
+#include "bflb_mtimer.h"
 static uint16_t s_ntp_overflow_start;
+static uint32_t s_smm_begin_ms,s_smm_commit_ms,s_smm_scan_ms;
+static bool s_smm_scan_started;
+static uint32_t smm_now_ms(void){return (uint32_t)bflb_mtimer_get_time_ms();}
 #endif
 
 #define MB_STATUS_ADDR         0x800000u
@@ -48,7 +52,7 @@ static uint16_t s_ntp_overflow_start;
 /* Match the existing jukebox's 512-track ceiling; directories use slots too. */
 #define M2_SORT_MAX             512u
 #define AM_DIR_BIT              0x10u
-#define MB_RX_CHUNK            32u
+#define MB_RX_CHUNK            64u
 #define MB_F_READY             (1u<<0)
 #define MB_F_CMD_PENDING       (1u<<2)
 
@@ -611,6 +615,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             return MEDIA_RESULT_SMM_NOMEM;
         }
         s_ntp_overflow_start=s_info.overflows;
+        s_smm_begin_ms=smm_now_ms();s_smm_scan_started=false;
         osd_log("SMM NTP BEGIN %lu",(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_CHECK:
@@ -624,9 +629,14 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
     case MEDIA_CMD_SMM_SCAN: {
+        if(!s_smm_scan_started){s_smm_scan_ms=smm_now_ms();s_smm_scan_started=true;}
         int rc=smm_ntp_scan_step();
         if(rc<0){smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
-        if(rc)osd_log("SMM FULL READBACK PASS CRC=%08lX",(unsigned long)st.crc);
+        if(rc){
+            uint32_t now=smm_now_ms();
+            osd_log("SMM FULL READBACK PASS CRC=%08lX",(unsigned long)st.crc);
+            osd_log("SMM MS STAGE=%lu SCAN=%lu TOTAL=%lu",(unsigned long)(s_smm_commit_ms-s_smm_begin_ms),(unsigned long)(now-s_smm_scan_ms),(unsigned long)(now-s_smm_begin_ms));
+        }
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
     case MEDIA_CMD_SMM_COMMIT:
@@ -639,7 +649,10 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         }
         osd_log("SMM BURST W=%lu R=%lu",(unsigned long)st.burst_write_bytes,(unsigned long)st.burst_read_bytes);
         osd_log("SMM FALLBACK W=%lu R=%lu",(unsigned long)st.burst_write_fallbacks,(unsigned long)st.burst_read_fallbacks);
+        s_smm_commit_ms=smm_now_ms();
         osd_log("SMM READ RETRIES=%lu",(unsigned long)st.read_retries);
+        osd_log("SMM RD FRAMES BYTE=%lu 8=%lu 16=%lu 32=%lu",(unsigned long)st.read_frames[0],(unsigned long)st.read_frames[1],(unsigned long)st.read_frames[2],(unsigned long)st.read_frames[3]);
+        osd_log("SMM RD MISS 8=%lu 16=%lu 32=%lu UP=%lu",(unsigned long)st.read_misses[0],(unsigned long)st.read_misses[1],(unsigned long)st.read_misses[2],(unsigned long)st.read_promotions);
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
