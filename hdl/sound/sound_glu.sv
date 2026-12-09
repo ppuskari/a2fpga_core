@@ -154,14 +154,14 @@ output [7:0] debug_128k_status_o,
     reg native_read_req_r, native_clear_r;
     reg native_pair_assist_r;
     reg native_stream_enable_r;
-    reg [21:0] native_byte_addr_r;
+    reg [16:0] native_byte_addr_r;
     wire [7:0] native_stream_status_w;
     wire native_stream_wave_w;
     wire [22:0] native_stream_addr_w;
     wire native_stream_live_w = slot_direct_w && native_owner_w && native_stream_enable_r && stream_lease_i;
     // Stream pool is read-only through the DOC oscillator port. Host RAM
     // transfers always address the original resident DOC bank.
-    wire [21:0] native_transfer_addr_w = {5'b0,sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
+    wire [16:0] native_transfer_addr_w = {sound_ram_bank_w,sound_ptr_hi_r,sound_ptr_lo_r};
     wire stream_ext_write_w = ENABLE && native_stream_live_w && sd_sel_w &&
         a2bus_if.data_in_strobe && !a2bus_if.rw_n && access_doc_w &&
         sound_ptr_hi_r==8'h00 && sound_ptr_lo_r>=8'he7 && sound_ptr_lo_r<=8'hf1;
@@ -349,7 +349,7 @@ assign debug_128k_status_o =
             wire [20:0] q_addr;
             wire [31:0] q_data;
             wire [3:0] q_be;
-            native_doc_transport #(.ADDR_WIDTH(22)) transport (
+            native_doc_transport transport (
                 .clk(a2bus_if.clk_logic), .rst_n(a2bus_if.system_reset_n),
                 .push_write(slot_direct_w && native_owner_w && glu_mem_wr_r),
                 .push_read(slot_direct_w && native_owner_w && native_read_req_r),
@@ -455,7 +455,7 @@ assign debug_128k_status_o =
             native_clear_r <= 1'b0;
             native_pair_assist_r <= 1'b0;
             native_stream_enable_r <= 1'b0;
-            native_byte_addr_r <= 22'h0;
+            native_byte_addr_r <= 17'h0;
             glu_mem_addr_r <= 21'h0;
             glu_mem_byte_en_r <= 4'b1111;
             doc_wr_r <= 1'b0;
@@ -718,8 +718,10 @@ wire doc_mem_rd_w;
             // New external 128KiB slots: byte $080000-$09FFFF and
             // $0A0000-$0BFFFF, relative to the DOC port base $040000.
             // Native bank unlock and physical $040000-$05FFFF unchanged.
-            wire [22:0] stream_phys_w=stream_base_i+native_stream_addr_w;
-            wire [20:0] stream_word_w=stream_phys_w[22:2]-21'h010000;
+            // Lease base is 512-byte aligned; low seven word bits need no adder.
+            wire [13:0] stream_rel_base_w=stream_base_i[22:9]-14'h0200;
+            wire [13:0] stream_hi_w=stream_rel_base_w+native_stream_addr_w[22:9];
+            wire [20:0] stream_word_w={stream_hi_w,native_stream_addr_w[8:2]};
             assign doc_mem_if.addr = native_stream_wave_w ? stream_word_w :
                 (ENABLE_MB_128K_BANKS && external_bank_w) ?
                 {4'b0000,1'b1,(mb_instrument_bank_i == 2'd2),wave_bank_w,wave_addr_w[15:2]} :
@@ -1093,9 +1095,9 @@ endmodule
 
 
 // Eight-operation FIFO, including active head. One issue edge per job.
-module native_doc_transport #(parameter int ADDR_WIDTH=17) (
+module native_doc_transport (
     input wire clk,rst_n,push_write,push_read,clear,
-    input wire [ADDR_WIDTH-1:0] byte_addr,
+    input wire [16:0] byte_addr,
     input wire [7:0] byte_data,
     output wire busy,
     output wire [7:0] status,
@@ -1108,7 +1110,7 @@ module native_doc_transport #(parameter int ADDR_WIDTH=17) (
     output wire [31:0] port_data,
     output wire [3:0] port_be
 );
-    reg [ADDR_WIDTH+8:0] fifo[0:7];
+    reg [25:0] fifo[0:7];
     reg [2:0] wp,rp;
     reg [3:0] count;
     localparam IDLE=2'd0, ISSUE=2'd1, WAIT_ACK=2'd2;
@@ -1118,12 +1120,12 @@ module native_doc_transport #(parameter int ADDR_WIDTH=17) (
     wire retire=(state==WAIT_ACK)&&port_ready;
     wire full=(count==8);
     wire accept=request&&(!full||retire);
-    wire [ADDR_WIDTH+8:0] head=fifo[rp];
+    wire [25:0] head=fifo[rp];
     assign busy=(count!=0)||request;
     assign status={busy,full,(drops!=0),read_valid,count};
-    assign port_wr=(state==ISSUE)&&!head[ADDR_WIDTH+8];
-    assign port_rd=(state==ISSUE)&&head[ADDR_WIDTH+8];
-    assign port_addr={{(23-ADDR_WIDTH){1'b0}},head[ADDR_WIDTH+7:10]};
+    assign port_wr=(state==ISSUE)&&!head[25];
+    assign port_rd=(state==ISSUE)&&head[25];
+    assign port_addr={6'b0,head[24:10]};
     assign port_be=4'b0001<<head[9:8];
     assign port_data={4{head[7:0]}};
     always @(posedge clk) begin
@@ -1149,7 +1151,7 @@ module native_doc_transport #(parameter int ADDR_WIDTH=17) (
                 IDLE: if(count!=0&&port_available&&!port_ready) state<=ISSUE;
                 ISSUE: state<=WAIT_ACK;
                 WAIT_ACK: if(port_ready) begin
-                    if(head[ADDR_WIDTH+8]) begin
+                    if(head[25]) begin
                         read_data<=port_q[8*head[9:8]+:8];
                         read_valid<=1;
                     end
