@@ -10,6 +10,10 @@ audio_out #(.CLK_RATE(27000000),.PIPELINE_IIR_X(1)) lean(`PORTS,.audio_l(bl),.au
 integer k,n=0,min_gap=1000,last=-100,known=0;
 reg [31:0] rng=32'h12345678;
 initial begin
+    // The legacy IIR input latch is intentionally not reset; model identical
+    // power-up input values so the feedback test cannot pass on X values.
+    legacy.IIR_filter.inp=0;lean.IIR_filter.inp=0;
+    legacy.IIR_filter.inp_m=0;lean.IIR_filter.inp_m=0;
     repeat(8)@(negedge clk);reset=0;
     for(k=0;k<100000;k=k+1)begin
         @(negedge clk);
