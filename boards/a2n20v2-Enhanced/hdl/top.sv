@@ -860,6 +860,8 @@ module top #(
     wire [23:0] hybrid_spi_wr_addr_w,hybrid_spi_rd_addr_w;
     wire [7:0] hybrid_spi_wr_data_w,hybrid_spi_rd_data_w;
 
+    wire stream_lease_w,stream_drained_w;
+    wire [22:0] stream_base_w,stream_size_w;
     bl616_spi_connector #(
         .USE_CRC(0),
         .DEV_DIAGNOSTICS_ENABLE(DEV_DIAGNOSTICS_ENABLE),
@@ -867,6 +869,8 @@ module top #(
         .VERSION_STR(`BUILD_DATETIME)
     ) bl616_spi (
         .ssc_ctl_i(ssc_ctl_w),
+        .stream_lease_o(stream_lease_w),.stream_drained_i(stream_drained_w),
+        .stream_base_o(stream_base_w),.stream_size_o(stream_size_w),
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
         .spi_cs_n(spi_cs_n),
@@ -1940,6 +1944,9 @@ wire [7:0] doc_128k_status_w;
         .mb_instrument_bank_i(mcu_instrument_bank_w),
         .mb_instrument_profile_i(mcu_instrument_profile_w),
         .native_slot_sel_i(native_doc_slot_w),
+        .stream_lease_i(stream_lease_w),.stream_base_i(stream_base_w),
+        .stream_size_i(stream_size_w),.stream_reset_n_i(device_reset_n_w),
+        .stream_drained_o(stream_drained_w),
 
         .mb_doc_wr_i(mb_doc_wr_w),
         .mb_doc_addr_i(mb_doc_addr_w),
