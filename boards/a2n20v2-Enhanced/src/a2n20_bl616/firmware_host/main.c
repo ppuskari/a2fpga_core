@@ -41,6 +41,9 @@
 #include "usbh_asix.h"      /* stock vendor driver for ASIX AX88772x adapters */
 #include "w5100.h"          /* emulated W5100 (Uthernet II) MACRAW bridge */
 #include "disk.h"           /* Disk II image serving (track-on-demand) */
+#ifdef A2_SMM_STREAM
+#include "smm_ntp_stage.h"
+#endif
 #include "mcu_mod_audio.h" /* Direct stereo MOD PCM -> HDMI, no DOC */
 #include "media_mailbox.h" /* ROMless Apple slot3 commands/byte FIFO -> MCU */
 #include "boot_timeline.h"  /* boot-milestone timeline (FPGA sys_time capture) */
@@ -1239,6 +1242,14 @@ int main(void)
      * issued before config-done, so wait for a genuine answer (device ID +
      * status, see fpga_spi_wait_ready) with generous margin over the load. */
     bool ready = fpga_spi_wait_ready(8000);
+#ifdef A2_SMM_STREAM
+    /* On MCU-only reset an FPGA can retain its old lease. Never allocate
+     * shared memory until the new MCU has explicitly revoked and drained it. */
+    if(!ready||!smm_stream_boot_guard()){
+        smm_block_allocations();
+        printf("SMM STREAM: FPGA LEASE NOT DRAINED; SHARED ALLOCATION BLOCKED\r\n");
+    }
+#endif
     const bool updated = ready && fwupdate_consume_boot_receipt();
     const fpu_boot_result_t fpga_updated=ready ? fpgaupdate_consume_boot_receipt() : FPU_BOOT_NONE;
     dbg_stage(STG_SPI_INIT);
