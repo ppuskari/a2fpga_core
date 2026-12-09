@@ -2,7 +2,7 @@
 #define SMM_NTP_STAGE_H
 #include "sdram_manager.h"
 enum { SMM_STAGE_IDLE=0,SMM_STAGE_RECEIVING=1,SMM_STAGE_READY=2,SMM_STAGE_FAULT=3 };
-typedef struct {smm_region_t region;uint32_t received,crc;uint32_t fault_addr, read_retries;uint8_t state,fault_expected,fault_actual,fault_reason;} smm_stage_info_t;
+typedef struct {smm_region_t region;uint32_t received,crc;uint32_t fault_addr, read_retries, burst_write_bytes, burst_read_bytes, burst_write_fallbacks, burst_read_fallbacks;uint8_t state,fault_expected,fault_actual,fault_reason;} smm_stage_info_t;
 /* Single writer: media task. Hardware binding is not yet implemented.
  * A consumer must quiesce and drain hardware before releasing its lease. */
 bool smm_ntp_begin(uint32_t bytes);
