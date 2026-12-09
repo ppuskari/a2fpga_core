@@ -46,6 +46,10 @@ sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE)
 set(A2_SMM_ENABLED 1 CACHE STRING "1=shared SDRAM manager, 0=legacy fixed MOD banks")
 if(A2_SMM_ENABLED)
     sdk_add_compile_definitions(-DA2_SMM_ENABLED -DSMM_FREERTOS)
+    set(A2_SMM_BURST 1 CACHE STRING "SMM-only verified short SPI bursts; 0=R3 bytewise")
+    if(A2_SMM_BURST)
+        sdk_add_compile_definitions(-DA2_SMM_BURST)
+    endif()
 endif()
 # J2R9 MCU-only MOD SPI acceleration; no FPGA bitstream changes.
 # Change to 0 in a separate local source checkout for known-good bytewise A/B.
