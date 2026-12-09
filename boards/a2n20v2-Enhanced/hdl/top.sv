@@ -2582,16 +2582,14 @@ wire [7:0] doc_128k_status_w;
     assign data_out_en_w = media_apple_rd_w || ssp_rd || mb_bus_rd_w ||
         sg_rd_w || ssc_rd || u2_rd || diskii_rd || hdd_rd || videx_rd;
 
-    assign data_out_w = media_apple_rd_w ? media_apple_data_w :
-        ssc_rd ? ssc_d_w :
-        ssp_rd ? ssp_d_w :
-        sg_rd_w ? sg_d_w :
-        mb_bus_rd_w ? mb_d_w :
-        u2_rd ? u2_d_w :
-        diskii_rd ? diskii_d_w :
-        hdd_rd ? hdd_d_w :
-        videx_rd ? videx_d_w :
-        a2bus_if.data;
+    // Parallel data terms, exact original priority even on overlapping
+    // virtual slot reads. Avoid cascading nine byte-wide priority muxes.
+    wire [8:0] bus_read_req_w = {videx_rd,hdd_rd,diskii_rd,u2_rd,
+        mb_bus_rd_w,sg_rd_w,ssp_rd,ssc_rd,media_apple_rd_w};
+    wire [79:0] bus_read_data_w = {a2bus_if.data,videx_d_w,hdd_d_w,
+        diskii_d_w,u2_d_w,mb_d_w,sg_d_w,ssp_d_w,ssc_d_w,media_apple_data_w};
+    a2_priority_read_mux bus_read_mux(
+        .req(bus_read_req_w),.data(bus_read_data_w),.value(data_out_w));
 
     // Interrupts
 
@@ -2860,6 +2858,9 @@ wire [7:0] doc_128k_status_w;
     localparam AUDIO_BIT_WIDTH = 16;
     audio_timing #(
         .CLK_RATE(CLOCK_SPEED_HZ / 2),
+        // Fixed filter coefficients; 14.112 MHz increment < 27 MHz clock.
+        // The accumulator always inserts an idle edge between filter strobes.
+        .PIPELINE_IIR_X(1),
         .AUDIO_RATE(AUDIO_RATE)
     ) audio_timing (
         .reset(~device_reset_n_w),
@@ -3476,4 +3477,27 @@ wire [15:0] audio_sample_word[1:0];
     end
 
 
+endmodule
+
+ // Priority 0 is highest; byte 9 is the no-request fallback.
+module a2_priority_read_mux(
+    input wire [8:0] req,
+    input wire [79:0] data,
+    output wire [7:0] value
+);
+    wire [9:0] select;
+    assign select[0]=req[0];
+    genvar k;
+    generate for(k=1;k<9;k=k+1) begin: gen_priority
+        assign select[k]=req[k] && !(|req[k-1:0]);
+    end endgenerate
+    assign select[9]=!(|req);
+    genvar b;
+    generate for(b=0;b<8;b=b+1) begin: gen_data
+        wire [9:0] terms;
+        for(genvar j=0;j<10;j=j+1) begin: gen_term
+            assign terms[j]=select[j] && data[j*8+b];
+        end
+        assign value[b]=|terms;
+    end endgenerate
 endmodule
