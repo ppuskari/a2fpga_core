@@ -247,5 +247,57 @@ int smm_ntp_scan_step(void){
         }
         stage.fault_reason=5;stage.fault_addr=stage.region.base;stage.state=SMM_STAGE_FAULT;return -1;
     }
+    stage.scan_verified=1;
     return 1;
 }
+
+#ifdef A2_SMM_STREAM
+#define STREAM_AP 0x800500u
+static smm_handle_t stream_handle;
+static bool stream_capability(void){
+    uint8_t sig[4];fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP,sig,4);
+    return !memcmp(sig,"NTS1",4);
+}
+static bool stream_stop_hw(void){
+    const uint8_t stop=0x5a;uint8_t status;
+    /* Bounded, release the SPI lock each poll. A failed drain is sticky
+     * at the caller: retain the allocation until a retry or cold reset. */
+    for(unsigned i=0;i<256;i++){
+        if((i&15u)==0)fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+10,&stop,1);
+        fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+10,&status,1);
+        if((status&3u)==2u && !(status&0xf8u))return true;
+    }
+    return false;
+}
+bool smm_stream_boot_guard(void){
+    if(!stream_capability()||!stream_stop_hw())return false;
+    return true;
+}
+bool smm_stream_bound(void){return stream_handle!=0;}
+bool smm_stream_unbind(void){
+    if(!stream_handle)return true;
+    if(!stream_capability()||!stream_stop_hw())return false;
+    if(!smm_ntp_release(stream_handle))return false;
+    stream_handle=0;return true;
+}
+bool smm_stream_bind(uint32_t expected_crc){
+    if(stream_handle||stage.state!=SMM_STAGE_READY||!stage.scan_verified||
+       stage.crc!=expected_crc||!stream_capability())return false;
+    smm_region_t r;
+    if(!smm_ntp_acquire(&r))return false;
+    stream_handle=r.handle;
+    if(!stream_stop_hw())return false;
+    uint8_t cfg[6],got[6];
+    for(unsigned i=0;i<3;i++){
+        cfg[i]=(uint8_t)(r.base>>(8*i));cfg[i+3]=(uint8_t)(r.size>>(8*i));
+    }
+    for(unsigned i=0;i<6;i++)fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+4+i,cfg+i,1);
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+4,got,6);
+    if(memcmp(cfg,got,6)){(void)smm_stream_unbind();return false;}
+    uint8_t cmd=0xa5,status;
+    fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+10,&cmd,1);
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+10,&status,1);
+    if((status&5u)!=5u || status&0xf8u){(void)smm_stream_unbind();return false;}
+    return true;
+}
+#endif
