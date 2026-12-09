@@ -2,15 +2,20 @@
 #include "fpga_spi.h"
 #include <string.h>
 static smm_stage_info_t stage;
-static uint32_t crc_state;
+static uint32_t crc_state, scan_crc, scan_pos;
+static uint32_t crc_byte(uint32_t crc,uint8_t b){
+    crc^=b;
+    for(unsigned j=0;j<8;j++)crc=(crc>>1)^((0u-(crc&1u))&UINT32_C(0xedb88320));
+    return crc;
+}
 bool smm_ntp_begin(uint32_t bytes){
     if(stage.state!=SMM_STAGE_IDLE||bytes<9u)return false;
     if(!smm_alloc(SMM_NTP,bytes,512,&stage.region))return false;
-    stage.received=0;stage.crc=0;crc_state=UINT32_MAX;stage.state=SMM_STAGE_RECEIVING;return true;
+    stage.received=0;stage.crc=0;stage.read_retries=0;stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;stage.state=SMM_STAGE_RECEIVING;return true;
 }
 bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
     if(stage.state!=SMM_STAGE_RECEIVING)return false;
-    if(!data||!bytes||bytes>stage.region.size-stage.received){smm_ntp_fault();return false;}
+    if(!data||!bytes||bytes>stage.region.size-stage.received){stage.fault_reason=2;smm_ntp_fault();return false;}
     /* Read back every byte before updating CRC or publishing new length.
      * Use the proven bytewise SPI SDRAM path, no fast burst assumption. */
     uint8_t got[32];
@@ -19,21 +24,31 @@ bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
         uint32_t addr=stage.region.base+stage.received;
         fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,n);
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
-        if(memcmp(got,data,n)){smm_ntp_fault();return false;}
-        for(unsigned i=0;i<n;i++){
-            crc_state^=got[i];
-            for(unsigned j=0;j<8;j++)crc_state=(crc_state>>1)^((0u-(crc_state&1u))&UINT32_C(0xedb88320));
+        if(memcmp(got,data,n)){
+            unsigned i=0;while(i<n && got[i]==data[i])i++;
+            stage.fault_addr=addr+i;stage.fault_expected=data[i];stage.fault_actual=got[i];
+            /* Retry read only: never hide an uncertain write by rewriting. */
+            for(unsigned attempt=0;attempt<2 && memcmp(got,data,n);attempt++){
+                stage.read_retries++;
+                fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
+            }
+            if(memcmp(got,data,n)){
+                i=0;while(i<n && got[i]==data[i])i++;
+                stage.fault_addr=addr+i;stage.fault_expected=data[i];stage.fault_actual=got[i];
+                stage.fault_reason=1;smm_ntp_fault();return false;
+            }
         }
+        for(unsigned i=0;i<n;i++)crc_state=crc_byte(crc_state,got[i]);
         stage.received+=n;stage.crc=crc_state^UINT32_MAX;bytes-=n;data+=n;
     }
     return true;
 }
 bool smm_ntp_commit(uint32_t expected_crc){
     if(stage.state!=SMM_STAGE_RECEIVING)return false;
-    if(stage.received!=stage.region.size||stage.crc!=expected_crc){smm_ntp_fault();return false;}
+    if(stage.received!=stage.region.size||stage.crc!=expected_crc){stage.fault_reason=3;smm_ntp_fault();return false;}
     stage.state=SMM_STAGE_READY;return true;
 }
-void smm_ntp_fault(void){if(stage.state==SMM_STAGE_RECEIVING)stage.state=SMM_STAGE_FAULT;}
+void smm_ntp_fault(void){if(stage.state==SMM_STAGE_RECEIVING){if(!stage.fault_reason)stage.fault_reason=4;stage.state=SMM_STAGE_FAULT;}}
 bool smm_ntp_abort(void){
     if(stage.region.handle&&!smm_free(SMM_NTP,stage.region.handle))return false;
     memset(&stage,0,sizeof stage);crc_state=0;return true;
@@ -54,4 +69,32 @@ uint16_t smm_ntp_read(uint32_t offset,uint8_t *data,uint16_t capacity){
     uint16_t n=left<capacity?(uint16_t)left:capacity;
     fpga_spi_xfer_read(FPGA_SPACE_SDRAM,stage.region.base+offset,data,n);
     return n;
+}
+
+/* Synthetic diagnostic: exercise the same allocated SDRAM path without MLI or FIFO data. */
+int smm_ntp_generate_step(void){
+    if(stage.state!=SMM_STAGE_RECEIVING)return -1;
+    uint8_t b[32];
+    for(unsigned k=0;k<32 && stage.received<stage.region.size;k++){
+        uint32_t left=stage.region.size-stage.received;
+        uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
+        for(unsigned i=0;i<n;i++){uint32_t x=stage.received+i;b[i]=(uint8_t)(x^(x>>8)^(x>>16)^(x>>24));}
+        if(!smm_ntp_push(b,n))return -1;
+    }
+    return stage.received==stage.region.size?1:0;
+}
+/* Full second pass from SDRAM, in bounded steps. No publication changes until a failure. */
+int smm_ntp_scan_step(void){
+    if(stage.state!=SMM_STAGE_READY)return -1;
+    uint8_t b[32];
+    for(unsigned k=0;k<32 && scan_pos<stage.region.size;k++){
+        uint32_t left=stage.region.size-scan_pos;
+        uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
+        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,stage.region.base+scan_pos,b,n);
+        for(unsigned i=0;i<n;i++)scan_crc=crc_byte(scan_crc,b[i]);
+        scan_pos+=n;
+    }
+    if(scan_pos<stage.region.size)return 0;
+    if((scan_crc^UINT32_MAX)!=stage.crc){stage.fault_reason=5;stage.fault_addr=stage.region.base;stage.state=SMM_STAGE_FAULT;return -1;}
+    return 1;
 }
