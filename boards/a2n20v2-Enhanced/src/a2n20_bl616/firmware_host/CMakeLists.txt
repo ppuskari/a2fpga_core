@@ -45,7 +45,7 @@ sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE)
 # Experimental SMM2 firmware only. Old host regressions retain legacy fixed addresses.
 set(A2_SMM_ENABLED 1 CACHE STRING "1=shared SDRAM manager, 0=legacy fixed MOD banks")
 if(A2_SMM_ENABLED)
-    sdk_add_compile_definitions(-DA2_SMM_ENABLED -DSMM_FREERTOS)
+    sdk_add_compile_definitions(-DA2_SMM_ENABLED -DSMM_FREERTOS -DA2_SMM_STREAM)
     set(A2_SMM_BURST 1 CACHE STRING "SMM-only verified short SPI bursts; 0=R3 bytewise")
     if(A2_SMM_BURST)
         sdk_add_compile_definitions(-DA2_SMM_BURST)
