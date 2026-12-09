@@ -15,6 +15,7 @@ typedef struct { uint32_t total,used,free_bytes,largest,peak,failures; unsigned 
 /* Task context only. Fixed storage, no heap, no SPI inside lock.
  * Owner must quiesce all hardware/software readers before releasing.
  * No eviction or relocation of active regions. */
+void smm_block_allocations(void);
 bool smm_alloc(uint8_t owner,uint32_t bytes,uint32_t align,smm_region_t *out);
 bool smm_free(uint8_t owner,smm_handle_t handle);
 /* Reference-counted hardware/consumer leases. Free fails while pinned. */
