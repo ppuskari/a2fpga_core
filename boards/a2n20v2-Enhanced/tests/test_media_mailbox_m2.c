@@ -272,6 +272,10 @@ int main(void)
     CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_SMM_BUSY);
     CHECK(command(MEDIA_CMD_BEGIN_TEST)==MEDIA_RESULT_SMM_BUSY);
     for(unsigned i=0;i<9;i++)upload[(upload_head+upload_count++)%256u]=(uint8_t)('1'+i);
+    CHECK(mb_service_once());
+    CHECK(smm_ntp_info().received==0 && s_smm_pending_len==9);
+    fake_transfer_size=9;
+    CHECK(command(MEDIA_CMD_SMM_CHECK)==0 && smm_ntp_info().received==9 && s_smm_pending_len==0);
     fake_transfer_size=0xcbf43926u;
     CHECK(command(MEDIA_CMD_SMM_COMMIT)==0);
     CHECK(command(MEDIA_CMD_SMM_QUERY)==0);
