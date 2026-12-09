@@ -594,17 +594,35 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     case MEDIA_CMD_SMM_BEGIN:
         if(!s_m2_hw||s_test_active||s_m2_armed||s_info.queued||
            s_info.overflows==UINT16_MAX||st.state!=SMM_STAGE_IDLE)return MEDIA_RESULT_SMM_BUSY;
-        if(!smm_ntp_begin(s_info.expected_len))return MEDIA_RESULT_SMM_NOMEM;
+        if(!smm_ntp_begin(s_info.expected_len)){
+            smm_stats_t m;smm_snapshot(&m,NULL);
+            osd_log("SMM NOMEM REQ=%lu FREE=%lu MAX=%lu",(unsigned long)s_info.expected_len,(unsigned long)m.free_bytes,(unsigned long)m.largest);
+            return MEDIA_RESULT_SMM_NOMEM;
+        }
         s_ntp_overflow_start=s_info.overflows;
         osd_log("SMM NTP BEGIN %lu",(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_COMMIT:
         if(s_info.overflows!=s_ntp_overflow_start)smm_ntp_fault();
-        if(!smm_ntp_commit(s_info.expected_len))return MEDIA_RESULT_SMM_VERIFY;
+        if(!smm_ntp_commit(s_info.expected_len)){
+            osd_log("SMM VERIFY RX=%lu SIZE=%lu",(unsigned long)st.received,(unsigned long)st.region.size);
+            osd_log("SMM CRC %08lX EXP %08lX",(unsigned long)st.crc,(unsigned long)s_info.expected_len);
+            return MEDIA_RESULT_SMM_VERIFY;
+        }
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
         smm_ntp_abort();return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_READ: {
+        if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
+        m2_reply_reset();
+        uint8_t data[SMM_NTP_READ_MAX];
+        uint16_t n=smm_ntp_read(s_info.expected_len,data,sizeof data);
+        if(!n)return MEDIA_RESULT_LENGTH;
+        m2_reply_byte((uint8_t)n);
+        for(uint16_t i=0;i<n;i++)m2_reply_byte(data[i]);
+        return MEDIA_RESULT_OK;
+    }
     case MEDIA_CMD_SMM_QUERY: {
         if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
         m2_reply_reset();m2_reply_byte(17u);m2_reply_byte(st.state);
