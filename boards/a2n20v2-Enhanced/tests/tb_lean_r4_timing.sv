@@ -102,7 +102,9 @@ end
 task send(input [7:0] v);
 integer b;
 begin for(b=7;b>=0;b=b-1)begin
-    spi_mosi=v[b];#25;spi_sclk=1;#25;spi_sclk=0;
+    // Keep MOSI stable through the falling sampling edge; avoid a
+    // simulator scheduling race with the next bit's assignment.
+    spi_mosi=v[b];#24;spi_sclk=1;#25;spi_sclk=0;#1;
 end end endtask
 task transfer(input [23:0] base,input [2:0] space,input [15:0] count,input increment);
 integer k,before_w;
@@ -115,7 +117,7 @@ begin
     send(count[7:0]);send(count[15:8]);
     for(k=0;k<count;k=k+1)send(8'h30+k);
     #100;spi_cs_n=1;#150;
-    if(writes-before_w!=count)$fatal(1,"lost writes");
+    if(writes-before_w!=count)$fatal(1,"lost writes base=%h got=%d expected=%d state=%d",base,writes-before_w,count,dut.st);
 end endtask
 initial begin
     // Existing toggle intentionally persists across CS. Initialize model
