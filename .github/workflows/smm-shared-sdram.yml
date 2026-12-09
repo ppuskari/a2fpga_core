@@ -1,7 +1,7 @@
 name: Shared SDRAM manager and relocated MOD stores
 on:
   push:
-    branches: ['petar/m8-smm2-shared-sdram-a1']
+    branches: ['petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1']
   workflow_dispatch:
 jobs:
   host-regressions:
@@ -21,6 +21,8 @@ jobs:
           /tmp/smm-ntp
           gcc -std=c11 -O2 -Wall -Wextra -Werror -DA2_SMM_BURST -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp-burst
           /tmp/smm-ntp-burst
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DA2_SMM_BURST -DA2_SMM_STREAM -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp-stream
+          /tmp/smm-ntp-stream
       - name: Legacy MOD cache and renderer regression
         run: |
           ROOT=boards/a2n20v2-Enhanced
