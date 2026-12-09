@@ -3,6 +3,9 @@
 #include <string.h>
 static smm_stage_info_t stage;
 static uint32_t crc_state, scan_crc, scan_pos;
+#ifdef A2_SMM_BURST
+static bool burst_write_ok,burst_read_ok;
+#endif
 static uint32_t crc_byte(uint32_t crc,uint8_t b){
     crc^=b;
     for(unsigned j=0;j<8;j++)crc=(crc>>1)^((0u-(crc&1u))&UINT32_C(0xedb88320));
@@ -11,18 +14,41 @@ static uint32_t crc_byte(uint32_t crc,uint8_t b){
 bool smm_ntp_begin(uint32_t bytes){
     if(stage.state!=SMM_STAGE_IDLE||bytes<9u)return false;
     if(!smm_alloc(SMM_NTP,bytes,512,&stage.region))return false;
-    stage.received=0;stage.crc=0;stage.read_retries=0;stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;stage.state=SMM_STAGE_RECEIVING;return true;
+    stage.received=0;stage.crc=0;stage.read_retries=0;
+    stage.burst_write_bytes=stage.burst_read_bytes=0;
+    stage.burst_write_fallbacks=stage.burst_read_fallbacks=0;
+#ifdef A2_SMM_BURST
+    burst_write_ok=burst_read_ok=true;
+#endif
+    stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;stage.state=SMM_STAGE_RECEIVING;return true;
 }
 bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
     if(stage.state!=SMM_STAGE_RECEIVING)return false;
     if(!data||!bytes||bytes>stage.region.size-stage.received){stage.fault_reason=2;smm_ntp_fault();return false;}
-    /* Read back every byte before updating CRC or publishing new length.
-     * Use the proven bytewise SPI SDRAM path, no fast burst assumption. */
+    /* Verify every frame before publishing its length. Burst modes are independent
+     * and fail closed to R3 bytewise transactions on the first mismatch. */
     uint8_t got[32];
     while(bytes){
         uint16_t n=bytes>sizeof got?sizeof got:bytes;
         uint32_t addr=stage.region.base+stage.received;
+#ifdef A2_SMM_BURST
+        bool used_fast_write=burst_write_ok && n>=8u;
+        if(used_fast_write){
+            fpga_spi_smm_burst_write(addr,data,n);
+            stage.burst_write_bytes+=n;
+        }else
+#endif
         fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,n);
+#ifdef A2_SMM_BURST
+        if(burst_read_ok && n>=8u){
+            fpga_spi_smm_burst_read(addr,got,n);
+            stage.burst_read_bytes+=n;
+            if(memcmp(got,data,n)){
+                burst_read_ok=false;stage.burst_read_fallbacks++;
+                fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
+            }
+        }else
+#endif
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
         if(memcmp(got,data,n)){
             unsigned i=0;while(i<n && got[i]==data[i])i++;
@@ -32,6 +58,21 @@ bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
                 stage.read_retries++;
                 fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
             }
+#ifdef A2_SMM_BURST
+            /* Only this unpublished, exclusively owned destination can be
+             * rewritten. Record a separate write fallback; never retry writes
+             * to a READY allocation or hide a persistent bytewise mismatch. */
+            if(memcmp(got,data,n) && used_fast_write){
+                burst_write_ok=false;stage.burst_write_fallbacks++;
+                burst_read_ok=false;
+                fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,n);
+                fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
+                for(unsigned attempt=0;attempt<2 && memcmp(got,data,n);attempt++){
+                    stage.read_retries++;
+                    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
+                }
+            }
+#endif
             if(memcmp(got,data,n)){
                 i=0;while(i<n && got[i]==data[i])i++;
                 stage.fault_addr=addr+i;stage.fault_expected=data[i];stage.fault_actual=got[i];
