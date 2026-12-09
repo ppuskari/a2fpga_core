@@ -633,10 +633,20 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     if((st.state==SMM_STAGE_RECEIVING||st.state==SMM_STAGE_FAULT) &&
        cmd!=MEDIA_CMD_SMM_COMMIT && cmd!=MEDIA_CMD_SMM_ABORT &&
        cmd!=MEDIA_CMD_SMM_QUERY && cmd!=MEDIA_CMD_SMM_CAPS &&
-       cmd!=MEDIA_CMD_SMM_CHECK && cmd!=MEDIA_CMD_SMM_GENERATE)return MEDIA_RESULT_SMM_BUSY;
+       cmd!=MEDIA_CMD_SMM_CHECK && cmd!=MEDIA_CMD_SMM_GENERATE && cmd!=MEDIA_CMD_SMM_UNBIND)return MEDIA_RESULT_SMM_BUSY;
 #endif
     switch(cmd){
 #ifdef A2_SMM_ENABLED
+#ifdef A2_SMM_STREAM
+    case MEDIA_CMD_SMM_STREAM_CAPS:return s_m2_hw?0x55u:MEDIA_RESULT_M2_OLD_FPGA;
+    case MEDIA_CMD_SMM_BIND:
+        if(!smm_stream_bind(s_info.expected_len))return MEDIA_RESULT_SMM_VERIFY;
+        osd_log("SMM DOC LEASE BASE=%06lX SIZE=%lu",(unsigned long)st.region.base,(unsigned long)st.region.size);
+        return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_UNBIND:
+        if(!smm_stream_unbind())return MEDIA_RESULT_SMM_BUSY;
+        osd_log("SMM DOC LEASE RELEASED");return MEDIA_RESULT_OK;
+#endif
     case MEDIA_CMD_SMM_CAPS:return s_m2_hw?0x53u:MEDIA_RESULT_M2_OLD_FPGA;
     case MEDIA_CMD_SMM_BEGIN:
         if(!s_m2_hw||s_test_active||s_m2_armed||s_info.queued||
@@ -662,6 +672,9 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
     case MEDIA_CMD_SMM_SCAN: {
+#ifdef A2_SMM_STREAM
+        if(smm_stream_bound())return MEDIA_RESULT_SMM_BUSY;
+#endif
         if(!s_smm_scan_started){s_smm_scan_ms=smm_now_ms();s_smm_scan_started=true;}
         int rc=smm_ntp_scan_step();
         if(rc<0){smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
