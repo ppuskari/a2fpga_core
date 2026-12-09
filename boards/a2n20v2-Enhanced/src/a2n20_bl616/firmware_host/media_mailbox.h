@@ -61,6 +61,9 @@
 #define MEDIA_CMD_SMM_CHECK     0x36u /* args = expected received count */
 #define MEDIA_CMD_SMM_GENERATE  0x37u /* 1 KiB synthetic write/readback */
 #define MEDIA_CMD_SMM_SCAN      0x38u /* 1 KiB final readback */
+#define MEDIA_CMD_SMM_STREAM_CAPS 0x39u /* result 55: lease capable */
+#define MEDIA_CMD_SMM_BIND 0x3Au /* args = verified whole-file CRC */
+#define MEDIA_CMD_SMM_UNBIND 0x3Bu /* stop gate, drain, release pin */
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
 #define MEDIA_RESULT_SMM_NOMEM  0xF1u
