@@ -19,6 +19,8 @@ jobs:
           /tmp/smm-mod
           gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp
           /tmp/smm-ntp
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DA2_SMM_BURST -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp-burst
+          /tmp/smm-ntp-burst
       - name: Legacy MOD cache and renderer regression
         run: |
           ROOT=boards/a2n20v2-Enhanced
