@@ -71,6 +71,11 @@ void fpga_spi_xfer_write(uint8_t space, uint32_t addr, const uint8_t *data, uint
 /* XFER read: receive data from FPGA memory space */
 void fpga_spi_xfer_read(uint8_t space, uint32_t addr, uint8_t *data, uint16_t len);
 
+/* SMM lab-only bounded fast SPI frames. Caller owns an unpublished allocation,
+ * must verify against source and retain bytewise fallback. Never use for MMIO. */
+void fpga_spi_smm_burst_write(uint32_t addr,const uint8_t *data,uint16_t len);
+void fpga_spi_smm_burst_read(uint32_t addr,uint8_t *data,uint16_t len);
+
 /* M3: read the FPGA's autonomous SD RX buffer at SPACE0:0x800000.
  * Releases the shared BL616-to-FPGA SPI mutex between 128-byte frames.
  * On first use, cross-checks fast burst reads against the proven bytewise
