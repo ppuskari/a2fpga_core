@@ -56,6 +56,8 @@
 #define MEDIA_CMD_SMM_COMMIT    0x32u
 #define MEDIA_CMD_SMM_QUERY     0x33u
 #define MEDIA_CMD_SMM_ABORT     0x34u
+/* READ: +8..B=file-relative offset; reply [length, up to 32 data bytes]. */
+#define MEDIA_CMD_SMM_READ      0x35u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
 #define MEDIA_RESULT_SMM_NOMEM  0xF1u
 #define MEDIA_RESULT_SMM_VERIFY 0xF2u
