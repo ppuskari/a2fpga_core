@@ -3,46 +3,61 @@
 #include <string.h>
 static smm_stage_info_t stage;
 static uint32_t crc_state, scan_crc, scan_pos;
+#define SMM_STEP_BYTES 4096u
+#define SMM_CRC_SEGMENT 32768u
+/* Cumulative source CRC checkpoints, one per 32 KiB or final partial segment.
+ * 152 entries = 608 bytes at the full 4.75 MiB capacity. No heap. */
+static uint32_t source_crc[(SMM_CAPACITY+SMM_CRC_SEGMENT-1u)/SMM_CRC_SEGMENT];
+static uint32_t scan_segment_start,scan_segment_crc;
+static bool scan_retry_segment,scan_retry_full;
 #ifdef A2_SMM_BURST
 static bool burst_write_ok;
-static unsigned read_level, good_frames;
+static uint32_t read_retry_at[4];
+static unsigned scan_level,scan_good_segments;
 static const uint16_t read_size[4]={0,8,16,32};
-/* Adaptive reads only on source-known, unpublished staging data. The
- * independent final scan stays on the hardware-validated R3 transport. */
+#define SMM_READ_COOLDOWN 65536u
+/* Each size has its own cooldown. A short tail mismatch cannot disable
+ * a larger size which has not failed. Retry eligibility is measured in
+ * payload bytes, not fragmented mailbox frame counts. */
 static void checked_read(uint32_t addr,const uint8_t *expected,uint8_t *got,uint16_t n){
     while(n){
-        unsigned level=read_level;
-        while(level && read_size[level]>n)level--;
+        const uint32_t pos=addr-stage.region.base;
+        unsigned level=3;
+        while(level && (read_size[level]>n || pos<read_retry_at[level]))level--;
         uint16_t k=level?read_size[level]:n;
         stage.read_frames[level]++;
         if(level){
+            if(read_retry_at[level]){
+                read_retry_at[level]=0;stage.read_promotions++;
+            }
             fpga_spi_smm_burst_read(addr,got,k);
             stage.burst_read_bytes+=k;
             if(memcmp(got,expected,k)){
                 stage.read_misses[level-1]++;
                 stage.burst_read_fallbacks++;
-                read_level=level-1;good_frames=0;
+                read_retry_at[level]=pos+SMM_READ_COOLDOWN;
                 fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,k);
-                /* Do not publish or advance the recovery streak on a miss. */
-            }else if(++good_frames>=4096u && read_level<3u){
-                read_level++;good_frames=0;stage.read_promotions++;
             }
         }else{
+            /* Do not swallow a tail at which a larger mode can be retried. */
+            if(k>32u)k=32u;
             fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,k);
-            if(!memcmp(got,expected,k)){
-                if(++good_frames>=4096u && read_level<3u){
-                    read_level++;good_frames=0;stage.read_promotions++;
-                }
-            }else good_frames=0;
         }
         addr+=k;expected+=k;got+=k;n-=k;
     }
 }
 #endif
+/* Nibble CRC table: 64 bytes, two lookups rather than eight bit iterations. */
+static const uint32_t crc_nibble[16]={
+    0x00000000u,0x1db71064u,0x3b6e20c8u,0x26d930acu,
+    0x76dc4190u,0x6b6b51f4u,0x4db26158u,0x5005713cu,
+    0xedb88320u,0xf00f9344u,0xd6d6a3e8u,0xcb61b38cu,
+    0x9b64c2b0u,0x86d3d2d4u,0xa00ae278u,0xbdbdf21cu
+};
 static uint32_t crc_byte(uint32_t crc,uint8_t b){
     crc^=b;
-    for(unsigned j=0;j<8;j++)crc=(crc>>1)^((0u-(crc&1u))&UINT32_C(0xedb88320));
-    return crc;
+    crc=(crc>>4)^crc_nibble[crc&15u];
+    return (crc>>4)^crc_nibble[crc&15u];
 }
 bool smm_ntp_begin(uint32_t bytes){
     if(stage.state!=SMM_STAGE_IDLE||bytes<9u)return false;
@@ -51,9 +66,15 @@ bool smm_ntp_begin(uint32_t bytes){
     stage.burst_write_bytes=stage.burst_read_bytes=0;
     stage.burst_write_fallbacks=stage.burst_read_fallbacks=0;
 #ifdef A2_SMM_BURST
-    burst_write_ok=true;read_level=3;good_frames=0;
+    burst_write_ok=true;memset(read_retry_at,0,sizeof read_retry_at);
+    scan_level=3;scan_good_segments=0;
 #endif
-    stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;stage.state=SMM_STAGE_RECEIVING;return true;
+    stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;
+    scan_segment_start=0;scan_segment_crc=UINT32_MAX;
+    scan_retry_segment=scan_retry_full=false;
+    stage.scan_burst_bytes=stage.scan_bytewise_bytes=0;
+    stage.scan_segment_retries=stage.scan_full_retries=0;
+    memset(stage.scan_frames,0,sizeof stage.scan_frames);stage.state=SMM_STAGE_RECEIVING;return true;
 }
 bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
     if(stage.state!=SMM_STAGE_RECEIVING)return false;
@@ -91,7 +112,7 @@ bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
              * to a READY allocation or hide a persistent bytewise mismatch. */
             if(memcmp(got,data,n) && used_fast_write){
                 burst_write_ok=false;stage.burst_write_fallbacks++;
-                read_level=0;good_frames=0;
+                for(unsigned level=1;level<4;level++)read_retry_at[level]=stage.received+SMM_READ_COOLDOWN;
                 fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,n);
                 fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
                 for(unsigned attempt=0;attempt<2 && memcmp(got,data,n);attempt++){
@@ -106,7 +127,12 @@ bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
                 stage.fault_reason=1;smm_ntp_fault();return false;
             }
         }
-        for(unsigned i=0;i<n;i++)crc_state=crc_byte(crc_state,got[i]);
+        for(unsigned i=0;i<n;i++){
+            crc_state=crc_byte(crc_state,got[i]);
+            uint32_t end=stage.received+i+1u;
+            if(end%SMM_CRC_SEGMENT==0 || end==stage.region.size)
+                source_crc[(end-1u)/SMM_CRC_SEGMENT]=crc_state;
+        }
         stage.received+=n;stage.crc=crc_state^UINT32_MAX;bytes-=n;data+=n;
     }
     return true;
@@ -143,7 +169,7 @@ uint16_t smm_ntp_read(uint32_t offset,uint8_t *data,uint16_t capacity){
 int smm_ntp_generate_step(void){
     if(stage.state!=SMM_STAGE_RECEIVING)return -1;
     uint8_t b[64];
-    for(unsigned k=0;k<16 && stage.received<stage.region.size;k++){
+    for(unsigned k=0;k<SMM_STEP_BYTES/sizeof b && stage.received<stage.region.size;k++){
         uint32_t left=stage.region.size-stage.received;
         uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
         for(unsigned i=0;i<n;i++){uint32_t x=stage.received+i;b[i]=(uint8_t)(x^(x>>8)^(x>>16)^(x>>24));}
@@ -151,18 +177,75 @@ int smm_ntp_generate_step(void){
     }
     return stage.received==stage.region.size?1:0;
 }
-/* Full second pass from SDRAM, in bounded steps. No publication changes until a failure. */
+/* Independent read-only scan. Each checkpoint is compared against the
+ * original staged CRC. On a fast segment mismatch, rewind only that segment
+ * and retry bytewise. If that fails, one full bytewise pass is permitted.
+ * No data is rewritten, and a mismatched final CRC never returns success. */
 int smm_ntp_scan_step(void){
     if(stage.state!=SMM_STAGE_READY)return -1;
     uint8_t b[32];
-    for(unsigned k=0;k<32 && scan_pos<stage.region.size;k++){
+    unsigned budget=SMM_STEP_BYTES;
+    while(budget && scan_pos<stage.region.size){
         uint32_t left=stage.region.size-scan_pos;
+        uint32_t boundary=SMM_CRC_SEGMENT-(scan_pos%SMM_CRC_SEGMENT);
+        if(left>boundary)left=boundary;
+        if(left>budget)left=budget;
+        unsigned level=0;
+#ifdef A2_SMM_BURST
+        if(!scan_retry_segment&&!scan_retry_full){
+            level=scan_level;
+            while(level&&read_size[level]>left)level--;
+        }
+#endif
         uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
-        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,stage.region.base+scan_pos,b,n);
+#ifdef A2_SMM_BURST
+        if(level){
+            n=read_size[level];
+            fpga_spi_smm_burst_read(stage.region.base+scan_pos,b,n);
+            stage.scan_burst_bytes+=n;
+        }else
+#endif
+        {
+            fpga_spi_xfer_read(FPGA_SPACE_SDRAM,stage.region.base+scan_pos,b,n);
+            stage.scan_bytewise_bytes+=n;
+        }
+        stage.scan_frames[level]++;
         for(unsigned i=0;i<n;i++)scan_crc=crc_byte(scan_crc,b[i]);
-        scan_pos+=n;
+        scan_pos+=n;budget-=n;
+        if(!scan_retry_full && (scan_pos%SMM_CRC_SEGMENT==0||scan_pos==stage.region.size)){
+            if(scan_crc!=source_crc[(scan_pos-1u)/SMM_CRC_SEGMENT]){
+                if(!scan_retry_segment && stage.scan_burst_bytes){
+                    stage.scan_segment_retries++;
+                    scan_retry_segment=true;
+                    scan_pos=scan_segment_start;scan_crc=scan_segment_crc;
+#ifdef A2_SMM_BURST
+                    if(scan_level)scan_level--;
+                    scan_good_segments=0;
+#endif
+                    return 0;
+                }
+                stage.scan_full_retries++;
+                scan_retry_full=true;scan_retry_segment=false;
+                scan_pos=0;scan_crc=UINT32_MAX;
+                return 0;
+            }
+#ifdef A2_SMM_BURST
+            if(!scan_retry_segment && ++scan_good_segments>=4u && scan_level<3u){
+                scan_level++;scan_good_segments=0;
+            }
+#endif
+            scan_retry_segment=false;
+            scan_segment_start=scan_pos;scan_segment_crc=scan_crc;
+        }
     }
     if(scan_pos<stage.region.size)return 0;
-    if((scan_crc^UINT32_MAX)!=stage.crc){stage.fault_reason=5;stage.fault_addr=stage.region.base;stage.state=SMM_STAGE_FAULT;return -1;}
+    if((scan_crc^UINT32_MAX)!=stage.crc){
+        if(!scan_retry_full){
+            stage.scan_full_retries++;
+            scan_retry_full=true;scan_pos=0;scan_crc=UINT32_MAX;
+            return 0;
+        }
+        stage.fault_reason=5;stage.fault_addr=stage.region.base;stage.state=SMM_STAGE_FAULT;return -1;
+    }
     return 1;
 }
