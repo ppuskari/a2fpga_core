@@ -58,6 +58,10 @@
 #define MEDIA_CMD_SMM_ABORT     0x34u
 /* READ: +8..B=file-relative offset; reply [length, up to 32 data bytes]. */
 #define MEDIA_CMD_SMM_READ      0x35u
+#define MEDIA_CMD_SMM_CHECK     0x36u /* args = expected received count */
+#define MEDIA_CMD_SMM_GENERATE  0x37u /* 1 KiB synthetic write/readback */
+#define MEDIA_CMD_SMM_SCAN      0x38u /* 1 KiB final readback */
+#define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
 #define MEDIA_RESULT_SMM_NOMEM  0xF1u
 #define MEDIA_RESULT_SMM_VERIFY 0xF2u
