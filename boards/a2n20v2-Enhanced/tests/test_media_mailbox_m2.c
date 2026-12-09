@@ -276,6 +276,13 @@ int main(void)
     CHECK(command(MEDIA_CMD_SMM_QUERY)==0);
     CHECK(response_count==18 && response[0]==17 && response[1]==SMM_STAGE_READY);
     CHECK(!memcmp(fake_sdram,"123456789",9));
+    fake_transfer_size=0;
+    CHECK(command(MEDIA_CMD_SMM_READ)==0);
+    CHECK(response_count==10&&response[0]==9&&!memcmp(response+1,"123456789",9));
+    fake_transfer_size=8;
+    CHECK(command(MEDIA_CMD_SMM_READ)==0&&response_count==2&&response[1]=='9');
+    fake_transfer_size=9;
+    CHECK(command(MEDIA_CMD_SMM_READ)==MEDIA_RESULT_LENGTH&&response_count==0);
     CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
     fake_transfer_size=9;
     CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
