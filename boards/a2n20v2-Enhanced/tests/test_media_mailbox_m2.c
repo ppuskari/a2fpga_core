@@ -300,6 +300,21 @@ int main(void)
     fake_transfer_size=0xcbf43926u;
     CHECK(command(MEDIA_CMD_SMM_COMMIT)==MEDIA_RESULT_SMM_VERIFY);
     CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
+    /* Fragmented host arrivals coalesce across service passes; abort and
+     * EOF/checkpoint boundaries must never lose or reuse buffered bytes. */
+    fake_transfer_size=257;CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
+    for(unsigned i=0;i<257;i++){
+        upload[(upload_head+upload_count++)%256u]=(uint8_t)i;
+        CHECK(mb_service_once());
+    }
+    CHECK(smm_ntp_info().received==256&&s_smm_pending_len==1);
+    fake_transfer_size=0x1b27ca87u;CHECK(command(MEDIA_CMD_SMM_COMMIT)==0);
+    for(unsigned i=0;i<257;i++)CHECK(fake_sdram[i]==(uint8_t)i);
+    CHECK(command(MEDIA_CMD_SMM_SCAN)==MEDIA_RESULT_SMM_DONE);
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
+    fake_transfer_size=9;CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
+    upload[(upload_head+upload_count++)%256u]=0xA5;CHECK(mb_service_once());
+    CHECK(s_smm_pending_len==1);CHECK(command(MEDIA_CMD_SMM_ABORT)==0&&s_smm_pending_len==0);
     smm_stats_t st;smm_snapshot(&st,NULL);CHECK(st.count==0);
     puts("PASS real MCU mailbox SMM commands, verified CRC, overflow rejection, legacy isolation, release");
 #endif
