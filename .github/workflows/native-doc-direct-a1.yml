@@ -11,7 +11,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: |
           mkdir -p /tmp/native-doc
-          sed -n '/^module native_doc_transport (/,$p' hdl/sound/sound_glu.sv > /tmp/native-doc/transport.sv
+          sed -n '/^module native_doc_transport /,$p' hdl/sound/sound_glu.sv > /tmp/native-doc/transport.sv
           iverilog -g2012 -s tb_native_doc_transport -o /tmp/native-doc/test /tmp/native-doc/transport.sv boards/a2n20v2-Enhanced/tests/tb_native_doc_transport.sv
           vvp /tmp/native-doc/test
       - run: |
