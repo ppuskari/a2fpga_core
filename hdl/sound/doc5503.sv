@@ -2842,7 +2842,14 @@ module native_doc_stream_cursor (
     reg [1:0] selected;
     reg [22:0] cfg_pos,cfg_limit,cfg_repeat;
     reg [8:0] cfg_written;
-    reg [22:0] pos[0:3],limit[0:3],span[0:3];
+    reg [22:0] pos[0:3];
+    // Static metadata has a single synchronous read and independent write.
+    // No reset on memory or read data: unarmed entries are inaccessible.
+    reg [45:0] stream_meta[0:3] /* synthesis syn_ramstyle="block_ram" */;
+    reg [45:0] adv_meta;
+    reg [1:0] pending_track;
+    reg [7:0] pending_step;
+    reg pending_advance;
     reg [3:0] armed,looped,fault,ended;
     wire [23:0] cfg_span={1'b0,cfg_limit}-{1'b0,cfg_repeat};
     wire config_valid = (&cfg_written) && cfg_pos<cfg_limit &&
@@ -2853,17 +2860,38 @@ module native_doc_stream_cursor (
 
     // Shared arithmetic only on the advance port. Precomputed loop span
     // eliminates a second wide subtraction in the oscillator path.
-    wire [22:0] adv_pos=pos[advance_track];
-    wire [22:0] adv_limit=limit[advance_track];
-    wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,step};
+    wire accept_advance = advance && armed[advance_track] &&
+        !fault[advance_track] && !ended[advance_track] &&
+        !(disarm && selected==advance_track);
+    // Fetch loop metadata one clock before updating the position. A host
+    // install cannot collide with an accepted read of the same descriptor.
+    always @(posedge clk) begin
+        if(rst_n && enable && commit && config_valid)
+            stream_meta[selected] <= {cfg_limit,cfg_span[22:0]};
+        if(accept_advance)
+            adv_meta <= stream_meta[advance_track];
+    end
+    always @(posedge clk) begin
+        if(!rst_n || !enable) pending_advance<=0;
+        else begin
+            pending_advance<=accept_advance;
+            if(accept_advance) begin
+                pending_track<=advance_track;
+                pending_step<=step;
+            end
+        end
+    end
+    wire [22:0] adv_pos=pos[pending_track];
+    wire [22:0] adv_limit=adv_meta[45:23];
+    wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,pending_step};
     wire crosses=next_pos>={1'b0,adv_limit};
-    wire [22:0] wrap_pos=next_pos[22:0]-span[advance_track];
+    wire [22:0] wrap_pos=next_pos[22:0]-adv_meta[22:0];
     // Select the final next address once, not once per descriptor bank.
-    wire adv_fault=step>8;
-    wire adv_stop=crosses && !looped[advance_track];
+    wire adv_fault=pending_step>8;
+    wire adv_stop=crosses && !looped[pending_track];
     wire [22:0] adv_result=(adv_fault || adv_stop)?adv_limit:
         crosses?wrap_pos:next_pos[22:0];
-    wire advance_ok=advance && armed[advance_track] && !fault[advance_track] && !ended[advance_track];
+    wire advance_ok=pending_advance && armed[pending_track] && !fault[pending_track] && !ended[pending_track];
     assign status={fault[selected],5'b0,looped[selected],armed[selected]};
     assign active=enable && armed[query_track];
     assign at_end=fault[query_track] || ended[query_track];
@@ -2897,14 +2925,12 @@ module native_doc_stream_cursor (
         localparam [1:0] TRACK=k;
         wire install=commit && selected==TRACK;
         wire clear=disarm && selected==TRACK;
-        wire move=advance_ok && advance_track==TRACK;
+        wire move=advance_ok && pending_track==TRACK;
         // Explicit per-bank enables; no multiwrite variable array muxes.
         always @(posedge clk) begin
             if(enable && rst_n) begin
                 if(install && config_valid) begin
                     pos[k]<=cfg_pos;
-                    limit[k]<=cfg_limit;
-                    span[k]<=cfg_span[22:0];
                 end else if(move && !clear && !install) begin
                     pos[k]<=adv_result;
                 end
