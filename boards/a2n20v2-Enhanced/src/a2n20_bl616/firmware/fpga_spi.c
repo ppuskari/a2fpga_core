@@ -361,6 +361,39 @@ void fpga_spi_xfer_read(uint8_t space, uint32_t addr, uint8_t *data, uint16_t le
     spi_lock_give();
 }
 
+/* Small independent SMM frames: at most 32 bytes (9 words even unaligned)
+ * against the 32-word RTL write FIFO. Do not globally enable MOD SDRAM bulk.
+ * A full frame holds CS and SPI mutex; other tasks interleave between frames.
+ * These are experimental fast SPI transactions, not a buffered SDRAM portal. */
+static void smm_burst_frame(uint32_t addr,const uint8_t *src,uint8_t *dst,uint16_t len)
+{
+    if(!len || len>32u)return;
+    const bool reading=dst!=NULL;
+    spi_lock_take();
+    build_xfer_header(FPGA_SPACE_SDRAM,addr,len,reading?1:0);
+    if(reading)memset(spi_tx_scratch+XFER_HDR_LEN,0xFF,XFER_DUMMY_LEN+len);
+    else memcpy(spi_tx_scratch+XFER_HDR_LEN,src,len);
+    cs_assert();
+    /* Preserve the header's inter-byte pacing. Read dummy remains bytewise.
+     * Only the payload is exchanged in one driver call. */
+    for(unsigned i=0;i<XFER_HDR_LEN;i++)(void)spi_xchg_byte(spi_tx_scratch[i]);
+    if(reading)(void)spi_xchg_byte(0xFF);
+    unsigned start=XFER_HDR_LEN+(reading?XFER_DUMMY_LEN:0);
+    bflb_spi_poll_exchange(spi0,spi_tx_scratch+start,spi_rx_scratch+start,len);
+    if(reading)memcpy(dst,spi_rx_scratch+start,len);
+    bflb_mtimer_delay_us(FPGA_SPI_BULK_CS_HOLD_US);
+    cs_deassert();
+    spi_lock_give();
+}
+void fpga_spi_smm_burst_write(uint32_t addr,const uint8_t *data,uint16_t len)
+{
+    smm_burst_frame(addr,data,NULL,len);
+}
+void fpga_spi_smm_burst_read(uint32_t addr,uint8_t *data,uint16_t len)
+{
+    smm_burst_frame(addr,NULL,data,len);
+}
+
 /* M3 SD-sector RX portal. Unlike the existing bulk SDRAM experiment,
  * this port reads FPGA BRAM, so each XFER byte can respond at 54MHz.
  * Limit shared-SPI critical sections to 128B (<60us at 20MHz) so
