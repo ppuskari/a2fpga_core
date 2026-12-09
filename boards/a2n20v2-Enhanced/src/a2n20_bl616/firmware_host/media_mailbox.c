@@ -556,6 +556,8 @@ static void smm_log_fault(void){
     const smm_stage_info_t st=smm_ntp_info();
     osd_log("SMM FAULT=%u RX=%lu",(unsigned)st.fault_reason,(unsigned long)st.received);
     osd_log("SMM ADDR=%06lX EXP=%02X GOT=%02X",(unsigned long)st.fault_addr,(unsigned)st.fault_expected,(unsigned)st.fault_actual);
+    osd_log("SMM BURST W=%lu R=%lu",(unsigned long)st.burst_write_bytes,(unsigned long)st.burst_read_bytes);
+    osd_log("SMM FALLBACK W=%lu R=%lu",(unsigned long)st.burst_write_fallbacks,(unsigned long)st.burst_read_fallbacks);
     osd_log("SMM RETRIES=%lu OVF=%u/%u",(unsigned long)st.read_retries,(unsigned)s_info.overflows,(unsigned)s_ntp_overflow_start);
 }
 #endif
@@ -635,6 +637,8 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             osd_log("SMM CRC %08lX EXP %08lX",(unsigned long)st.crc,(unsigned long)s_info.expected_len);
             return MEDIA_RESULT_SMM_VERIFY;
         }
+        osd_log("SMM BURST W=%lu R=%lu",(unsigned long)st.burst_write_bytes,(unsigned long)st.burst_read_bytes);
+        osd_log("SMM FALLBACK W=%lu R=%lu",(unsigned long)st.burst_write_fallbacks,(unsigned long)st.burst_read_fallbacks);
         osd_log("SMM READ RETRIES=%lu",(unsigned long)st.read_retries);
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
