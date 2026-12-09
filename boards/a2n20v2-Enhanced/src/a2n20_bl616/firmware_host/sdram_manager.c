@@ -11,6 +11,7 @@
 #define UNLOCK() ((void)0)
 #endif
 static smm_region_t live[SMM_SLOTS];
+static uint16_t pins[SMM_SLOTS];
 static uint32_t generation[SMM_SLOTS],used,peak,failures;
 static uint32_t largest_gap(void)
 {
@@ -70,7 +71,22 @@ bool smm_get(uint8_t owner,smm_handle_t handle,smm_region_t *out)
 bool smm_free(uint8_t owner,smm_handle_t handle)
 {
     LOCK();int i=lookup(owner,handle);
+    if(i>=0 && pins[i])i=-1;
     if(i>=0){used-=live[i].size;memset(&live[i],0,sizeof live[i]);}
+    UNLOCK();return i>=0;
+}
+bool smm_pin(uint8_t owner,smm_handle_t handle)
+{
+    LOCK();int i=lookup(owner,handle);
+    if(i>=0 && pins[i]==UINT16_MAX)i=-1;
+    if(i>=0)++pins[i];
+    UNLOCK();return i>=0;
+}
+bool smm_unpin(uint8_t owner,smm_handle_t handle)
+{
+    LOCK();int i=lookup(owner,handle);
+    if(i>=0 && !pins[i])i=-1;
+    if(i>=0)--pins[i];
     UNLOCK();return i>=0;
 }
 void smm_snapshot(smm_stats_t *out,smm_region_t regions[SMM_SLOTS])
