@@ -183,6 +183,7 @@ module bl616_spi_connector #(
     wire        mem_wr_en;
     wire [2:0]  mem_space;
     wire [23:0] mem_wr_addr;
+    wire [5:0] mem_wr_aperture;
     wire [7:0]  mem_wr_data;
 
     wire        mem_rd_req;
@@ -211,6 +212,7 @@ module bl616_spi_connector #(
         .mem_wr_en(mem_wr_en),
         .mem_space(mem_space),
         .mem_wr_addr(mem_wr_addr),
+        .mem_wr_aperture(mem_wr_aperture),
         .mem_wr_data(mem_wr_data),
         .mem_rd_req(mem_rd_req),
         .mem_rd_space(mem_rd_space),
@@ -469,23 +471,23 @@ module bl616_spi_connector #(
 
     // SPACE0 high aperture 0x800000..0x8001FF is reserved for the
     // M3 SD receive buffer. All legacy low 256-byte accesses stay intact.
-    wire sd_burst_aperture_wr = (mem_wr_addr[23:9] == 15'h4000);
+    wire sd_burst_aperture_wr = mem_wr_aperture[0];
     wire sd_burst_aperture_rd = (mem_rd_addr[23:9] == 15'h4000);
     // Exact eight-byte aperture, not an alias of the 256-byte local RAM.
-    wire inst_aperture_wr = mem_wr_addr[23:3] == 21'h100040;
+    wire inst_aperture_wr = mem_wr_aperture[1];
     wire inst_aperture_rd = mem_rd_addr[23:3] == 21'h100040;
     // Transparent A2 diagnostics: SPACE0 $800400..$80041F.
     // Write +4: A5 snapshots all counts; 5A clears live and snapshot.
     // Read +0..3 RTD1; +4 status, +8..27 L then R, five LE16 counts.
     // MCU-only lease aperture SPACE0 $800500-$80050F. No Apple write path.
-    wire stream_ap_wr=mem_space==3'd0 && mem_wr_addr[23:4]==20'h80050;
+    wire stream_ap_wr=mem_space==3'd0 && mem_wr_aperture[5];
     wire stream_ap_rd=mem_rd_addr[23:4]==20'h80050;
     wire stream_range_ok;
     smm_doc_lease stream_lease_control(
         .clk(clk),.rst_n(rst_n),.drained(stream_drained_i),
         .wr(mem_wr_en && stream_ap_wr),.offset(mem_wr_addr[3:0]),.data(mem_wr_data),
         .lease(stream_lease_o),.base(stream_base_o),.size(stream_size_o),.range_ok(stream_range_ok));
-    wire rt_aperture_wr = mem_wr_addr[23:5] == 19'h40020;
+    wire rt_aperture_wr = mem_wr_aperture[3];
     wire rt_aperture_rd = mem_rd_addr[23:5] == 19'h40020;
     wire rt_command_w = mem_wr_en && mem_space == 3'd0 &&
         rt_aperture_wr && mem_wr_addr[4:0] == 5'd4;
@@ -530,7 +532,7 @@ module bl616_spi_connector #(
     // A5 articulation, A6 raw AY (both modes), A7 publication/routing.
     // +4 write A5 arm/clear, 5A freeze. +8/+9 write record index LE.
     // +16..23 read selected record LE, only after freeze.
-    wire trace_ap_wr = mem_wr_addr[23:5] == 19'h40021;
+    wire trace_ap_wr = mem_wr_aperture[4];
     wire trace_ap_rd = mem_rd_addr[23:5] == 19'h40021;
     wire trace_reg_wr = mem_wr_en && mem_space == 3'd0 && trace_ap_wr;
     wire trace_cmd_w = trace_reg_wr && mem_wr_addr[4:0] == 5'd4;
@@ -643,7 +645,7 @@ module bl616_spi_connector #(
     assign instrument_a2_o = instrument_a2_r;
     // 2 x 16 x 8-byte descriptors, byte-lane RAMs. No reset of RAM:
     // A2 mapping is enabled only after a verified upload and commit.
-    wire inst_meta_wr = mem_wr_addr[23:8] == 16'h8003;
+    wire inst_meta_wr = mem_wr_aperture[2];
     wire inst_meta_rd = mem_rd_addr[23:8] == 16'h8003;
     wire [63:0] inst_meta_readback_w;
     wire inst_meta_inactive_w = instrument_bank_r == 0 ||
