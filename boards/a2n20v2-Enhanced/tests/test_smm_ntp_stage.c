@@ -48,7 +48,8 @@ int main(void){
     assert(smm_ntp_begin(9));corrupt_fast_read=true;
     assert(smm_ntp_push(check,9)&&smm_ntp_commit(0xcbf43926u));
     assert(smm_ntp_info().burst_read_fallbacks==1&&smm_ntp_info().burst_write_fallbacks==0);
-    assert(smm_ntp_scan_step()==1&&smm_ntp_abort());corrupt_fast_read=false;
+    assert(smm_ntp_scan_step()==0);assert(smm_ntp_scan_step()==1);
+    assert(smm_ntp_info().scan_segment_retries==1&&smm_ntp_abort());corrupt_fast_read=false;
     assert(smm_ntp_begin(9));corrupt_fast_write=true;
     assert(smm_ntp_push(check,9)&&smm_ntp_commit(0xcbf43926u));
     assert(smm_ntp_info().burst_write_fallbacks==1);
@@ -61,7 +62,21 @@ int main(void){
     smm_stage_info_t a=smm_ntp_info();
     assert(a.burst_write_bytes==64u*5000u&&a.read_frames[2]>0&&a.read_misses[2]>0&&a.read_promotions>0);
     assert(smm_ntp_commit(a.crc));while(smm_ntp_scan_step()==0){}assert(smm_ntp_info().state==SMM_STAGE_READY);
+    assert(smm_ntp_info().scan_segment_retries>0);
     assert(smm_ntp_abort());fail_read_at=0;
+#endif
+#ifdef A2_SMM_BURST
+    /* A short failed read must not suppress independent 32-byte frames. */
+    assert(smm_ntp_begin(72));corrupt_fast_read=true;
+    assert(smm_ntp_push(adaptive,8));corrupt_fast_read=false;
+    assert(smm_ntp_push(adaptive,64));a=smm_ntp_info();
+    assert(a.read_misses[0]==1&&a.read_frames[3]==2);
+    assert(smm_ntp_commit(a.crc));assert(smm_ntp_scan_step()==1);assert(smm_ntp_abort());
+    /* Persistent stored corruption cannot be accepted even after full retry. */
+    assert(smm_ntp_begin(64));assert(smm_ntp_push(adaptive,64));a=smm_ntp_info();
+    assert(smm_ntp_commit(a.crc));ram[a.region.base-SMM_BASE]^=1;
+    int scan_rc;do{scan_rc=smm_ntp_scan_step();}while(scan_rc==0);
+    assert(scan_rc==-1&&smm_ntp_info().scan_full_retries==1&&smm_ntp_abort());
 #endif
     smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
     const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
