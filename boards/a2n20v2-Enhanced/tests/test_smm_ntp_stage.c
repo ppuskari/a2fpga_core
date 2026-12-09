@@ -7,6 +7,7 @@ static uint8_t ram[SMM_CAPACITY];
 static bool corrupt;
 #ifdef A2_SMM_BURST
 static bool corrupt_fast_write,corrupt_fast_read;
+static unsigned fail_read_at=0;
 #endif
 void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_t len){
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
@@ -18,12 +19,12 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
 }
 #ifdef A2_SMM_BURST
 void fpga_spi_smm_burst_write(uint32_t addr,const uint8_t *data,uint16_t len){
-    assert(len<=32u);fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,len);
+    assert(len<=64u);fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,len);
     if(corrupt_fast_write)ram[addr-SMM_BASE]^=1;
 }
 void fpga_spi_smm_burst_read(uint32_t addr,uint8_t *data,uint16_t len){
     assert(len<=32u);fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,data,len);
-    if(corrupt_fast_read)data[0]^=1;
+    if(corrupt_fast_read || (fail_read_at && len>=fail_read_at))data[0]^=1;
 }
 #endif
 int main(void){
@@ -52,6 +53,15 @@ int main(void){
     assert(smm_ntp_push(check,9)&&smm_ntp_commit(0xcbf43926u));
     assert(smm_ntp_info().burst_write_fallbacks==1);
     assert(smm_ntp_scan_step()==1&&smm_ntp_abort());corrupt_fast_write=false;
+#endif
+#ifdef A2_SMM_BURST
+    uint8_t adaptive[64];memset(adaptive,0xa5,sizeof adaptive);
+    assert(smm_ntp_begin(64u*5000u));fail_read_at=32;
+    for(unsigned i=0;i<5000;i++)assert(smm_ntp_push(adaptive,sizeof adaptive));
+    smm_stage_info_t a=smm_ntp_info();
+    assert(a.burst_write_bytes==64u*5000u&&a.read_frames[2]>0&&a.read_misses[2]>0&&a.read_promotions>0);
+    assert(smm_ntp_commit(a.crc));while(smm_ntp_scan_step()==0){}assert(smm_ntp_info().state==SMM_STAGE_READY);
+    assert(smm_ntp_abort());fail_read_at=0;
 #endif
     smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
     const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
