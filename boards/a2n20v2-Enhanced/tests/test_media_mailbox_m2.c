@@ -53,6 +53,7 @@ void vPortFree(void *p) {free(p);}
 void vTaskDelay(uint32_t ticks) {(void)ticks;}
 void vTaskSuspendAll(void) {}
 int xTaskResumeAll(void) {return 1;}
+uint64_t bflb_mtimer_get_time_ms(void){static uint64_t ms;return ++ms;}
 void osd_log(const char *fmt,...) {(void)fmt;}
 mod_pcm_status_t mod_audio_status(void) {return MOD_PCM_PLAYING;}
 unsigned mod_audio_jukebox_last_track(void) {return 3u;}
