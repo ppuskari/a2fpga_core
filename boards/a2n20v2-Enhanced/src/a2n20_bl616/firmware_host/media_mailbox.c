@@ -32,6 +32,9 @@
 static uint16_t s_ntp_overflow_start;
 static uint32_t s_smm_begin_ms,s_smm_commit_ms,s_smm_scan_ms;
 static bool s_smm_scan_started;
+/* Merge short Apple FIFO arrivals; no heap, no changes to slot protocol. */
+static uint8_t s_smm_pending[256];
+static uint16_t s_smm_pending_len;
 static uint32_t smm_now_ms(void){return (uint32_t)bflb_mtimer_get_time_ms();}
 #endif
 
@@ -564,6 +567,30 @@ static void smm_log_fault(void){
     osd_log("SMM FALLBACK W=%lu R=%lu",(unsigned long)st.burst_write_fallbacks,(unsigned long)st.burst_read_fallbacks);
     osd_log("SMM RETRIES=%lu OVF=%u/%u",(unsigned long)st.read_retries,(unsigned)s_info.overflows,(unsigned)s_ntp_overflow_start);
 }
+/* Flush only data owned by this receiving allocation. A fault discards
+ * pending bytes; abort/new begin clear the accumulator. */
+static bool smm_flush_pending(void){
+    uint16_t n=s_smm_pending_len;
+    s_smm_pending_len=0;
+    if(!n)return true;
+    if(!smm_ntp_push(s_smm_pending,n)){smm_log_fault();return false;}
+    return true;
+}
+static void smm_append(const uint8_t *src,uint16_t n){
+    const smm_stage_info_t st=smm_ntp_info();
+    if(st.state!=SMM_STAGE_RECEIVING)return;
+    if(st.received>st.region.size || s_smm_pending_len>st.region.size-st.received ||
+       n>st.region.size-st.received-s_smm_pending_len){
+        s_smm_pending_len=0;smm_ntp_fault();smm_log_fault();return;
+    }
+    while(n){
+        uint16_t k=(uint16_t)(sizeof s_smm_pending-s_smm_pending_len);
+        if(k>n)k=n;
+        memcpy(s_smm_pending+s_smm_pending_len,src,k);
+        s_smm_pending_len+=k;src+=k;n-=k;
+        if(s_smm_pending_len==sizeof s_smm_pending && !smm_flush_pending())return;
+    }
+}
 #endif
 static void mb_drain(uint16_t remaining)
 {
@@ -574,7 +601,7 @@ static void mb_drain(uint16_t remaining)
 #ifdef A2_SMM_ENABLED
         const uint8_t state=smm_ntp_info().state;
         if(state==SMM_STAGE_RECEIVING || state==SMM_STAGE_FAULT){
-            if(state==SMM_STAGE_RECEIVING&&!smm_ntp_push(s_rx,n))smm_log_fault();
+            if(state==SMM_STAGE_RECEIVING)smm_append(s_rx,n);
         } else
 #endif
         if(s_test_active){
@@ -595,6 +622,11 @@ static void mb_drain(uint16_t remaining)
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
 #ifdef A2_SMM_ENABLED
+    /* ACKs for checkpoint/query/commit describe physically verified data,
+     * never bytes still waiting in the input buffer. */
+    if((cmd==MEDIA_CMD_SMM_CHECK || cmd==MEDIA_CMD_SMM_COMMIT || cmd==MEDIA_CMD_SMM_QUERY || cmd==MEDIA_CMD_SMM_GENERATE) &&
+       smm_ntp_info().state==SMM_STAGE_RECEIVING && !smm_flush_pending())
+        return MEDIA_RESULT_SMM_VERIFY;
     const smm_stage_info_t st=smm_ntp_info();
     /* Staging owns the inbound FIFO until commit/abort. Do not allow
      * legacy commands to reinterpret or clear a partial upload. */
@@ -615,6 +647,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             return MEDIA_RESULT_SMM_NOMEM;
         }
         s_ntp_overflow_start=s_info.overflows;
+        s_smm_pending_len=0;
         s_smm_begin_ms=smm_now_ms();s_smm_scan_started=false;
         osd_log("SMM NTP BEGIN %lu",(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
@@ -633,7 +666,11 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         int rc=smm_ntp_scan_step();
         if(rc<0){smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
         if(rc){
+            const smm_stage_info_t done=smm_ntp_info();
             uint32_t now=smm_now_ms();
+            osd_log("SMM SCAN BURST=%lu BYTE=%lu",(unsigned long)done.scan_burst_bytes,(unsigned long)done.scan_bytewise_bytes);
+            osd_log("SMM SCAN RETRY SEG=%lu FULL=%lu",(unsigned long)done.scan_segment_retries,(unsigned long)done.scan_full_retries);
+            osd_log("SMM SCAN FRAMES B=%lu 8=%lu 16=%lu 32=%lu",(unsigned long)done.scan_frames[0],(unsigned long)done.scan_frames[1],(unsigned long)done.scan_frames[2],(unsigned long)done.scan_frames[3]);
             osd_log("SMM FULL READBACK PASS CRC=%08lX",(unsigned long)st.crc);
             osd_log("SMM MS STAGE=%lu SCAN=%lu TOTAL=%lu",(unsigned long)(s_smm_commit_ms-s_smm_begin_ms),(unsigned long)(now-s_smm_scan_ms),(unsigned long)(now-s_smm_begin_ms));
         }
@@ -656,7 +693,8 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
-        return smm_ntp_abort()?MEDIA_RESULT_OK:MEDIA_RESULT_SMM_BUSY;
+        if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
+        s_smm_pending_len=0;return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_READ: {
         if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
         m2_reply_reset();
@@ -787,6 +825,11 @@ static bool mb_service_once(void)
     s_info.apple_writes=mb_u16(s+0x14);
     s_info.expected_len=mb_u32(s+0x16);
 
+#ifdef A2_SMM_ENABLED
+    if(smm_ntp_info().state==SMM_STAGE_RECEIVING && s_info.overflows!=s_ntp_overflow_start){
+        s_smm_pending_len=0;smm_ntp_fault();smm_log_fault();
+    }
+#endif
     const bool cmd_pending=(s[3] & MB_F_CMD_PENDING)!=0u;
     const uint8_t cmd=s[4],seq=s[10];
     if(cmd_pending && cmd==MEDIA_CMD_BEGIN_TEST)
