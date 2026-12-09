@@ -1945,7 +1945,7 @@ wire [7:0] doc_128k_status_w;
         .mb_instrument_profile_i(mcu_instrument_profile_w),
         .native_slot_sel_i(native_doc_slot_w),
         .stream_lease_i(stream_lease_w),.stream_base_i(stream_base_w),
-        .stream_size_i(stream_size_w),.stream_reset_n_i(device_reset_n_w),
+        .stream_size_i(stream_size_w),
         .stream_drained_o(stream_drained_w),
 
         .mb_doc_wr_i(mb_doc_wr_w),
