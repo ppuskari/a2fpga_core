@@ -2836,64 +2836,87 @@ module native_doc_stream_cursor (
     input wire [1:0] advance_track,
     input wire [7:0] step
 );
+    // One shared programming latch, four committed descriptors.
+    // The 6502 ABI writes E7/F1=0, all nine bytes, then F1=1/3.
+    // Only flags are reset; unarmed descriptor data is never consumed.
     reg [1:0] selected;
-    reg [22:0] pos[0:3],limit[0:3],repeat_pos[0:3];
-    reg [3:0] armed,looped,fault;
-    wire [23:0] next_pos={1'b0,pos[advance_track]}+{16'b0,step};
-    wire [23:0] loop_next={1'b0,repeat_pos[advance_track]}+
-                          (next_pos-{1'b0,limit[advance_track]});
-    wire config_valid = pos[selected]<limit[selected] &&
-        limit[selected]<=lease_size &&
-        (!data[1] || (repeat_pos[selected]<limit[selected] &&
-        ({1'b0,repeat_pos[selected]}+24'd8)<={1'b0,limit[selected]}));
+    reg [22:0] cfg_pos,cfg_limit,cfg_repeat;
+    reg [8:0] cfg_written;
+    reg [22:0] pos[0:3],limit[0:3],span[0:3];
+    reg [3:0] armed,looped,fault,ended;
+    wire [23:0] cfg_span={1'b0,cfg_limit}-{1'b0,cfg_repeat};
+    wire config_valid = (&cfg_written) && cfg_pos<cfg_limit &&
+        cfg_limit<=lease_size && (!data[1] ||
+        (!cfg_span[23] && cfg_span[22:0]>=23'd8));
+    wire commit=wr && reg_addr==8'hf1 && data[0] && !armed[selected];
+    wire disarm=wr && reg_addr==8'hf1 && !data[0];
+
+    // Shared arithmetic only on the advance port. Precomputed loop span
+    // eliminates a second wide subtraction in the oscillator path.
+    wire [22:0] adv_pos=pos[advance_track];
+    wire [22:0] adv_limit=limit[advance_track];
+    wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,step};
+    wire crosses=next_pos>={1'b0,adv_limit};
+    wire [22:0] wrap_pos=next_pos[22:0]-span[advance_track];
+    wire advance_ok=advance && armed[advance_track] && !fault[advance_track] && !ended[advance_track];
     assign status={fault[selected],5'b0,looped[selected],armed[selected]};
     assign active=enable && armed[query_track];
-    assign at_end=fault[query_track] || pos[query_track]>=limit[query_track];
+    assign at_end=fault[query_track] || ended[query_track];
     assign addr=pos[query_track];
-    integer k;
+
     always @(posedge clk) begin
         if(!rst_n || !enable) begin
-            selected<=0;armed<=0;looped<=0;fault<=0;
-            for(k=0;k<4;k=k+1) begin
-                pos[k]<=0;limit[k]<=0;repeat_pos[k]<=0;
-            end
-        end else begin
-            if(advance && armed[advance_track] && !fault[advance_track]) begin
-                if(step>8) begin
-                    fault[advance_track]<=1;
-                    pos[advance_track]<=limit[advance_track];
-                end else if(next_pos >= {1'b0,limit[advance_track]}) begin
-                    if(looped[advance_track])
-                        pos[advance_track]<=loop_next[22:0];
-                    else
-                        pos[advance_track]<=limit[advance_track];
-                end else pos[advance_track]<=next_pos[22:0];
-            end
-            if(wr) begin
-                if(reg_addr==8'he7) selected<=data[1:0];
-                else if(reg_addr==8'hf1) begin
-                    if(!data[0]) begin
-                        armed[selected]<=0;looped[selected]<=0;fault[selected]<=0;
-                    end else if(!armed[selected]) begin
-                        armed[selected]<=config_valid;
-                        looped[selected]<=data[1] && config_valid;
-                        fault[selected]<=!config_valid;
-                    end
-                end else if(!armed[selected]) begin
-                    case(reg_addr)
-                        8'he8:pos[selected][7:0]<=data;
-                        8'he9:pos[selected][15:8]<=data;
-                        8'hea:pos[selected][22:16]<=data[6:0];
-                        8'heb:limit[selected][7:0]<=data;
-                        8'hec:limit[selected][15:8]<=data;
-                        8'hed:limit[selected][22:16]<=data[6:0];
-                        8'hee:repeat_pos[selected][7:0]<=data;
-                        8'hef:repeat_pos[selected][15:8]<=data;
-                        8'hf0:repeat_pos[selected][22:16]<=data[6:0];
-                        default: ;
-                    endcase
-                end
+            selected<=0;cfg_written<=0;
+        end else if(wr) begin
+            if(reg_addr==8'he7) begin
+                selected<=data[1:0];cfg_written<=0;
+            end else if(disarm || commit) cfg_written<=0;
+            else if(!armed[selected]) begin
+                case(reg_addr)
+                    8'he8:begin cfg_pos[7:0]<=data;cfg_written[0]<=1;end
+                    8'he9:begin cfg_pos[15:8]<=data;cfg_written[1]<=1;end
+                    8'hea:begin cfg_pos[22:16]<=data[6:0];cfg_written[2]<=1;end
+                    8'heb:begin cfg_limit[7:0]<=data;cfg_written[3]<=1;end
+                    8'hec:begin cfg_limit[15:8]<=data;cfg_written[4]<=1;end
+                    8'hed:begin cfg_limit[22:16]<=data[6:0];cfg_written[5]<=1;end
+                    8'hee:begin cfg_repeat[7:0]<=data;cfg_written[6]<=1;end
+                    8'hef:begin cfg_repeat[15:8]<=data;cfg_written[7]<=1;end
+                    8'hf0:begin cfg_repeat[22:16]<=data[6:0];cfg_written[8]<=1;end
+                    default:;
+                endcase
             end
         end
     end
+    genvar k;
+    generate for(k=0;k<4;k=k+1) begin: descriptor
+        localparam [1:0] TRACK=k;
+        wire install=commit && selected==TRACK;
+        wire clear=disarm && selected==TRACK;
+        wire move=advance_ok && advance_track==TRACK;
+        // Explicit per-bank enables; no multiwrite variable array muxes.
+        always @(posedge clk) begin
+            if(enable && rst_n) begin
+                if(install && config_valid) begin
+                    pos[k]<=cfg_pos;
+                    limit[k]<=cfg_limit;
+                    span[k]<=cfg_span[22:0];
+                end else if(move && !clear && !install) begin
+                    if(step>8 || (crosses && !looped[k])) pos[k]<=adv_limit;
+                    else if(crosses) pos[k]<=wrap_pos;
+                    else pos[k]<=next_pos[22:0];
+                end
+            end
+        end
+        always @(posedge clk) begin
+            if(!rst_n || !enable || clear) begin
+                armed[k]<=0;looped[k]<=0;fault[k]<=0;ended[k]<=0;
+            end else if(install) begin
+                armed[k]<=config_valid;looped[k]<=data[1]&&config_valid;
+                fault[k]<=!config_valid;ended[k]<=0;
+            end else if(move) begin
+                if(step>8) begin fault[k]<=1;ended[k]<=1;end
+                else if(crosses && !looped[k]) ended[k]<=1;
+            end
+        end
+    end endgenerate
 endmodule
