@@ -10,6 +10,11 @@ int main(void){
     assert(smm_alloc(SMM_MOD_SAMPLE,128u*1024u,2048,&b));
     assert(!smm_alloc(SMM_RAMDISK,256u*1024u,512,&c));
     assert(!smm_free(SMM_MOD_SAMPLE,a.handle));old=a;
+    assert(!smm_pin(SMM_MOD_SAMPLE,a.handle));
+    assert(smm_pin(SMM_NTP,a.handle)&&smm_pin(SMM_NTP,a.handle));
+    assert(!smm_free(SMM_NTP,a.handle));
+    assert(smm_unpin(SMM_NTP,a.handle)&&!smm_free(SMM_NTP,a.handle));
+    assert(smm_unpin(SMM_NTP,a.handle)&&!smm_unpin(SMM_NTP,a.handle));
     assert(smm_free(SMM_NTP,a.handle));
     assert(smm_alloc(SMM_NTP,4608u*1024u,65536,&a));
     assert(a.handle!=old.handle && !smm_free(SMM_NTP,old.handle));
