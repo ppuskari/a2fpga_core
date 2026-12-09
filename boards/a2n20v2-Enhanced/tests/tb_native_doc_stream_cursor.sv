@@ -16,7 +16,7 @@ task cfg(input [1:0] t,input [22:0] p,e,l,input [7:0] mode);
 begin write_reg(8'he7,{6'b0,t});write_reg(8'hf1,0);field(8'he8,p);field(8'heb,e);field(8'hee,l);write_reg(8'hf1,mode);end
 endtask
 task adv(input [1:0] t,input [7:0] n);
-begin @(negedge clk);advance_track=t;step=n;advance=1;@(negedge clk);advance=0;end
+begin @(negedge clk);advance_track=t;step=n;advance=1;@(negedge clk);advance=0;@(negedge clk);end
 endtask
 initial begin
 repeat(4) @(negedge clk);rst_n=1;enable=1;
@@ -39,8 +39,20 @@ cfg(1,23'h1000,23'h2000,23'h1800,3);
 write_reg(8'he7,3);write_reg(8'hf1,0);field(8'he8,23'h300000);field(8'heb,23'h300100);field(8'hee,0);
 @(negedge clk);advance_track=1;step=5;advance=1;reg_addr=8'hf1;data=1;wr=1;
 @(negedge clk);advance=0;wr=0;
-query_track=1;#1;if(addr!=23'h1005||!active)$fatal(1,"concurrent move");
+@(negedge clk);query_track=1;#1;if(addr!=23'h1005||!active)$fatal(1,"concurrent move");
 query_track=3;#1;if(addr!=23'h300000||!active)$fatal(1,"concurrent install");
+// A disarm must cancel a pending cursor update before it can affect
+// a later note on the same track.
+cfg(0,23'h100,23'h200,0,1);query_track=0;
+@(negedge clk);advance_track=0;step=3;advance=1;
+@(negedge clk);advance=0;reg_addr=8'hf1;data=0;wr=1;
+@(negedge clk);wr=0;#1;if(active||addr!=23'h100)$fatal(1,"disarm cancels in-flight advance");
+cfg(0,23'h500,23'h600,0,1);#1;if(!active||addr!=23'h500)$fatal(1,"reinstall after cancel");
+// Consecutive requests, including the same track, cannot lose steps.
+@(negedge clk);advance_track=0;step=2;advance=1;
+@(negedge clk);step=3;
+@(negedge clk);advance=0;
+@(negedge clk);#1;if(addr!=23'h505)$fatal(1,"consecutive advances");
 enable=0;@(negedge clk);query_track=1;#1;if(active||status!=0)$fatal(1,"gate reset");
 $display("PASS native stream cursor: 23-bit range, EOF, loop overshoot, isolation, incomplete config, concurrent install/advance, gate reset");$finish;
 end
