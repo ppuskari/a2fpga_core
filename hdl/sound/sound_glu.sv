@@ -41,7 +41,7 @@ module sound_glu #(
     input logic [1:0] mb_instrument_bank_i, // 0=embedded, 1/2=external
     input logic [1:0] mb_instrument_profile_i, // 0=auto, 1=sustain, 2=no release
     input logic       native_slot_sel_i,
-    input logic       stream_lease_i,stream_reset_n_i,
+    input logic       stream_lease_i,
     input logic [22:0] stream_base_i,stream_size_i,
     output wire stream_drained_o,
 
@@ -744,7 +744,7 @@ wire doc_mem_rd_w;
 
     // Release waits for the SDRAM port to have no pending operation. The
     // lease gate suppresses all new streamed reads before this ACK.
-    assign stream_drained_o = !native_stream_live_w && !native_stream_wave_w && doc_mem_if.available;
+    assign stream_drained_o = !stream_lease_i && !native_stream_live_w && doc_mem_if.available && !doc_mem_if.rd;
 
     // Track ownership independently of the functional read path. This block
     // observes the existing request/response signals but does not gate, delay,
