@@ -68,7 +68,20 @@ void osd_log(const char *fmt, ...)
         if (*p >= 'a' && *p <= 'z')
             *p = (char)(*p - 32);
 
+    /* Timestamp live remote logs without shortening the original 79-column
+     * HDMI ring or increasing its static RAM. Monotonic hardware milliseconds. */
+#ifndef A2_LOG_TIMESTAMPS
+#define A2_LOG_TIMESTAMPS 1
+#endif
+#if A2_LOG_TIMESTAMPS
+    char remote[CON_COLS+24];
+    uint64_t ms=bflb_mtimer_get_time_ms();
+    snprintf(remote,sizeof remote,"[%09lu.%03lu] %s",
+             (unsigned long)(ms/1000u),(unsigned long)(ms%1000u),line);
+    telnetd_console_tee(remote);
+#else
     telnetd_console_tee(line);
+#endif
     if (s_count < CON_ROWS) {
         strcpy(s_lines[s_count++], line);
     } else {
