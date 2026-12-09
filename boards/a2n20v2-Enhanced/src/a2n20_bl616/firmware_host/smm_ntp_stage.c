@@ -9,7 +9,7 @@ static uint32_t crc_state, scan_crc, scan_pos;
  * 152 entries = 608 bytes at the full 4.75 MiB capacity. No heap. */
 static uint32_t source_crc[(SMM_CAPACITY+SMM_CRC_SEGMENT-1u)/SMM_CRC_SEGMENT];
 static uint32_t scan_segment_start,scan_segment_crc;
-static bool scan_retry_segment,scan_retry_full;
+static bool scan_retry_segment,scan_retry_full,scan_segment_used_burst;
 #ifdef A2_SMM_BURST
 static bool burst_write_ok;
 static uint32_t read_retry_at[4];
@@ -71,7 +71,7 @@ bool smm_ntp_begin(uint32_t bytes){
 #endif
     stage.fault_reason=0;scan_pos=0;scan_crc=UINT32_MAX;crc_state=UINT32_MAX;
     scan_segment_start=0;scan_segment_crc=UINT32_MAX;
-    scan_retry_segment=scan_retry_full=false;
+    scan_retry_segment=scan_retry_full=scan_segment_used_burst=false;
     stage.scan_burst_bytes=stage.scan_bytewise_bytes=0;
     stage.scan_segment_retries=stage.scan_full_retries=0;
     memset(stage.scan_frames,0,sizeof stage.scan_frames);stage.state=SMM_STAGE_RECEIVING;return true;
@@ -202,7 +202,7 @@ int smm_ntp_scan_step(void){
         if(level){
             n=read_size[level];
             fpga_spi_smm_burst_read(stage.region.base+scan_pos,b,n);
-            stage.scan_burst_bytes+=n;
+            stage.scan_burst_bytes+=n;scan_segment_used_burst=true;
         }else
 #endif
         {
@@ -214,7 +214,7 @@ int smm_ntp_scan_step(void){
         scan_pos+=n;budget-=n;
         if(!scan_retry_full && (scan_pos%SMM_CRC_SEGMENT==0||scan_pos==stage.region.size)){
             if(scan_crc!=source_crc[(scan_pos-1u)/SMM_CRC_SEGMENT]){
-                if(!scan_retry_segment && stage.scan_burst_bytes){
+                if(!scan_retry_segment && scan_segment_used_burst){
                     stage.scan_segment_retries++;
                     scan_retry_segment=true;
                     scan_pos=scan_segment_start;scan_crc=scan_segment_crc;
@@ -234,7 +234,7 @@ int smm_ntp_scan_step(void){
                 scan_level++;scan_good_segments=0;
             }
 #endif
-            scan_retry_segment=false;
+            scan_retry_segment=false;scan_segment_used_burst=false;
             scan_segment_start=scan_pos;scan_segment_crc=scan_crc;
         }
     }
