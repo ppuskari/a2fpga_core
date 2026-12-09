@@ -3,7 +3,8 @@ module audio_out
 #(
 	parameter CLK_RATE = 24576000,
 	parameter AUDIO_RATE = 48000,
-	parameter ENABLE = 1
+	parameter ENABLE = 1,
+	parameter PIPELINE_IIR_X = 0
 )
 (
 	input        reset,
@@ -80,7 +81,7 @@ module audio_out
 	end
 
 	wire [15:0] acl, acr;
-	IIR_filter #(.use_params(0)) IIR_filter
+	IIR_filter #(.use_params(0), .PIPELINE_X(PIPELINE_IIR_X)) IIR_filter
 	(
 		.clk(clk),
 		.reset(reset),
