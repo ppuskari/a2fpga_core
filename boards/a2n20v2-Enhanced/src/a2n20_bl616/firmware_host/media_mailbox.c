@@ -551,6 +551,14 @@ static void mb_log_status(void)
             (unsigned)s_info.overflows);
 }
 
+#ifdef A2_SMM_ENABLED
+static void smm_log_fault(void){
+    const smm_stage_info_t st=smm_ntp_info();
+    osd_log("SMM FAULT=%u RX=%lu",(unsigned)st.fault_reason,(unsigned long)st.received);
+    osd_log("SMM ADDR=%06lX EXP=%02X GOT=%02X",(unsigned long)st.fault_addr,(unsigned)st.fault_expected,(unsigned)st.fault_actual);
+    osd_log("SMM RETRIES=%lu OVF=%u/%u",(unsigned long)st.read_retries,(unsigned)s_info.overflows,(unsigned)s_ntp_overflow_start);
+}
+#endif
 static void mb_drain(uint16_t remaining)
 {
     while(remaining){
@@ -560,7 +568,7 @@ static void mb_drain(uint16_t remaining)
 #ifdef A2_SMM_ENABLED
         const uint8_t state=smm_ntp_info().state;
         if(state==SMM_STAGE_RECEIVING || state==SMM_STAGE_FAULT){
-            if(state==SMM_STAGE_RECEIVING)(void)smm_ntp_push(s_rx,n);
+            if(state==SMM_STAGE_RECEIVING&&!smm_ntp_push(s_rx,n))smm_log_fault();
         } else
 #endif
         if(s_test_active){
@@ -586,7 +594,8 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
      * legacy commands to reinterpret or clear a partial upload. */
     if((st.state==SMM_STAGE_RECEIVING||st.state==SMM_STAGE_FAULT) &&
        cmd!=MEDIA_CMD_SMM_COMMIT && cmd!=MEDIA_CMD_SMM_ABORT &&
-       cmd!=MEDIA_CMD_SMM_QUERY && cmd!=MEDIA_CMD_SMM_CAPS)return MEDIA_RESULT_SMM_BUSY;
+       cmd!=MEDIA_CMD_SMM_QUERY && cmd!=MEDIA_CMD_SMM_CAPS &&
+       cmd!=MEDIA_CMD_SMM_CHECK && cmd!=MEDIA_CMD_SMM_GENERATE)return MEDIA_RESULT_SMM_BUSY;
 #endif
     switch(cmd){
 #ifdef A2_SMM_ENABLED
@@ -602,13 +611,31 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         s_ntp_overflow_start=s_info.overflows;
         osd_log("SMM NTP BEGIN %lu",(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_CHECK:
+        if(s_info.overflows!=s_ntp_overflow_start)smm_ntp_fault();
+        if(smm_ntp_info().state!=SMM_STAGE_RECEIVING || st.received!=s_info.expected_len){smm_ntp_fault();smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
+        return MEDIA_RESULT_OK;
+    case MEDIA_CMD_SMM_GENERATE: {
+        if(s_info.overflows!=s_ntp_overflow_start)smm_ntp_fault();
+        int rc=smm_ntp_generate_step();
+        if(rc<0){smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
+        return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
+    }
+    case MEDIA_CMD_SMM_SCAN: {
+        int rc=smm_ntp_scan_step();
+        if(rc<0){smm_log_fault();return MEDIA_RESULT_SMM_VERIFY;}
+        if(rc)osd_log("SMM FULL READBACK PASS CRC=%08lX",(unsigned long)st.crc);
+        return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
+    }
     case MEDIA_CMD_SMM_COMMIT:
         if(s_info.overflows!=s_ntp_overflow_start)smm_ntp_fault();
         if(!smm_ntp_commit(s_info.expected_len)){
+            smm_log_fault();
             osd_log("SMM VERIFY RX=%lu SIZE=%lu",(unsigned long)st.received,(unsigned long)st.region.size);
             osd_log("SMM CRC %08lX EXP %08lX",(unsigned long)st.crc,(unsigned long)s_info.expected_len);
             return MEDIA_RESULT_SMM_VERIFY;
         }
+        osd_log("SMM READ RETRIES=%lu",(unsigned long)st.read_retries);
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
