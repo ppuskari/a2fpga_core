@@ -283,6 +283,10 @@ int main(void)
     CHECK(command(MEDIA_CMD_SMM_READ)==0&&response_count==2&&response[1]=='9');
     fake_transfer_size=9;
     CHECK(command(MEDIA_CMD_SMM_READ)==MEDIA_RESULT_LENGTH&&response_count==0);
+    smm_region_t lease;
+    CHECK(smm_ntp_acquire(&lease));
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(smm_ntp_release(lease.handle));
     CHECK(command(MEDIA_CMD_SMM_ABORT)==0);
     fake_transfer_size=9;
     CHECK(command(MEDIA_CMD_SMM_BEGIN)==0);
