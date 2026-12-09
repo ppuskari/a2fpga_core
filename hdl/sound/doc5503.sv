@@ -2858,6 +2858,11 @@ module native_doc_stream_cursor (
     wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,step};
     wire crosses=next_pos>={1'b0,adv_limit};
     wire [22:0] wrap_pos=next_pos[22:0]-span[advance_track];
+    // Select the final next address once, not once per descriptor bank.
+    wire adv_fault=step>8;
+    wire adv_stop=crosses && !looped[advance_track];
+    wire [22:0] adv_result=(adv_fault || adv_stop)?adv_limit:
+        crosses?wrap_pos:next_pos[22:0];
     wire advance_ok=advance && armed[advance_track] && !fault[advance_track] && !ended[advance_track];
     assign status={fault[selected],5'b0,looped[selected],armed[selected]};
     assign active=enable && armed[query_track];
@@ -2901,9 +2906,7 @@ module native_doc_stream_cursor (
                     limit[k]<=cfg_limit;
                     span[k]<=cfg_span[22:0];
                 end else if(move && !clear && !install) begin
-                    if(step>8 || (crosses && !looped[k])) pos[k]<=adv_limit;
-                    else if(crosses) pos[k]<=wrap_pos;
-                    else pos[k]<=next_pos[22:0];
+                    pos[k]<=adv_result;
                 end
             end
         end
@@ -2914,8 +2917,8 @@ module native_doc_stream_cursor (
                 armed[k]<=config_valid;looped[k]<=data[1]&&config_valid;
                 fault[k]<=!config_valid;ended[k]<=0;
             end else if(move) begin
-                if(step>8) begin fault[k]<=1;ended[k]<=1;end
-                else if(crosses && !looped[k]) ended[k]<=1;
+                if(adv_fault) begin fault[k]<=1;ended[k]<=1;end
+                else if(adv_stop) ended[k]<=1;
             end
         end
     end endgenerate
