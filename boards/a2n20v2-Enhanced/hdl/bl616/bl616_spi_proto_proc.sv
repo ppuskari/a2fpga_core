@@ -25,6 +25,7 @@ module bl616_spi_proto_proc #(
     output reg         mem_wr_en,
     output reg  [2:0]  mem_space,
     output reg  [23:0] mem_wr_addr,
+    output reg  [5:0]  mem_wr_aperture, // SD, instrument, metadata, RT, trace, stream
     output reg  [7:0]  mem_wr_data,
 
     output reg         mem_rd_req,
@@ -186,6 +187,7 @@ module bl616_spi_proto_proc #(
             mem_wr_en     <= 1'b0;
             mem_space     <= 3'd0;
             mem_wr_addr   <= 24'd0;
+            mem_wr_aperture <= 6'd0;
             mem_wr_data   <= 8'd0;
             mem_rd_req    <= 1'b0;
             mem_rd_space  <= 3'd0;
@@ -312,6 +314,12 @@ module bl616_spi_proto_proc #(
                                 st <= ST_DONE;
                             end else begin
                                 mem_wr_addr <= addr;
+                                // Predecode from the stable payload address on the same
+                                // edge as the write strobe. No extra transaction latency.
+                                mem_wr_aperture <= {addr[23:4]==20'h80050,
+                                    addr[23:5]==19'h40021,addr[23:5]==19'h40020,
+                                    addr[23:8]==16'h8003,addr[23:3]==21'h100040,
+                                    addr[23:9]==15'h4000};
                                 mem_wr_data <= spi_rx_byte;
                                 mem_wr_en   <= 1'b1;
                                 len_cnt <= len_cnt - 16'd1;
