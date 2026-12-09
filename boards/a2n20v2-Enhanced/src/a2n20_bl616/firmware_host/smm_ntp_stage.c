@@ -34,9 +34,17 @@ bool smm_ntp_commit(uint32_t expected_crc){
     stage.state=SMM_STAGE_READY;return true;
 }
 void smm_ntp_fault(void){if(stage.state==SMM_STAGE_RECEIVING)stage.state=SMM_STAGE_FAULT;}
-void smm_ntp_abort(void){
-    if(stage.region.handle)smm_free(SMM_NTP,stage.region.handle);
-    memset(&stage,0,sizeof stage);crc_state=0;
+bool smm_ntp_abort(void){
+    if(stage.region.handle&&!smm_free(SMM_NTP,stage.region.handle))return false;
+    memset(&stage,0,sizeof stage);crc_state=0;return true;
+}
+bool smm_ntp_acquire(smm_region_t *out){
+    if(!out||stage.state!=SMM_STAGE_READY)return false;
+    if(!smm_pin(SMM_NTP,stage.region.handle))return false;
+    *out=stage.region;return true;
+}
+bool smm_ntp_release(smm_handle_t handle){
+    return stage.state==SMM_STAGE_READY&&handle==stage.region.handle&&smm_unpin(SMM_NTP,handle);
 }
 smm_stage_info_t smm_ntp_info(void){return stage;}
 
