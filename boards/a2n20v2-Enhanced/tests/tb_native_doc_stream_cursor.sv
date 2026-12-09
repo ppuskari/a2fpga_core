@@ -31,8 +31,18 @@ query_track=0;#1;if(!at_end)$fatal(1,"track isolation");
 cfg(2,23'h47fff9,23'h480000,0,1);query_track=2;adv(2,7);#1;if(!at_end)$fatal(1,"pool boundary");
 cfg(3,23'h100,23'h107,23'h102,3);query_track=3;#1;if(active||!status[7])$fatal(1,"reject short loop");
 cfg(3,23'h100,23'h200,23'h180,3);adv(3,9);#1;if(!at_end||!status[7])$fatal(1,"excess advance");
+// A partially written descriptor must not inherit bytes from another track.
+write_reg(8'he7,3);write_reg(8'hf1,0);field(8'he8,23'h100);write_reg(8'hf1,3);
+query_track=3;#1;if(active||!status[7])$fatal(1,"incomplete descriptor");
+// Host install and another track's oscillator advance can coincide.
+cfg(1,23'h1000,23'h2000,23'h1800,3);
+write_reg(8'he7,3);write_reg(8'hf1,0);field(8'he8,23'h300000);field(8'heb,23'h300100);field(8'hee,0);
+@(negedge clk);advance_track=1;step=5;advance=1;reg_addr=8'hf1;data=1;wr=1;
+@(negedge clk);advance=0;wr=0;
+query_track=1;#1;if(addr!=23'h1005||!active)$fatal(1,"concurrent move");
+query_track=3;#1;if(addr!=23'h300000||!active)$fatal(1,"concurrent install");
 enable=0;@(negedge clk);query_track=1;#1;if(active||status!=0)$fatal(1,"gate reset");
-$display("PASS native stream cursor: 512K range, one-shot EOF, nonaligned loop overshoot, isolation, bounds, gate reset");$finish;
+$display("PASS native stream cursor: 23-bit range, EOF, loop overshoot, isolation, incomplete config, concurrent install/advance, gate reset");$finish;
 end
 initial begin #100000;$fatal(1,"timeout");end
 endmodule
