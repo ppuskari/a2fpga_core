@@ -65,8 +65,8 @@ module bl616_spi_connector #(
     output wire [1:0]  audio_mode_o,   // FPGA-accepted boot selection
     input  wire [1:0]  audio_active_route_i, // A3 live mixer-select identity
 
-    output reg stream_lease_o,
-    output reg [22:0] stream_base_o,stream_size_o,
+    output wire stream_lease_o,
+    output wire [22:0] stream_base_o,stream_size_o,
     input wire stream_drained_i,
 
     // CardROM
@@ -480,27 +480,11 @@ module bl616_spi_connector #(
     // MCU-only lease aperture SPACE0 $800500-$80050F. No Apple write path.
     wire stream_ap_wr=mem_space==3'd0 && mem_wr_addr[23:4]==20'h80050;
     wire stream_ap_rd=mem_rd_addr[23:4]==20'h80050;
-    wire [23:0] stream_end_w={1'b0,stream_base_o}+{1'b0,stream_size_o};
-    wire stream_range_ok=stream_base_o>=23'h240000 && stream_base_o[8:0]==0 &&
-        stream_size_o!=0 && stream_end_w<=24'h700000;
-    always @(posedge clk or negedge rst_n) begin
-        if(!rst_n)begin stream_lease_o<=0;stream_base_o<=0;stream_size_o<=0;end
-        else if(mem_wr_en && stream_ap_wr)begin
-            if(mem_wr_addr[3:0]==10 && mem_wr_data==8'h5a)stream_lease_o<=0;
-            else if(!stream_lease_o && stream_drained_i)begin
-                case(mem_wr_addr[3:0])
-                    4:stream_base_o[7:0]<=mem_wr_data;
-                    5:stream_base_o[15:8]<=mem_wr_data;
-                    6:stream_base_o[22:16]<=mem_wr_data[6:0];
-                    7:stream_size_o[7:0]<=mem_wr_data;
-                    8:stream_size_o[15:8]<=mem_wr_data;
-                    9:stream_size_o[22:16]<=mem_wr_data[6:0];
-                    10:if(mem_wr_data==8'ha5 && stream_range_ok)stream_lease_o<=1;
-                    default:;
-                endcase
-            end
-        end
-    end
+    wire stream_range_ok;
+    smm_doc_lease stream_lease_control(
+        .clk(clk),.rst_n(rst_n),.drained(stream_drained_i),
+        .wr(mem_wr_en && stream_ap_wr),.offset(mem_wr_addr[3:0]),.data(mem_wr_data),
+        .lease(stream_lease_o),.base(stream_base_o),.size(stream_size_o),.range_ok(stream_range_ok));
     wire rt_aperture_wr = mem_wr_addr[23:5] == 19'h40020;
     wire rt_aperture_rd = mem_rd_addr[23:5] == 19'h40020;
     wire rt_command_w = mem_wr_en && mem_space == 3'd0 &&
@@ -1626,4 +1610,37 @@ module bl616_spi_connector #(
         end
     end
 
+endmodule
+
+/* MCU-only authorization. Base and length are immutable while enabled.
+ * The caller's drain signal must describe the real SDRAM DOC port. */
+module smm_doc_lease(
+    input wire clk,rst_n,drained,wr,
+    input wire [3:0] offset,
+    input wire [7:0] data,
+    output reg lease,
+    output reg [22:0] base,size,
+    output wire range_ok
+);
+    wire [23:0] end_addr={1'b0,base}+{1'b0,size};
+    assign range_ok=base>=23'h240000 && base[8:0]==0 &&
+        size!=0 && end_addr<=24'h700000;
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n)begin lease<=0;base<=0;size<=0;end
+        else if(wr)begin
+            if(offset==10 && data==8'h5a)lease<=0;
+            else if(!lease && drained)begin
+                case(offset)
+                    4:base[7:0]<=data;
+                    5:base[15:8]<=data;
+                    6:base[22:16]<=data[6:0];
+                    7:size[7:0]<=data;
+                    8:size[15:8]<=data;
+                    9:size[22:16]<=data[6:0];
+                    10:if(data==8'ha5 && range_ok)lease<=1;
+                    default:;
+                endcase
+            end
+        end
+    end
 endmodule
