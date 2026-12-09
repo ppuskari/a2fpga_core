@@ -6,7 +6,7 @@
 static uint8_t ram[SMM_CAPACITY];
 static bool corrupt;
 #ifdef A2_SMM_STREAM
-static uint8_t lease[11]={'N','T','S','1',0,0,0,0,0,0,2};
+static uint8_t lease_regs[11]={'N','T','S','1',0,0,0,0,0,0,2};
 static bool hold_drain;
 #endif
 #ifdef A2_SMM_BURST
@@ -19,9 +19,9 @@ void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_
         assert(addr>=0x800500u&&addr+len<=0x80050bu);
         unsigned off=addr-0x800500u;
         if(off==10){
-            if(*data==0x5a)lease[10]=hold_drain?0:2;
-            if(*data==0xa5)lease[10]=5;
-        }else memcpy(lease+off,data,len);
+            if(*data==0x5a)lease_regs[10]=hold_drain?0:2;
+            if(*data==0xa5)lease_regs[10]=5;
+        }else memcpy(lease_regs+off,data,len);
         return;
     }
 #endif
@@ -32,7 +32,7 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
 #ifdef A2_SMM_STREAM
     if(space==FPGA_SPACE_LOCAL){
         assert(addr>=0x800500u&&addr+len<=0x80050bu);
-        memcpy(data,lease+addr-0x800500u,len);return;
+        memcpy(data,lease_regs+addr-0x800500u,len);return;
     }
 #endif
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
@@ -117,7 +117,7 @@ int main(void){
     assert(!smm_stream_bind(st.crc^1u));
     assert(smm_stream_bind(st.crc)&&smm_stream_bound());
     assert(!smm_ntp_abort());
-    assert(((uint32_t)lease[4]|((uint32_t)lease[5]<<8)|((uint32_t)lease[6]<<16))==st.region.base);
+    assert(((uint32_t)lease_regs[4]|((uint32_t)lease_regs[5]<<8)|((uint32_t)lease_regs[6]<<16))==st.region.base);
     hold_drain=true;assert(!smm_stream_unbind()&&!smm_ntp_abort());
     hold_drain=false;assert(smm_stream_unbind()&&!smm_stream_bound());
 #endif
