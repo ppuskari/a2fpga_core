@@ -5,15 +5,36 @@
 #include <stdio.h>
 static uint8_t ram[SMM_CAPACITY];
 static bool corrupt;
+#ifdef A2_SMM_STREAM
+static uint8_t lease[11]={'N','T','S','1',0,0,0,0,0,0,2};
+static bool hold_drain;
+#endif
 #ifdef A2_SMM_BURST
 static bool corrupt_fast_write,corrupt_fast_read;
 static unsigned fail_read_at=0;
 #endif
 void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_t len){
+#ifdef A2_SMM_STREAM
+    if(space==FPGA_SPACE_LOCAL){
+        assert(addr>=0x800500u&&addr+len<=0x80050bu);
+        unsigned off=addr-0x800500u;
+        if(off==10){
+            if(*data==0x5a)lease[10]=hold_drain?0:2;
+            if(*data==0xa5)lease[10]=5;
+        }else memcpy(lease+off,data,len);
+        return;
+    }
+#endif
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
     memcpy(ram+addr-SMM_BASE,data,len);
 }
 void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
+#ifdef A2_SMM_STREAM
+    if(space==FPGA_SPACE_LOCAL){
+        assert(addr>=0x800500u&&addr+len<=0x80050bu);
+        memcpy(data,lease+addr-0x800500u,len);return;
+    }
+#endif
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
     memcpy(data,ram+addr-SMM_BASE,len);if(corrupt)data[0]^=1;
 }
@@ -89,6 +110,17 @@ int main(void){
     for(uint32_t i=0;i<size;i++)assert(ram[st.region.base-SMM_BASE+i]==(uint8_t)i);
     assert(smm_ntp_read(size-17u,out,sizeof out)==17u);
     for(unsigned i=0;i<17;i++)assert(out[i]==(uint8_t)(size-17u+i));
+#ifdef A2_SMM_STREAM
+    assert(!smm_stream_bind(st.crc)); /* no independent scan yet */
+    int rc;do{rc=smm_ntp_scan_step();}while(!rc);
+    assert(rc==1&&smm_ntp_info().scan_verified);
+    assert(!smm_stream_bind(st.crc^1u));
+    assert(smm_stream_bind(st.crc)&&smm_stream_bound());
+    assert(!smm_ntp_abort());
+    assert(((uint32_t)lease[4]|((uint32_t)lease[5]<<8)|((uint32_t)lease[6]<<16))==st.region.base);
+    hold_drain=true;assert(!smm_stream_unbind()&&!smm_ntp_abort());
+    hold_drain=false;assert(smm_stream_unbind()&&!smm_stream_bound());
+#endif
     smm_ntp_abort();assert(smm_free(SMM_MOD_SAMPLE,mod.handle));
     smm_stats_t stats;smm_snapshot(&stats,NULL);assert(stats.free_bytes==SMM_CAPACITY);
     puts("PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release");
