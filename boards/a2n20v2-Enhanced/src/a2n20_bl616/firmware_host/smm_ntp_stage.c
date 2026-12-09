@@ -39,3 +39,11 @@ void smm_ntp_abort(void){
     memset(&stage,0,sizeof stage);crc_state=0;
 }
 smm_stage_info_t smm_ntp_info(void){return stage;}
+
+uint16_t smm_ntp_read(uint32_t offset,uint8_t *data,uint16_t capacity){
+    if(stage.state!=SMM_STAGE_READY||!data||!capacity||capacity>SMM_NTP_READ_MAX||offset>=stage.region.size)return 0;
+    uint32_t left=stage.region.size-offset;
+    uint16_t n=left<capacity?(uint16_t)left:capacity;
+    fpga_spi_xfer_read(FPGA_SPACE_SDRAM,stage.region.base+offset,data,n);
+    return n;
+}
