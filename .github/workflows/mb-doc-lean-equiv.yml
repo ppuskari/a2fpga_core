@@ -1,0 +1,22 @@
+name: Mockingboard DOC lean equivalence
+on:
+  push:
+    branches: ['petar/m8-smm-stream-a1']
+  workflow_dispatch:
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: |
+          mkdir -p /tmp/mb-equiv/hdl
+          git show ef0511e38edc3af5231d599697d02ddc56ad181f:boards/a2n20v2-Enhanced/hdl/mb_doc_bridge.sv | sed 's/^module mb_doc_bridge #(/module mb_doc_bridge_ref #(/' > /tmp/mb-equiv/ref.sv
+          # Synthetic ROM only for comparative control-path simulation.
+          # The production SynthLAB ROM remains unchanged.
+          python -c "print('80808080\\n'*1408,end='')" > /tmp/mb-equiv/hdl/piano_multisustain.mem
+          iverilog -g2012 -s tb_mb_doc_lean_equiv -o /tmp/mb-equiv/test /tmp/mb-equiv/ref.sv boards/a2n20v2-Enhanced/hdl/mb_doc_bridge.sv boards/a2n20v2-Enhanced/tests/tb_mb_doc_lean_equiv.sv
+          cd /tmp/mb-equiv
+          vvp ./test
