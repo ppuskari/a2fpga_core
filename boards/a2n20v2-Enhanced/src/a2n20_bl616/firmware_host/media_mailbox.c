@@ -612,7 +612,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
-        smm_ntp_abort();return MEDIA_RESULT_OK;
+        return smm_ntp_abort()?MEDIA_RESULT_OK:MEDIA_RESULT_SMM_BUSY;
     case MEDIA_CMD_SMM_READ: {
         if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
         m2_reply_reset();
