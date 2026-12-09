@@ -10,6 +10,8 @@
 #define LOCK() ((void)0)
 #define UNLOCK() ((void)0)
 #endif
+static bool allocations_blocked;
+void smm_block_allocations(void){LOCK();allocations_blocked=true;UNLOCK();}
 static smm_region_t live[SMM_SLOTS];
 static uint16_t pins[SMM_SLOTS];
 static uint32_t generation[SMM_SLOTS],used,peak,failures;
@@ -32,7 +34,7 @@ bool smm_alloc(uint8_t owner,uint32_t bytes,uint32_t align,smm_region_t *out)
     if(!out)return false;
     memset(out,0,sizeof *out);
     LOCK();
-    if(!owner||owner>SMM_MEDIA||!bytes||bytes>SMM_CAPACITY||align<4u||align>65536u||(align&(align-1u)))goto fail;
+    if(allocations_blocked||!owner||owner>SMM_MEDIA||!bytes||bytes>SMM_CAPACITY||align<4u||align>65536u||(align&(align-1u)))goto fail;
     unsigned slot=SMM_SLOTS;
     for(unsigned i=0;i<SMM_SLOTS;i++)
         if(!live[i].handle && generation[i]<0x00ffffffu){slot=i;break;}
