@@ -5,6 +5,9 @@
 #include <stdio.h>
 static uint8_t ram[SMM_CAPACITY];
 static bool corrupt;
+#ifdef A2_SMM_BURST
+static bool corrupt_fast_write,corrupt_fast_read;
+#endif
 void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_t len){
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
     memcpy(ram+addr-SMM_BASE,data,len);
@@ -13,6 +16,16 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
     memcpy(data,ram+addr-SMM_BASE,len);if(corrupt)data[0]^=1;
 }
+#ifdef A2_SMM_BURST
+void fpga_spi_smm_burst_write(uint32_t addr,const uint8_t *data,uint16_t len){
+    assert(len<=32u);fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,data,len);
+    if(corrupt_fast_write)ram[addr-SMM_BASE]^=1;
+}
+void fpga_spi_smm_burst_read(uint32_t addr,uint8_t *data,uint16_t len){
+    assert(len<=32u);fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,data,len);
+    if(corrupt_fast_read)data[0]^=1;
+}
+#endif
 int main(void){
     static const uint8_t check[]="123456789";
     assert(smm_ntp_begin(9));assert(smm_ntp_push(check,4));assert(smm_ntp_push(check+4,5));
@@ -30,6 +43,16 @@ int main(void){
     assert(!smm_ntp_read(0,out,sizeof out)&&!smm_ntp_acquire(&lease));
     assert(smm_ntp_begin(10));assert(smm_ntp_push(check,9));assert(!smm_ntp_commit(0xcbf43926u));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();
     assert(smm_ntp_begin(9));corrupt=true;assert(!smm_ntp_push(check,9));assert(smm_ntp_info().state==SMM_STAGE_FAULT);smm_ntp_abort();corrupt=false;
+#ifdef A2_SMM_BURST
+    assert(smm_ntp_begin(9));corrupt_fast_read=true;
+    assert(smm_ntp_push(check,9)&&smm_ntp_commit(0xcbf43926u));
+    assert(smm_ntp_info().burst_read_fallbacks==1&&smm_ntp_info().burst_write_fallbacks==0);
+    assert(smm_ntp_scan_step()==1&&smm_ntp_abort());corrupt_fast_read=false;
+    assert(smm_ntp_begin(9));corrupt_fast_write=true;
+    assert(smm_ntp_push(check,9)&&smm_ntp_commit(0xcbf43926u));
+    assert(smm_ntp_info().burst_write_fallbacks==1);
+    assert(smm_ntp_scan_step()==1&&smm_ntp_abort());corrupt_fast_write=false;
+#endif
     smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
     const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
     uint8_t b[256];for(unsigned i=0;i<256;i++)b[i]=(uint8_t)i;
