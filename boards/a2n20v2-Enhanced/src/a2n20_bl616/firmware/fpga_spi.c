@@ -361,14 +361,14 @@ void fpga_spi_xfer_read(uint8_t space, uint32_t addr, uint8_t *data, uint16_t le
     spi_lock_give();
 }
 
-/* Small independent SMM frames: at most 32 bytes (9 words even unaligned)
+/* Small independent SMM frames: at most 64 write bytes (17 words even unaligned)
  * against the 32-word RTL write FIFO. Do not globally enable MOD SDRAM bulk.
  * A full frame holds CS and SPI mutex; other tasks interleave between frames.
  * These are experimental fast SPI transactions, not a buffered SDRAM portal. */
 static void smm_burst_frame(uint32_t addr,const uint8_t *src,uint8_t *dst,uint16_t len)
 {
-    if(!len || len>32u)return;
     const bool reading=dst!=NULL;
+    if(!len || len>(reading?32u:64u))return;
     spi_lock_take();
     build_xfer_header(FPGA_SPACE_SDRAM,addr,len,reading?1:0);
     if(reading)memset(spi_tx_scratch+XFER_HDR_LEN,0xFF,XFER_DUMMY_LEN+len);
