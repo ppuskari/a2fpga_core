@@ -1,0 +1,22 @@
+name: Lean R4 timing equivalence
+on:
+  push:
+    branches: ['petar/m8-smm-stream-a1']
+  workflow_dispatch:
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: |
+          mkdir -p /tmp/lean-r4
+          T=boards/a2n20v2-Enhanced/tests/tb_lean_r4_timing.sv
+          H=boards/a2n20v2-Enhanced/hdl
+          iverilog -g2012 -s tb_lean_r4_audio -o /tmp/lean-r4/audio "$T" hdl/support/iir_filter.v hdl/sound/audio_out.v
+          vvp /tmp/lean-r4/audio
+          sed -n '/^module a2_priority_read_mux(/,$p' "$H/top.sv" > /tmp/lean-r4/bus.sv
+          iverilog -g2012 -s tb_lean_r4_bus -o /tmp/lean-r4/bus "$T" /tmp/lean-r4/bus.sv
+          vvp /tmp/lean-r4/bus
+          iverilog -g2012 -s tb_lean_r4_spi -o /tmp/lean-r4/spi "$T" "$H/bl616/bl616_spi_proto_proc.sv"
+          vvp /tmp/lean-r4/spi
