@@ -2858,9 +2858,6 @@ wire [7:0] doc_128k_status_w;
     localparam AUDIO_BIT_WIDTH = 16;
     audio_timing #(
         .CLK_RATE(CLOCK_SPEED_HZ / 2),
-        // Fixed filter coefficients; 14.112 MHz increment < 27 MHz clock.
-        // The accumulator always inserts an idle edge between filter strobes.
-        .PIPELINE_IIR_X(1),
         .AUDIO_RATE(AUDIO_RATE)
     ) audio_timing (
         .reset(~device_reset_n_w),
@@ -2880,6 +2877,9 @@ wire [15:0] audio_sample_word[1:0];
 
     audio_out #(
         .CLK_RATE(CLOCK_SPEED_HZ / 2),
+        // Fixed filter coefficients; 14.112 MHz increment < 27 MHz clock.
+        // The accumulator always inserts an idle edge between filter strobes.
+        .PIPELINE_IIR_X(1),
         .AUDIO_RATE(AUDIO_RATE)
     ) audio_out
     (
