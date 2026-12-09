@@ -13,7 +13,11 @@ jobs:
           mkdir -p /tmp/lean-r4
           T=boards/a2n20v2-Enhanced/tests/tb_lean_r4_timing.sv
           H=boards/a2n20v2-Enhanced/hdl
-          iverilog -g2012 -s tb_lean_r4_audio -o /tmp/lean-r4/audio "$T" hdl/support/iir_filter.v hdl/sound/audio_out.v
+          # Icarus cannot elaborate Gowin's legacy sized real-to-bits casts.
+          # audio_out explicitly uses use_params=0, so these four constants
+          # are dead in both compared designs. Keep production HDL intact.
+          sed -E '/^localparam .*pcoeff_/s/=.*;/= 0;/' hdl/support/iir_filter.v > /tmp/lean-r4/iir_filter.v
+          iverilog -g2012 -s tb_lean_r4_audio -o /tmp/lean-r4/audio "$T" /tmp/lean-r4/iir_filter.v hdl/sound/audio_out.v
           vvp /tmp/lean-r4/audio
           sed -n '/^module a2_priority_read_mux(/,$p' "$H/top.sv" > /tmp/lean-r4/bus.sv
           iverilog -g2012 -s tb_lean_r4_bus -o /tmp/lean-r4/bus "$T" /tmp/lean-r4/bus.sv
