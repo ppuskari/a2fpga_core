@@ -28,6 +28,11 @@
 #include "mod_filename.h"
 #ifdef A2_SMM_ENABLED
 #include "smm_ntp_stage.h"
+#ifdef A2_NTP_DIRECT
+#include "ntp_direct.h"
+static bool s_direct_bad;
+static uint32_t s_direct_last_ms,s_direct_start_ms;
+#endif
 #include "bflb_mtimer.h"
 static uint16_t s_ntp_overflow_start;
 static uint32_t s_smm_begin_ms,s_smm_commit_ms,s_smm_scan_ms;
@@ -599,9 +604,12 @@ static void mb_drain(uint16_t remaining)
         // XFER7 stream read pops n Apple bytes, one per read strobe.
         fpga_spi_xfer_read(MEDIA_SPACE,0,s_rx,n);
 #ifdef A2_SMM_ENABLED
-        const uint8_t state=smm_ntp_info().state;
-        if(state==SMM_STAGE_RECEIVING || state==SMM_STAGE_FAULT){
-            if(state==SMM_STAGE_RECEIVING)smm_append(s_rx,n);
+#ifdef A2_NTP_DIRECT
+        if(ntp_direct_active())s_direct_bad=true;
+        else
+#endif
+        if(smm_ntp_info().state==SMM_STAGE_RECEIVING || smm_ntp_info().state==SMM_STAGE_FAULT){
+            if(smm_ntp_info().state==SMM_STAGE_RECEIVING)smm_append(s_rx,n);
         } else
 #endif
         if(s_test_active){
@@ -621,6 +629,46 @@ static void mb_drain(uint16_t remaining)
 
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
+#ifdef A2_NTP_DIRECT
+    if(cmd==MEDIA_CMD_NTP_DIRECT_CAPS)return s_m2_hw?0x56u:MEDIA_RESULT_M2_OLD_FPGA;
+    if(cmd==MEDIA_CMD_NTP_DIRECT_START){
+        if(!s_m2_hw || s_test_active || ntp_direct_active() ||
+           smm_ntp_info().state!=SMM_STAGE_IDLE)return MEDIA_RESULT_SMM_BUSY;
+        const char *p=m2_path();
+        s_m2_armed=false;
+        if(!p || !p[0])return MEDIA_RESULT_M2_BAD_PATH;
+        if(!ntp_direct_begin(s_info.expected_len,p)){
+            osd_log("NTP DIRECT OPEN E=%u",(unsigned)ntp_direct_error());
+            return MEDIA_RESULT_M2_FS;
+        }
+        s_ntp_overflow_start=s_info.overflows;s_smm_pending_len=0;
+        s_direct_bad=false;s_direct_last_ms=s_direct_start_ms=smm_now_ms();
+        osd_log("NTP DIRECT BEGIN %lu SRC=%lu",(unsigned long)smm_ntp_info().region.size,(unsigned long)s_info.expected_len);
+        return MEDIA_RESULT_OK;
+    }
+    if(cmd==MEDIA_CMD_NTP_DIRECT_STEP){
+        if(!ntp_direct_active())return MEDIA_RESULT_NO_BEGIN;
+        s_direct_last_ms=smm_now_ms();
+        if(s_direct_bad){
+            (void)ntp_direct_cancel();return MEDIA_RESULT_SMM_VERIFY;
+        }
+        int rc=ntp_direct_step();
+        if(rc<0){
+            osd_log("NTP DIRECT E=%u",(unsigned)ntp_direct_error());
+            return MEDIA_RESULT_SMM_VERIFY;
+        }
+        if(rc){
+            const smm_stage_info_t done=smm_ntp_info();
+            osd_log("NTP DIRECT PASS %lu CRC=%08lX MS=%lu",(unsigned long)done.received,(unsigned long)done.crc,(unsigned long)(smm_now_ms()-s_direct_start_ms));
+        }
+        return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
+    }
+    if(ntp_direct_active()){
+        if(cmd==MEDIA_CMD_SMM_ABORT)
+            return ntp_direct_cancel()?MEDIA_RESULT_OK:MEDIA_RESULT_SMM_BUSY;
+        if(cmd!=MEDIA_CMD_SMM_QUERY)return MEDIA_RESULT_SMM_BUSY;
+    }
+#endif
 #ifdef A2_SMM_ENABLED
     /* ACKs for checkpoint/query/commit describe physically verified data,
      * never bytes still waiting in the input buffer. */
@@ -844,7 +892,11 @@ static bool mb_service_once(void)
 
 #ifdef A2_SMM_ENABLED
     if(smm_ntp_info().state==SMM_STAGE_RECEIVING && s_info.overflows!=s_ntp_overflow_start){
-        s_smm_pending_len=0;smm_ntp_fault();smm_log_fault();
+#ifdef A2_NTP_DIRECT
+        if(ntp_direct_active())s_direct_bad=true;
+        else
+#endif
+        {s_smm_pending_len=0;smm_ntp_fault();smm_log_fault();}
     }
 #endif
     const bool cmd_pending=(s[3] & MB_F_CMD_PENDING)!=0u;
@@ -935,6 +987,11 @@ void media_mailbox_task(void *arg)
     (void)arg;
     for(;;){
         const bool online=mb_service_once();
+#ifdef A2_NTP_DIRECT
+        if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
+            if(ntp_direct_cancel())osd_log("NTP DIRECT CANCELLED");
+        }
+#endif
         /* Acknowledge new Apple commands promptly; perform only a bounded
          * amount of SD directory work between SPI7 service passes. */
         m2_scan_step();
