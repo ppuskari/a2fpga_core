@@ -361,6 +361,7 @@ static void session(int fd)
     tn_puts(fd, "\r\nA2FPGA a2n20v2-Enhanced remote console\r\n"
                 "keys: c=console m=menu p/P=media test, j/J=jukebox folder/tree, n/N=next/prev, 1/0=once/repeat, k=stop\r\n"
                 "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
+                "SPI lab: 8=10MHz 9=20MHz (idle only)\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
 
@@ -435,6 +436,11 @@ static void session(int fd)
             if(esc_st==0 && !menu_mode && ch=='k') {
                 mod_audio_request_stop();
                 tn_puts(fd,"\r\n-- MOD STOP REQUESTED --\r\n");
+                continue;
+            }
+            if (esc_st == 0 && !menu_mode && (ch=='8' || ch=='9')) {
+                media_mailbox_request_spi_mhz(ch=='8'?10u:20u);
+                tn_puts(fd,"\r\n-- SPI RATE REQUESTED; CHECK CONSOLE RESULT --\r\n");
                 continue;
             }
             if (esc_st == 0 && ch == 'p' && !menu_mode) {
