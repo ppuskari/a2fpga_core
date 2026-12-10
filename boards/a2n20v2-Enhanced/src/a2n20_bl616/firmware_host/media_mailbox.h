@@ -70,6 +70,8 @@
 #define MEDIA_CMD_NTP_DIRECT_CAPS 0x3Cu
 #define MEDIA_CMD_NTP_DIRECT_START 0x3Du
 #define MEDIA_CMD_NTP_DIRECT_STEP 0x3Eu
+#define MEDIA_CMD_NTP_DIR_OPEN    0x40u /* M2 ARM + relative path, SD only */
+#define MEDIA_CMD_NTP_DIR_CAPS    0x41u /* result 57 */
 #define MEDIA_CMD_NTP_DIRECT_READ 0x3Fu /* args=file offset, reply len <=128 then bytes */
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
