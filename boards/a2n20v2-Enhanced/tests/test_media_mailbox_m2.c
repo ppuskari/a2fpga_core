@@ -31,7 +31,7 @@ static bool fake_hw=true,fake_usb;
 #ifdef A2_NTP_DIRECT
 static uint8_t direct_song[70001];
 static bool direct_open,direct_short,direct_bad_magic;
-static unsigned direct_pos;
+static unsigned direct_pos,reference_reads;
 static uint8_t fake_doc_ram[65536], fake_req_mode=3, fake_active_mode=3;
 static bool corrupt_doc_read;
 static unsigned transient_src_reads;
@@ -106,6 +106,13 @@ int disk_fs_request(fs_req_t *r)
         memcpy(r->buf,direct_song+direct_pos,r->out);
         if(direct_bad_magic && !direct_pos)((uint8_t*)r->buf)[0]^=1;
         direct_pos+=r->out;return 0;
+    case FSOP_NTP_DIAG_READ_AT:
+        if(direct_open || fake_usb || r->size!=sizeof direct_song ||
+           !r->path || (strcmp(r->path,"NTP/TEST.NTP") && strcmp(r->path,"NTP/TEST#D50008")) ||
+           !r->buf || !r->len || r->len>32u || r->offset>=sizeof direct_song ||
+           r->len>sizeof direct_song-r->offset)return -1;
+        memcpy(r->buf,direct_song+r->offset,r->len);
+        r->out=r->len;reference_reads++;return 0;
     case FSOP_NTP_CLOSE:direct_open=false;return 0;
 #endif
     case FSOP_MEDIA_LIST_OPEN:
@@ -670,9 +677,15 @@ int main(void)
     CHECK(command(MEDIA_CMD_NTP_DIAG_CAPS)==0x5a);
     CHECK(copy_request(0,32,0)==0);
     transient_src_reads=1;
-    const unsigned no_write=doc_write_frames;
+    const unsigned no_write=doc_write_frames,refs_before=reference_reads;
     CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_VERIFY);
-    CHECK(doc_write_frames==no_write);
+    CHECK(doc_write_frames==no_write && reference_reads==refs_before+2);
+    CHECK(!memcmp(snap,direct_song,sizeof direct_song));
+    CHECK(!direct_open);
+    uint8_t reference_byte=0;
+    CHECK(ntp_direct_reference(0,&reference_byte,1) && reference_byte==direct_song[0]);
+    CHECK(!ntp_direct_reference(sizeof direct_song,&reference_byte,1));
+    puts("PASS R5 forensic reread of original source, no DOC write or staged mutation");
     CHECK(command(MEDIA_CMD_NTP_DIAG_HOST)==0);
     CHECK(copy_request(0,0,0)==MEDIA_RESULT_LENGTH);
     CHECK(copy_request(70000,2,0)==MEDIA_RESULT_LENGTH);
