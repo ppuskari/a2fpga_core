@@ -40,6 +40,8 @@ static uint32_t s_copy_bytes,s_copy_ranges,s_copy_ms,s_copy_retries;
 static uint16_t s_copy_dest;
 static bool s_copy_active;
 static uint32_t s_read_bytes,s_read_ms;
+static uint32_t s_diag_commands,s_diag_errors,s_diag_overflows,s_diag_copy_steps;
+static uint8_t s_diag_phase,s_diag_last_cmd,s_diag_last_seq,s_diag_last_rc;
 #endif
 #include "bflb_mtimer.h"
 static uint16_t s_ntp_overflow_start;
@@ -705,31 +707,49 @@ static uint8_t wave_step(void){
  * Fixed bank0 aperture; never accept physical destination addresses. */
 static bool copy_native_mode(void){
     const uint8_t req=fpga_spi_reg_read(0x6fu),active=fpga_spi_reg_read(0x6bu);
-    return (req&0xfcu)==0xa0u && (active&0xfcu)==0xd0u &&
+    const bool ok=(req&0xfcu)==0xa0u && (active&0xfcu)==0xd0u &&
            (req&2u) && (req&3u)==(active&3u);
+    if(!ok)osd_log("NTP R2 MODE REQ=%02X ACTIVE=%02X",(unsigned)req,(unsigned)active);
+    return ok;
 }
 static uint8_t copy_begin(void){
     const bool armed=s_m2_armed && !s_m2_req_overflow && s_m2_req_len==7u;
     s_m2_armed=false;
     const smm_stage_info_t st=smm_ntp_info();
     if(!s_m2_hw || st.state!=SMM_STAGE_READY || !st.scan_verified ||
-       !copy_native_mode())return MEDIA_RESULT_SMM_BUSY;
-    if(!armed)return MEDIA_RESULT_M2_BAD_PATH;
+       !copy_native_mode()){
+        osd_log("NTP R2 COPY BEGIN STATE=%u SCAN=%u HW=%u",st.state,st.scan_verified,(unsigned)s_m2_hw);
+        return MEDIA_RESULT_SMM_BUSY;
+    }
+    if(!armed){
+        osd_log("NTP R2 COPY ARM LEN=%u OVF=%u",s_m2_req_len,(unsigned)s_m2_req_overflow);
+        return MEDIA_RESULT_M2_BAD_PATH;
+    }
     const uint32_t src=wave_u24(s_m2_req);
     const uint32_t len=mb_u16(s_m2_req+3),dst=mb_u16(s_m2_req+5);
     /* NTP resident instruments are <=32768 bytes, start on 256B page.
      * Their exact window/overlap checks were performed by the host. */
     if(!len || len>32768u || src>=st.region.size || len>st.region.size-src ||
-       (dst&255u) || len>65536u-dst)return MEDIA_RESULT_LENGTH;
+       (dst&255u) || len>65536u-dst){
+        osd_log("NTP R2 COPY BOUNDS SRC=%06lX LEN=%lu DST=%04lX",
+                (unsigned long)src,(unsigned long)len,(unsigned long)dst);
+        return MEDIA_RESULT_LENGTH;
+    }
     s_copy_pos=src;s_copy_end=src+len;s_copy_dest=(uint16_t)dst;
     s_copy_handle=st.region.handle;s_copy_crc=st.crc;
-    s_copy_active=true;s_copy_ranges++;return MEDIA_RESULT_OK;
+    s_copy_active=true;s_copy_ranges++;
+    osd_log("NTP R2 COPY START N=%lu SRC=%06lX LEN=%lu DST=%04lX",
+            (unsigned long)s_copy_ranges,(unsigned long)src,(unsigned long)len,(unsigned long)dst);
+    return MEDIA_RESULT_OK;
 }
 static uint8_t copy_step(void){
     const smm_stage_info_t st=smm_ntp_info();
-    if(!s_copy_active)return MEDIA_RESULT_NO_BEGIN;
+    if(!s_copy_active){osd_log("NTP R2 COPY STEP INACTIVE");return MEDIA_RESULT_NO_BEGIN;}
+    s_diag_copy_steps++;
     if(st.state!=SMM_STAGE_READY || !st.scan_verified ||
        st.region.handle!=s_copy_handle || st.crc!=s_copy_crc || !copy_native_mode()){
+        osd_log("NTP R2 COPY GUARD STATE=%u SCAN=%u HANDLE=%u CRC=%08lX",
+                st.state,st.scan_verified,(unsigned)(st.region.handle==s_copy_handle),(unsigned long)st.crc);
         s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
     }
     const uint32_t start=smm_now_ms();
@@ -741,8 +761,21 @@ static uint8_t copy_step(void){
         uint32_t left=s_copy_end-s_copy_pos;
         uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
         if(n>budget)n=(uint16_t)budget;
-        if(smm_ntp_read(s_copy_pos,b,n)!=n || smm_ntp_read(s_copy_pos,got,n)!=n ||
-           memcmp(b,got,n) || !copy_native_mode()){
+        const uint16_t nr1=smm_ntp_read(s_copy_pos,b,n);
+        const uint16_t nr2=nr1==n?smm_ntp_read(s_copy_pos,got,n):0;
+        if(nr1!=n || nr2!=n){
+            osd_log("NTP R2 SRC SHORT OFF=%06lX WANT=%u R1=%u R2=%u",
+                    (unsigned long)s_copy_pos,(unsigned)n,(unsigned)nr1,(unsigned)nr2);
+            s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        if(memcmp(b,got,n)){
+            unsigned i=0;while(i<n && b[i]==got[i])i++;
+            osd_log("NTP R2 SRC MISMATCH OFF=%06lX A=%02X B=%02X",
+                    (unsigned long)(s_copy_pos+i),(unsigned)b[i],(unsigned)got[i]);
+            s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        if(!copy_native_mode()){
+            osd_log("NTP R2 COPY BEFORE WRITE OFF=%06lX",(unsigned long)s_copy_pos);
             s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
         }
         const uint32_t dst=0x040000u+s_copy_dest;
@@ -786,12 +819,27 @@ static uint8_t copy_step(void){
     }
     s_copy_ms+=smm_now_ms()-start;
     if(s_copy_pos<s_copy_end)return MEDIA_RESULT_OK;
-    s_copy_active=false;return MEDIA_RESULT_SMM_DONE;
+    s_copy_active=false;
+    osd_log("NTP R2 COPY DONE N=%lu B=%lu STEPS=%lu RETRY=%lu",
+            (unsigned long)s_copy_ranges,(unsigned long)s_copy_bytes,
+            (unsigned long)s_diag_copy_steps,(unsigned long)s_copy_retries);
+    return MEDIA_RESULT_SMM_DONE;
 }
 #endif
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
 #ifdef A2_NTP_DIRECT
+    if(cmd==MEDIA_CMD_NTP_DIAG_CAPS)return s_m2_hw?0x5au:MEDIA_RESULT_M2_OLD_FPGA;
+    if(cmd==MEDIA_CMD_NTP_DIAG_HOST){
+        uint32_t a=s_info.expected_len;
+        osd_log("NTP R2 HOST STAGE=%02X INST=%02X CMD=%02X RC=%02X",
+                (unsigned)(a&255u),(unsigned)((a>>8)&255u),
+                (unsigned)((a>>16)&255u),(unsigned)(a>>24));
+        osd_log("NTP R2 MB SEQ=%02X ACK=%02X FLAGS=%02X LAST=%02X/%02X/%02X",
+                (unsigned)s_info.sequence,(unsigned)s_info.acknowledged,(unsigned)s_info.flags,
+                (unsigned)s_diag_last_cmd,(unsigned)s_diag_last_seq,(unsigned)s_diag_last_rc);
+        return MEDIA_RESULT_OK;
+    }
     if(cmd==MEDIA_CMD_NTP_COPY_CAPS)return s_m2_hw?0x59u:MEDIA_RESULT_M2_OLD_FPGA;
     if(s_copy_active){
         if(cmd==MEDIA_CMD_NTP_COPY_STEP)return copy_step();
@@ -818,6 +866,10 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         }
         s_ntp_overflow_start=s_info.overflows;s_smm_pending_len=0;
         s_direct_bad=false;s_direct_last_ms=s_direct_start_ms=smm_now_ms();
+        s_diag_commands=s_diag_errors=s_diag_copy_steps=0;
+        s_diag_overflows=s_info.overflows;s_diag_phase=0;
+        s_diag_last_cmd=s_diag_last_seq=s_diag_last_rc=0;
+        osd_log("NTP R2 BEGIN OVF=%u",(unsigned)s_info.overflows);
         osd_log("NTP DIRECT BEGIN %lu SRC=%lu",(unsigned long)smm_ntp_info().region.size,(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
     }
@@ -837,6 +889,12 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             s_read_bytes=s_read_ms=s_copy_bytes=s_copy_ranges=s_copy_ms=s_copy_retries=0;
             const smm_stage_info_t done=smm_ntp_info();
             osd_log("NTP DIRECT PASS %lu CRC=%08lX MS=%lu",(unsigned long)done.received,(unsigned long)done.crc,(unsigned long)(smm_now_ms()-s_direct_start_ms));
+            osd_log("NTP R2 STAGE RETRY=%lu WFALL=%lu RFALL=%lu",
+                    (unsigned long)done.read_retries,(unsigned long)done.burst_write_fallbacks,
+                    (unsigned long)done.burst_read_fallbacks);
+            osd_log("NTP R2 SCAN SEG=%lu FULL=%lu BURST=%lu BYTE=%lu",
+                    (unsigned long)done.scan_segment_retries,(unsigned long)done.scan_full_retries,
+                    (unsigned long)done.scan_burst_bytes,(unsigned long)done.scan_bytewise_bytes);
         }
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
@@ -935,6 +993,12 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         osd_log("SMM NTP VERIFIED %lu CRC=%08lX",(unsigned long)st.received,(unsigned long)st.crc);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_ABORT:
+#ifdef A2_NTP_DIRECT
+        osd_log("NTP R2 END PHASE=%u COPY=%lu/%lu STEPS=%lu CMD=%lu ERR=%lu OVF=%u->%u",
+                (unsigned)s_diag_phase,(unsigned long)s_copy_bytes,(unsigned long)s_copy_ranges,
+                (unsigned long)s_diag_copy_steps,(unsigned long)s_diag_commands,(unsigned long)s_diag_errors,
+                (unsigned)s_diag_overflows,(unsigned)s_info.overflows);
+#endif
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
 #ifdef A2_NTP_DIRECT
@@ -945,6 +1009,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     case MEDIA_CMD_NTP_PHASE: {
         if(st.state!=SMM_STAGE_READY || !st.scan_verified)return MEDIA_RESULT_SMM_BUSY;
         const uint32_t now=smm_now_ms();
+        s_diag_phase=(uint8_t)s_info.expected_len;
         osd_log("NTP PHASE %lu MS=%lu WAVE BYTES=%lu RANGES=%lu",
                 (unsigned long)s_info.expected_len,(unsigned long)(now-s_phase_ms),
                 (unsigned long)s_wave_bytes,(unsigned long)s_wave_ranges);
@@ -1150,6 +1215,18 @@ static bool mb_service_once(void)
     if(cmd_pending){
         const uint8_t result=(cmd==MEDIA_CMD_BEGIN_TEST)?
                               MEDIA_RESULT_OK:mb_handle_cmd(cmd);
+#ifdef A2_NTP_DIRECT
+        if(cmd>=MEDIA_CMD_SMM_CAPS && cmd<=MEDIA_CMD_NTP_DIAG_HOST){
+            s_diag_commands++;
+            if(result>=0xe0u){
+                s_diag_errors++;
+                osd_log("NTP R2 CMD FAIL C=%02X SEQ=%02X RC=%02X ARG=%08lX Q=%u OVF=%u",
+                        (unsigned)cmd,(unsigned)seq,(unsigned)result,(unsigned long)s_info.expected_len,
+                        (unsigned)s_info.queued,(unsigned)s_info.overflows);
+            }
+            s_diag_last_cmd=cmd;s_diag_last_seq=seq;s_diag_last_rc=result;
+        }
+#endif
         mb_write(MB_RESULT_ADDR,result);
         mb_write(MB_ACK_ADDR,seq);  // only matching sequence clears pending
         s_info.result=result;
@@ -1216,7 +1293,11 @@ void media_mailbox_task(void *arg)
     for(;;){
         const bool online=mb_service_once();
 #ifdef A2_NTP_DIRECT
-        if(!online){s_wave_active=false;s_copy_active=false;}
+        if(!online){
+            if(s_wave_active || s_copy_active)
+                osd_log("NTP R2 OFFLINE WAVE=%u COPY=%u",(unsigned)s_wave_active,(unsigned)s_copy_active);
+            s_wave_active=false;s_copy_active=false;
+        }
         if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
             if(ntp_direct_cancel())osd_log("NTP DIRECT CANCELLED");
         }
