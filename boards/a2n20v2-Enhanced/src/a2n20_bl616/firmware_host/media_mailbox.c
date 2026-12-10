@@ -78,6 +78,55 @@ static media_mailbox_info_t s_info;
 static volatile uint32_t s_probe_requested;
 static volatile uint32_t s_selftest_requested;
 static volatile uint32_t s_spi_requested;
+/* Single atomic word prevents the check-then-start race between the FTP
+ * worker and mailbox task. No heap, wait, SPI mutex or network lock. */
+#define R4_ISOLATE 1u
+#define R4_NTP     2u
+#define R4_FTP     4u
+static uint32_t s_r4_admission;
+bool media_mailbox_ftp_enter(void)
+{
+    uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+    do {
+        if((old&R4_FTP) || (old&(R4_ISOLATE|R4_NTP))==(R4_ISOLATE|R4_NTP))
+            return false;
+    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R4_FTP,
+                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    return true;
+}
+void media_mailbox_ftp_leave(void)
+{
+    __atomic_fetch_and(&s_r4_admission,~R4_FTP,__ATOMIC_ACQ_REL);
+}
+int media_mailbox_toggle_ftp_guard(void)
+{
+    uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+    do {
+        if(old&R4_NTP)return -1;
+    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old^R4_ISOLATE,
+                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    return (old&R4_ISOLATE)?0:1;
+}
+#ifdef A2_NTP_DIRECT
+static bool r4_ntp_enter(void)
+{
+    uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+    do {
+        if((old&R4_NTP) || (old&(R4_ISOLATE|R4_FTP))==(R4_ISOLATE|R4_FTP))
+            return false;
+    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R4_NTP,
+                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    osd_log("NTP R4 FTP GUARD=%u FTP ACTIVE=%u",(unsigned)!!(old&R4_ISOLATE),
+            (unsigned)!!(old&R4_FTP));
+    return true;
+}
+static void r4_ntp_leave(void)
+{
+    uint32_t old=__atomic_fetch_and(&s_r4_admission,~R4_NTP,__ATOMIC_ACQ_REL);
+    if((old&(R4_ISOLATE|R4_NTP))==(R4_ISOLATE|R4_NTP))
+        osd_log("NTP R4 FTP GUARD RELEASED");
+}
+#endif
 static uint8_t s_rx[MB_RX_CHUNK];
 static uint32_t s_received;
 static uint32_t s_expected;
@@ -784,6 +833,7 @@ static uint8_t copy_step(void){
             osd_log("NTP R3 SRC HZ=%lu IDX=%u XOR=%02X FRESH=%02X N=%u",
                     (unsigned long)fpga_spi_clock_hz(),i,(unsigned)(b[i]^got[i]),
                     (unsigned)fresh,(unsigned)nr);
+            osd_log("NTP R4 ADMISSION=%02X",(unsigned)__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE));
             /* Diagnostic only: neither repeated reads nor majority vote
              * establish the true value. Continue to abort before write. */
             s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
@@ -881,7 +931,12 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         const char *p=m2_path();
         s_m2_armed=false;
         if(!p || !p[0])return MEDIA_RESULT_M2_BAD_PATH;
+        if(!r4_ntp_enter()){
+            osd_log("NTP R4 FTP BUSY: RETRY WHEN FTP COMMAND FINISHES");
+            return MEDIA_RESULT_SMM_BUSY;
+        }
         if(!ntp_direct_begin(s_info.expected_len,p)){
+            r4_ntp_leave();
             osd_log("NTP DIRECT OPEN E=%u",(unsigned)ntp_direct_error());
             return MEDIA_RESULT_M2_FS;
         }
@@ -899,10 +954,12 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         if(!ntp_direct_active())return MEDIA_RESULT_NO_BEGIN;
         s_direct_last_ms=smm_now_ms();
         if(s_direct_bad){
-            (void)ntp_direct_cancel();return MEDIA_RESULT_SMM_VERIFY;
+            if(ntp_direct_cancel())r4_ntp_leave();
+            return MEDIA_RESULT_SMM_VERIFY;
         }
         int rc=ntp_direct_step();
         if(rc<0){
+            if(!ntp_direct_active())r4_ntp_leave();
             osd_log("NTP DIRECT E=%u",(unsigned)ntp_direct_error());
             smm_log_fault();
             return MEDIA_RESULT_SMM_VERIFY;
@@ -922,8 +979,10 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
     if(ntp_direct_active()){
-        if(cmd==MEDIA_CMD_SMM_ABORT)
-            return ntp_direct_cancel()?MEDIA_RESULT_OK:MEDIA_RESULT_SMM_BUSY;
+        if(cmd==MEDIA_CMD_SMM_ABORT){
+            if(!ntp_direct_cancel())return MEDIA_RESULT_SMM_BUSY;
+            r4_ntp_leave();return MEDIA_RESULT_OK;
+        }
         if(cmd!=MEDIA_CMD_SMM_QUERY)return MEDIA_RESULT_SMM_BUSY;
     }
 #endif
@@ -1023,6 +1082,9 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
                 (unsigned)s_diag_overflows,(unsigned)s_info.overflows);
 #endif
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
+#ifdef A2_NTP_DIRECT
+        r4_ntp_leave();
+#endif
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
 #ifdef A2_NTP_DIRECT
     case MEDIA_CMD_NTP_COPY_BEGIN:return copy_begin();
@@ -1042,6 +1104,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
                 (unsigned long)s_copy_ranges);
         if(s_copy_ranges)osd_log("NTP COPY RETRIES=%lu",(unsigned long)s_copy_retries);
         s_read_bytes=s_read_ms=0;
+        if(s_diag_phase==3u)r4_ntp_leave();
         s_phase_ms=now;return MEDIA_RESULT_OK;
     }
     case MEDIA_CMD_NTP_DIRECT_READ: {
@@ -1347,8 +1410,12 @@ void media_mailbox_task(void *arg)
             s_wave_active=false;s_copy_active=false;
         }
         if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
-            if(ntp_direct_cancel())osd_log("NTP DIRECT CANCELLED");
+            if(ntp_direct_cancel()){r4_ntp_leave();osd_log("NTP DIRECT CANCELLED");}
         }
+#endif
+#ifdef A2_NTP_DIRECT
+        if(!online || (!ntp_direct_active() && smm_ntp_info().state==SMM_STAGE_IDLE))
+            r4_ntp_leave();
 #endif
         /* Acknowledge new Apple commands promptly; perform only a bounded
          * amount of SD directory work between SPI7 service passes. */
