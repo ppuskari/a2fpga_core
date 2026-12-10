@@ -67,7 +67,15 @@ void vTaskSuspendAll(void) {}
 int xTaskResumeAll(void) {return 1;}
 uint64_t bflb_mtimer_get_time_ms(void){static uint64_t ms;return ++ms;}
 void osd_log(const char *fmt,...) {(void)fmt;}
-mod_pcm_status_t mod_audio_status(void) {return MOD_PCM_PLAYING;}
+static mod_pcm_status_t fake_mod_status=MOD_PCM_PLAYING;
+mod_pcm_status_t mod_audio_status(void) {return fake_mod_status;}
+static uint32_t fake_spi_hz=20000000u;
+static bool fake_spi_reject;
+uint32_t fpga_spi_clock_hz(void){return fake_spi_hz;}
+bool fpga_spi_set_clock_hz(uint32_t hz){
+    if(fake_spi_reject)return false;
+    fake_spi_hz=hz;return true;
+}
 unsigned mod_audio_jukebox_last_track(void) {return 3u;}
 unsigned mod_audio_jukebox_count(void) {return 41u;}
 bool mod_audio_replay_last(void) {return true;}
@@ -655,6 +663,10 @@ int main(void)
     CHECK(command(MEDIA_CMD_NTP_PHASE)==MEDIA_RESULT_OK);
     puts("PASS A3 waveform predicates: bounded 24-bit ranges, zero-free, tail8, corrupt byte rejection");
     CHECK(command(MEDIA_CMD_NTP_COPY_CAPS)==0x59);
+    fake_mod_status=MOD_PCM_IDLE;
+    media_mailbox_request_spi_mhz(10);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==20000000u); /* staged snapshot: deny */
+    fake_mod_status=MOD_PCM_PLAYING;
     CHECK(command(MEDIA_CMD_NTP_DIAG_CAPS)==0x5a);
     CHECK(copy_request(0,32,0)==0);
     transient_src_reads=1;
@@ -756,6 +768,25 @@ int main(void)
     puts("PASS R2 CiderPress suffix direct loading, source mismatch prevents writes");
     puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
 #endif
+    fake_mod_status=MOD_PCM_IDLE;
+    s_m2_armed=false;
+    CHECK(mb_service_once());
+    media_mailbox_request_spi_mhz(10);mb_spi_request(false);
+    CHECK(fpga_spi_clock_hz()==20000000u);
+    media_mailbox_request_spi_mhz(10);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==10000000u);
+    fake_mod_status=MOD_PCM_LOADING;
+    media_mailbox_request_spi_mhz(20);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==10000000u);
+    fake_mod_status=MOD_PCM_IDLE;fake_spi_reject=true;
+    media_mailbox_request_spi_mhz(20);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==10000000u);
+    fake_spi_reject=false;
+    media_mailbox_request_spi_mhz(20);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==20000000u);
+    media_mailbox_request_spi_mhz(40);mb_spi_request(true);
+    CHECK(fpga_spi_clock_hz()==20000000u);
+    puts("PASS R3 idle-only SPI rate request, offline/busy rejection and failed switch");
     printf("PASS M2 MCU mailbox: 506-file sorted catalog with 1KiB and 256B blocks, J startup, cancellation\n");
     printf("PASS M2 protocol: M1 compatibility, live now-playing frame, source/status, path validation\n");
     return 0;
