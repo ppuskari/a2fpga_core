@@ -760,6 +760,27 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     case MEDIA_CMD_SMM_ABORT:
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
+#ifdef A2_NTP_DIRECT
+    case MEDIA_CMD_NTP_DIRECT_READ: {
+        if(!s_m2_hw || st.state!=SMM_STAGE_READY || !st.scan_verified)
+            return MEDIA_RESULT_SMM_BUSY;
+        uint32_t pos=s_info.expected_len;
+        if(pos>=st.region.size)return MEDIA_RESULT_LENGTH;
+        uint32_t left=st.region.size-pos;
+        uint8_t total=(uint8_t)(left>128u?128u:left);
+        uint8_t data[SMM_NTP_READ_MAX];
+        m2_reply_reset();m2_reply_byte(total);
+        for(unsigned sent=0;sent<total;){
+            uint16_t want=(uint16_t)(total-sent);
+            if(want>sizeof data)want=sizeof data;
+            uint16_t n=smm_ntp_read(pos+sent,data,want);
+            if(n!=want){m2_reply_reset();return MEDIA_RESULT_SMM_VERIFY;}
+            for(unsigned j=0;j<n;j++)m2_reply_byte(data[j]);
+            sent+=n;
+        }
+        return MEDIA_RESULT_OK;
+    }
+#endif
     case MEDIA_CMD_SMM_READ: {
         if(!s_m2_hw)return MEDIA_RESULT_M2_OLD_FPGA;
         m2_reply_reset();
@@ -905,7 +926,11 @@ static bool mb_service_once(void)
         s_expected=s_info.expected_len;
     if(cmd_pending && cmd==MEDIA_CMD_BEGIN_TEST){
 #ifdef A2_SMM_ENABLED
-        if(smm_ntp_info().state==SMM_STAGE_RECEIVING || smm_ntp_info().state==SMM_STAGE_FAULT){
+        if(
+#ifdef A2_NTP_DIRECT
+           ntp_direct_active() ||
+#endif
+           smm_ntp_info().state==SMM_STAGE_RECEIVING || smm_ntp_info().state==SMM_STAGE_FAULT){
             mb_drain(s_info.queued);
             mb_write(MB_RESULT_ADDR,MEDIA_RESULT_SMM_BUSY);
             mb_write(MB_ACK_ADDR,seq);
