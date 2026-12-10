@@ -81,6 +81,7 @@
 #define MEDIA_CMD_NTP_COPY_STEP   0x48u /* bounded verified copy, 54=done */
 #define MEDIA_CMD_NTP_DIAG_CAPS   0x49u /* result 5A: R2 diagnostics */
 #define MEDIA_CMD_NTP_DIAG_HOST   0x4Au /* args LE: stage, instrument, last command, status */
+#define MEDIA_CMD_NTP_DIAG_HW     0x4Bu /* args LE: host flags, expected seq, observed ACK, GLU status */
 #define MEDIA_CMD_NTP_DIRECT_READ 0x3Fu /* args=file offset, reply len <=128 then bytes */
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
