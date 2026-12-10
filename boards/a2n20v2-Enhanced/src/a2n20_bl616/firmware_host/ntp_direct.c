@@ -89,11 +89,16 @@ bool ntp_direct_reference(uint32_t offset,uint8_t *dst,uint16_t len)
        st.region.handle!=reference_handle || st.region.size!=reference_size ||
        !dst || !len || len>32u || offset>=reference_size ||
        len>reference_size-offset)return false;
-    fs_req_t r={.op=FSOP_NTP_DIAG_READ_AT,.path=reference_path,
-                .buf=dst,.len=len,.size=reference_size,.offset=offset};
+    /* Static request: avoid adding a large fs_req_t to the already tight
+     * media-task stack. Broker is synchronous and has one media caller. */
+    static fs_req_t r;
+    memset(&r,0,sizeof r);
+    r.op=FSOP_NTP_DIAG_READ_AT;r.path=reference_path;r.buf=dst;
+    r.len=len;r.size=reference_size;r.offset=offset;
     if(disk_fs_request(&r)==0 && r.out==len)return true;
     /* Best effort cleanup if the broker reports a failed close. Dedicated
      * handle cannot belong to a different NTP request (single media task). */
-    fs_req_t c={.op=FSOP_NTP_CLOSE};(void)disk_fs_request(&c);
+    memset(&r,0,sizeof r);r.op=FSOP_NTP_CLOSE;
+    (void)disk_fs_request(&r);
     return false;
 }
