@@ -28,6 +28,11 @@ static uint16_t fake_overflows;
 static uint8_t fake_sdram[SMM_CAPACITY];
 #endif
 static bool fake_hw=true,fake_usb;
+#ifdef A2_NTP_DIRECT
+static uint8_t direct_song[70001];
+static bool direct_open,direct_short,direct_bad_magic;
+static unsigned direct_pos;
+#endif
 static bool media_dir_open;
 static unsigned stress_mode;
 static unsigned fs_cursor,open_calls,close_calls,play_calls,juke_calls,stop_calls;
@@ -76,6 +81,18 @@ int disk_fs_request(fs_req_t *r)
 {
     r->out=0;
     switch(r->op) {
+#ifdef A2_NTP_DIRECT
+    case FSOP_NTP_OPEN:
+        if(direct_open||strcmp(r->path,"NTP/TEST.NTP")||fake_usb)return -1;
+        direct_open=true;direct_pos=0;r->size=sizeof direct_song;return 0;
+    case FSOP_NTP_READ:
+        CHECK(direct_open && r->len<=1024u && direct_pos+r->len<=sizeof direct_song);
+        r->out=r->len-(direct_short?1u:0u);
+        memcpy(r->buf,direct_song+direct_pos,r->out);
+        if(direct_bad_magic && !direct_pos)((uint8_t*)r->buf)[0]^=1;
+        direct_pos+=r->out;return 0;
+    case FSOP_NTP_CLOSE:direct_open=false;return 0;
+#endif
     case FSOP_MEDIA_LIST_OPEN:
         open_calls++;
         snprintf(last_open,sizeof last_open,"%s",r->path);
@@ -536,6 +553,45 @@ int main(void)
     CHECK(command(MEDIA_CMD_STOP)==MEDIA_RESULT_OK && stop_calls==1);
     CHECK(command(MEDIA_CMD_PING)==MEDIA_RESULT_PONG);
     CHECK(m2_dynamic_allocations==0);
+#ifdef A2_NTP_DIRECT
+    for(unsigned i=0;i<sizeof direct_song;i++)direct_song[i]=(uint8_t)(i^(i>>8));
+    memcpy(direct_song,"nfc!\\2\\4",6);
+    direct_song[4]=2;direct_song[5]=4;
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_CAPS)==0x56);
+    fake_transfer_size=1;
+    path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_SMM_BEGIN)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_SMM_BUSY);
+    unsigned steps=0;
+    uint8_t rc;
+    do{rc=command(MEDIA_CMD_NTP_DIRECT_STEP);CHECK(++steps<100);}while(rc==MEDIA_RESULT_OK);
+    CHECK(rc==MEDIA_RESULT_SMM_DONE && !direct_open && !ntp_direct_active());
+    smm_stage_info_t info=smm_ntp_info();
+    CHECK(info.received==sizeof direct_song && info.scan_verified);
+    CHECK(!memcmp(fake_sdram+info.region.base-SMM_BASE,direct_song,sizeof direct_song));
+    fake_transfer_size=65531;
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_OK);
+    CHECK(response_count==129 && response[0]==128 && !memcmp(response+1,direct_song+65531,128));
+    fake_transfer_size=sizeof direct_song-7;
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_OK);
+    CHECK(response_count==8 && response[0]==7 && !memcmp(response+1,direct_song+sizeof direct_song-7,7));
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    fake_transfer_size=1;path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_STEP)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK && !direct_open);
+    fake_transfer_size=1;path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    direct_short=true;
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_STEP)==MEDIA_RESULT_SMM_VERIFY && !direct_open);
+    direct_short=false;
+    fake_transfer_size=1;path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    direct_bad_magic=true;
+    CHECK(command(MEDIA_CMD_NTP_DIRECT_STEP)==MEDIA_RESULT_SMM_VERIFY && !direct_open);
+    direct_bad_magic=false;
+    fake_transfer_size=3;
+    path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_M2_FS);
+    CHECK(!direct_open && smm_ntp_info().state==SMM_STAGE_IDLE);
+    puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
+#endif
     printf("PASS M2 MCU mailbox: 506-file sorted catalog with 1KiB and 256B blocks, J startup, cancellation\n");
     printf("PASS M2 protocol: M1 compatibility, live now-playing frame, source/status, path validation\n");
     return 0;
