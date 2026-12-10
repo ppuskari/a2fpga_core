@@ -32,6 +32,11 @@ static bool fake_hw=true,fake_usb;
 static uint8_t direct_song[70001];
 static bool direct_open,direct_short,direct_bad_magic;
 static unsigned direct_pos;
+static uint8_t fake_doc_ram[65536], fake_req_mode=3, fake_active_mode=3;
+static bool corrupt_doc_read;
+uint8_t fpga_spi_reg_read(uint8_t reg){
+    return reg==0x6fu?(0xa0u|fake_req_mode):reg==0x6bu?(0xd0u|fake_active_mode):0;
+}
 #endif
 static bool media_dir_open;
 static unsigned stress_mode;
@@ -168,6 +173,13 @@ static void fake_disk_tick(void)
 void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
 {
 #ifdef A2_SMM_ENABLED
+#ifdef A2_NTP_DIRECT
+    if(space==FPGA_SPACE_SDRAM && addr>=0x40000u && addr<0x50000u){
+        CHECK(len<=0x50000u-addr);memcpy(dst,fake_doc_ram+addr-0x40000u,len);
+        if(corrupt_doc_read)dst[0]^=1;
+        return;
+    }
+#endif
     if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(dst,fake_sdram+addr-SMM_BASE,len);return;}
 #endif
     CHECK(space==7);
@@ -199,6 +211,11 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
 void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *src,uint16_t len)
 {
 #ifdef A2_SMM_ENABLED
+#ifdef A2_NTP_DIRECT
+    if(space==FPGA_SPACE_SDRAM && addr>=0x40000u && addr<0x50000u){
+        CHECK(len<=0x50000u-addr);memcpy(fake_doc_ram+addr-0x40000u,src,len);return;
+    }
+#endif
     if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(fake_sdram+addr-SMM_BASE,src,len);return;}
 #endif
     CHECK(space==7 && len==1);
@@ -276,6 +293,15 @@ static void complete_scan(void)
 }
 /* Send the same raw 16-bit absolute index as the Apple 6502 page-seek. */
 #ifdef A2_NTP_DIRECT
+static uint8_t copy_request(uint32_t off,uint16_t len,uint16_t dest)
+{
+    CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_OK);
+    uint8_t req[7]={(uint8_t)off,(uint8_t)(off>>8),(uint8_t)(off>>16),
+                    (uint8_t)len,(uint8_t)(len>>8),(uint8_t)dest,(uint8_t)(dest>>8)};
+    for(unsigned i=0;i<sizeof req;i++)
+        upload[(upload_head+upload_count++)%256u]=req[i];
+    return command(MEDIA_CMD_NTP_COPY_BEGIN);
+}
 static uint8_t wave_request(uint32_t off,uint32_t len,uint8_t mode)
 {
     CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_OK);
@@ -617,6 +643,37 @@ int main(void)
     fake_transfer_size=1;
     CHECK(command(MEDIA_CMD_NTP_PHASE)==MEDIA_RESULT_OK);
     puts("PASS A3 waveform predicates: bounded 24-bit ranges, zero-free, tail8, corrupt byte rejection");
+    CHECK(command(MEDIA_CMD_NTP_COPY_CAPS)==0x59);
+    CHECK(copy_request(0,0,0)==MEDIA_RESULT_LENGTH);
+    CHECK(copy_request(70000,2,0)==MEDIA_RESULT_LENGTH);
+    CHECK(copy_request(0,257,0xff00)==MEDIA_RESULT_LENGTH);
+    CHECK(copy_request(0,1,1)==MEDIA_RESULT_LENGTH);
+    fake_active_mode=0;
+    CHECK(copy_request(62000,3000,0x1000)==MEDIA_RESULT_SMM_BUSY);
+    fake_active_mode=3;
+    CHECK(copy_request(62000,3000,0x1000)==0);
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==0);
+    CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==0);
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(!memcmp(fake_doc_ram+0x1000,direct_song+62000,3000));
+    CHECK(fake_doc_ram[0xfff]==0 && fake_doc_ram[0x1000+3000]==0);
+    CHECK(copy_request(0,256,0xff00)==0);
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(!memcmp(fake_doc_ram+0xff00,direct_song,256));
+    CHECK(copy_request(0,1024,0)==0);
+    fake_req_mode=0;
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    CHECK(fake_doc_ram[0]==0);
+    fake_req_mode=3;
+    CHECK(copy_request(0,1024,0)==0);
+    corrupt_doc_read=true;
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    corrupt_doc_read=false;
+    CHECK(copy_request(0,1024,0)==0);
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(!memcmp(fake_doc_ram,direct_song,1024));
+    puts("PASS A4 bounded resident copy: cross-64K source, bank0 bounds, native mode guard, corrupt readback rejection");
     fake_transfer_size=65531;
     CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_OK);
     CHECK(response_count==129 && response[0]==128 && !memcmp(response+1,direct_song+65531,128));
