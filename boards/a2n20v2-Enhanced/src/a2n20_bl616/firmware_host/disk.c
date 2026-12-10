@@ -125,6 +125,11 @@ static uint32_t g_hdd_blocks[NHDD];     /* size in 512-byte blocks       */
 static char     g_hdd_name[NHDD][SETTINGS_NAME_LEN + 4];
 static uint8_t  g_blockbuf[SECTOR_BYTES];
 
+#ifdef A2_NTP_DIRECT
+static FIL g_ntp_fil;
+static bool g_ntp_fil_open;
+static bool g_ftp_write_open;
+#endif
 static void fs_service(void);   /* async FS proxy step (defined below) */
 
 /* Menu directory-listing request (see disk_list_begin/poll in disk.h). */
@@ -462,6 +467,9 @@ static void disk_remount(void)
     osd_log("DISK II: SEARCHING FOR STORAGE...");
 
     /* Tear down the previous mount. */
+#ifdef A2_NTP_DIRECT
+    if(g_ntp_fil_open){f_close(&g_ntp_fil);g_ntp_fil_open=false;}
+#endif
     for (int v = 0; v < NDRV; v++) {
         if (g_mounted[v])
             f_close(&g_img[v]);
@@ -1276,6 +1284,9 @@ bool disk_prepare_fpga_update(void)
     /* The disk thread is the exclusive FatFS owner. Never start erasing
      * the core during a remote file transfer or active trace writer. */
     int state=__atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE);
+#ifdef A2_NTP_DIRECT
+    if(g_ntp_fil_open)return false;
+#endif
     if(disk_remount_pending() || g_fs_fil_open || g_trace_fil_open ||
        state==FS_PEND || state==FS_CLAIM)
         return false;
@@ -1378,7 +1389,47 @@ static void fs_service(void)
     FRESULT fr = FR_OK;
     UINT n = 0;
 
+#ifdef A2_NTP_DIRECT
+    /* FatFS FF_FS_LOCK=0: deny mutations during source snapshot.
+     * Directory listings and read-only FTP remain independent. */
+    if(g_ntp_fil_open && (r->op==FSOP_OPEN_W || r->op==FSOP_WRITE ||
+        r->op==FSOP_FTP_WRITE_TIMED || r->op==FSOP_DELETE ||
+        r->op==FSOP_RENAME || r->op==FSOP_RMDIR || r->op==FSOP_MKDIR ||
+        r->op==FSOP_TRACE_OPEN || r->op==FSOP_TRACE_WRITE)){
+        g_fs_fr=FR_DENIED;
+        __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);
+        return;
+    }
+#endif
     switch (r->op) {
+#ifdef A2_NTP_DIRECT
+    case FSOP_NTP_OPEN:
+        if(g_ntp_fil_open || g_ftp_write_open || g_trace_fil_open ||
+           disk_remount_pending() || disk_backend_is_usb()){
+            fr=FR_DENIED;break;
+        }
+        if(!r->path || !r->path[0] || r->path[0]=='/' ||
+           strstr(r->path,"..") || strchr(r->path,':') ||
+           strchr(r->path,'\\') || strlen(r->path)+4u>=sizeof(full) ||
+           disk_path_mounted(r->path)){
+            fr=FR_INVALID_NAME;break;
+        }
+        snprintf(full,sizeof(full),"0:/%s",r->path);
+        fr=f_open(&g_ntp_fil,full,FA_READ);
+        g_ntp_fil_open=(fr==FR_OK);
+        if(fr==FR_OK)r->size=(uint32_t)f_size(&g_ntp_fil);
+        break;
+    case FSOP_NTP_READ:
+        fr=g_ntp_fil_open && !disk_remount_pending() && r->len<=1024u ?
+            f_read(&g_ntp_fil,r->buf,r->len,&n):FR_NOT_ENABLED;
+        r->out=n;break;
+    case FSOP_NTP_CLOSE:
+        if(g_ntp_fil_open){
+            fr=f_close(&g_ntp_fil);
+            if(fr==FR_OK)g_ntp_fil_open=false;
+        }
+        break;
+#endif
     case FSOP_TRACE_OPEN:
         if (g_trace_fil_open) {
             f_close(&g_trace_fil);
@@ -1533,6 +1584,9 @@ static void fs_service(void)
                     r->op == FSOP_OPEN_R ? FA_READ
                                          : FA_WRITE | FA_CREATE_ALWAYS);
         g_fs_fil_open = (fr == FR_OK);
+#ifdef A2_NTP_DIRECT
+        g_ftp_write_open=g_fs_fil_open && r->op==FSOP_OPEN_W;
+#endif
         if (fr == FR_OK)
             r->size = (uint32_t)f_size(&g_fs_fil);
         break;
@@ -1560,6 +1614,9 @@ static void fs_service(void)
         break;
     }
     case FSOP_CLOSE:
+#ifdef A2_NTP_DIRECT
+        g_ftp_write_open=false;
+#endif
         if (g_fs_fil_open) {
             fr = f_close(&g_fs_fil);
             g_fs_fil_open = false;
