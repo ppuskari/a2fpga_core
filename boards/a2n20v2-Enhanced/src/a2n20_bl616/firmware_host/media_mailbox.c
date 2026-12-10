@@ -35,6 +35,11 @@ static uint32_t s_direct_last_ms,s_direct_start_ms;
 static uint32_t s_wave_pos,s_wave_end,s_wave_handle,s_wave_crc,s_phase_ms;
 static uint32_t s_wave_bytes,s_wave_ranges;
 static bool s_wave_active,s_wave_nonzero;
+static uint32_t s_copy_pos,s_copy_end,s_copy_handle,s_copy_crc;
+static uint32_t s_copy_bytes,s_copy_ranges,s_copy_ms;
+static uint16_t s_copy_dest;
+static bool s_copy_active;
+static uint32_t s_read_bytes,s_read_ms;
 #endif
 #include "bflb_mtimer.h"
 static uint16_t s_ntp_overflow_start;
@@ -692,9 +697,79 @@ static uint8_t wave_step(void){
     s_wave_active=false;return MEDIA_RESULT_SMM_DONE;
 }
 #endif
+#ifdef A2_NTP_DIRECT
+/* Host must own DOC, halt ALL oscillators, leave the stream gate off,
+ * and stop any competing native writers before requesting this operation.
+ * Both requested and actual audio mode are checked at every slice.
+ * This is a cooperative diagnostic, not a hardware-enforced DOC lock.
+ * Fixed bank0 aperture; never accept physical destination addresses. */
+static bool copy_native_mode(void){
+    const uint8_t req=fpga_spi_reg_read(0x6fu),active=fpga_spi_reg_read(0x6bu);
+    return (req&0xfcu)==0xa0u && (active&0xfcu)==0xd0u &&
+           (req&2u) && (req&3u)==(active&3u);
+}
+static uint8_t copy_begin(void){
+    const bool armed=s_m2_armed && !s_m2_req_overflow && s_m2_req_len==7u;
+    s_m2_armed=false;
+    const smm_stage_info_t st=smm_ntp_info();
+    if(!s_m2_hw || st.state!=SMM_STAGE_READY || !st.scan_verified ||
+       !copy_native_mode())return MEDIA_RESULT_SMM_BUSY;
+    if(!armed)return MEDIA_RESULT_M2_BAD_PATH;
+    const uint32_t src=wave_u24(s_m2_req);
+    const uint32_t len=mb_u16(s_m2_req+3),dst=mb_u16(s_m2_req+5);
+    /* NTP resident instruments are <=32768 bytes, start on 256B page.
+     * Their exact window/overlap checks were performed by the host. */
+    if(!len || len>32768u || src>=st.region.size || len>st.region.size-src ||
+       (dst&255u) || len>65536u-dst)return MEDIA_RESULT_LENGTH;
+    s_copy_pos=src;s_copy_end=src+len;s_copy_dest=(uint16_t)dst;
+    s_copy_handle=st.region.handle;s_copy_crc=st.crc;
+    s_copy_active=true;s_copy_ranges++;return MEDIA_RESULT_OK;
+}
+static uint8_t copy_step(void){
+    const smm_stage_info_t st=smm_ntp_info();
+    if(!s_copy_active)return MEDIA_RESULT_NO_BEGIN;
+    if(st.state!=SMM_STAGE_READY || !st.scan_verified ||
+       st.region.handle!=s_copy_handle || st.crc!=s_copy_crc || !copy_native_mode()){
+        s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+    }
+    const uint32_t start=smm_now_ms();
+    uint8_t b[SMM_NTP_READ_MAX],got[SMM_NTP_READ_MAX];
+    /* Existing conservative bytewise SPACE1 path, not experimental
+     * 512-byte fast SPI. Bound each call to 1024 bytes; verify every
+     * write against two source reads before publishing completion. */
+    for(unsigned budget=1024u;budget && s_copy_pos<s_copy_end;){
+        uint32_t left=s_copy_end-s_copy_pos;
+        uint16_t n=left<sizeof b?(uint16_t)left:sizeof b;
+        if(n>budget)n=(uint16_t)budget;
+        if(smm_ntp_read(s_copy_pos,b,n)!=n || smm_ntp_read(s_copy_pos,got,n)!=n ||
+           memcmp(b,got,n) || !copy_native_mode()){
+            s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        const uint32_t dst=0x040000u+s_copy_dest;
+        fpga_spi_xfer_write(FPGA_SPACE_SDRAM,dst,b,n);
+        fpga_spi_xfer_read(FPGA_SPACE_SDRAM,dst,got,n);
+        if(memcmp(b,got,n) || !copy_native_mode()){
+            osd_log("NTP COPY FAIL SRC=%06lX DST=%06lX",
+                    (unsigned long)s_copy_pos,(unsigned long)dst);
+            s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        s_copy_pos+=n;s_copy_dest=(uint16_t)(s_copy_dest+n);
+        s_copy_bytes+=n;budget-=n;
+    }
+    s_copy_ms+=smm_now_ms()-start;
+    if(s_copy_pos<s_copy_end)return MEDIA_RESULT_OK;
+    s_copy_active=false;return MEDIA_RESULT_SMM_DONE;
+}
+#endif
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
 #ifdef A2_NTP_DIRECT
+    if(cmd==MEDIA_CMD_NTP_COPY_CAPS)return s_m2_hw?0x59u:MEDIA_RESULT_M2_OLD_FPGA;
+    if(s_copy_active){
+        if(cmd==MEDIA_CMD_NTP_COPY_STEP)return copy_step();
+        if(cmd==MEDIA_CMD_SMM_ABORT || cmd==MEDIA_CMD_SMM_UNBIND)s_copy_active=false;
+        else return MEDIA_RESULT_SMM_BUSY;
+    }
     if(cmd==MEDIA_CMD_NTP_WAVE_CAPS)return s_m2_hw?0x58u:MEDIA_RESULT_M2_OLD_FPGA;
     if(s_wave_active){
         if(cmd==MEDIA_CMD_NTP_WAVE_STEP)return wave_step();
@@ -731,6 +806,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         }
         if(rc){
             s_phase_ms=smm_now_ms();s_wave_bytes=s_wave_ranges=0;
+            s_read_bytes=s_read_ms=s_copy_bytes=s_copy_ranges=s_copy_ms=0;
             const smm_stage_info_t done=smm_ntp_info();
             osd_log("NTP DIRECT PASS %lu CRC=%08lX MS=%lu",(unsigned long)done.received,(unsigned long)done.crc,(unsigned long)(smm_now_ms()-s_direct_start_ms));
         }
@@ -834,6 +910,8 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
 #ifdef A2_NTP_DIRECT
+    case MEDIA_CMD_NTP_COPY_BEGIN:return copy_begin();
+    case MEDIA_CMD_NTP_COPY_STEP:return MEDIA_RESULT_NO_BEGIN;
     case MEDIA_CMD_NTP_WAVE_BEGIN:return wave_begin();
     case MEDIA_CMD_NTP_WAVE_STEP:return MEDIA_RESULT_NO_BEGIN;
     case MEDIA_CMD_NTP_PHASE: {
@@ -842,6 +920,11 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         osd_log("NTP PHASE %lu MS=%lu WAVE BYTES=%lu RANGES=%lu",
                 (unsigned long)s_info.expected_len,(unsigned long)(now-s_phase_ms),
                 (unsigned long)s_wave_bytes,(unsigned long)s_wave_ranges);
+        osd_log("NTP PHASE IO READ B=%lu MS=%lu COPY B=%lu MS=%lu RANGES=%lu",
+                (unsigned long)s_read_bytes,(unsigned long)s_read_ms,
+                (unsigned long)s_copy_bytes,(unsigned long)s_copy_ms,
+                (unsigned long)s_copy_ranges);
+        s_read_bytes=s_read_ms=0;
         s_phase_ms=now;return MEDIA_RESULT_OK;
     }
     case MEDIA_CMD_NTP_DIRECT_READ: {
@@ -851,6 +934,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         if(pos>=st.region.size)return MEDIA_RESULT_LENGTH;
         uint32_t left=st.region.size-pos;
         uint8_t total=(uint8_t)(left>128u?128u:left);
+        uint32_t read_start=smm_now_ms();
         uint8_t data[SMM_NTP_READ_MAX];
         m2_reply_reset();m2_reply_byte(total);
         for(unsigned sent=0;sent<total;){
@@ -861,6 +945,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             for(unsigned j=0;j<n;j++)m2_reply_byte(data[j]);
             sent+=n;
         }
+        s_read_bytes+=total;s_read_ms+=smm_now_ms()-read_start;
         return MEDIA_RESULT_OK;
     }
 #endif
@@ -1102,7 +1187,7 @@ void media_mailbox_task(void *arg)
     for(;;){
         const bool online=mb_service_once();
 #ifdef A2_NTP_DIRECT
-        if(!online)s_wave_active=false;
+        if(!online){s_wave_active=false;s_copy_active=false;}
         if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
             if(ntp_direct_cancel())osd_log("NTP DIRECT CANCELLED");
         }
