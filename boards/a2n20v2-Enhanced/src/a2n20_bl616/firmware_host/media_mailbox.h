@@ -109,5 +109,7 @@ void media_mailbox_get_info(media_mailbox_info_t *dst);
 /* Request a log dump / in-FPGA FIFO loopback from the task, not from UI. */
 void media_mailbox_request_probe(void);
 void media_mailbox_request_selftest(void);
+/* Async diagnostic request: serviced only at an idle NTP boundary. */
+void media_mailbox_request_spi_mhz(unsigned mhz);
 void media_mailbox_task(void *arg);
 #endif
