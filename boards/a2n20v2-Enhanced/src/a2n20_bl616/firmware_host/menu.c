@@ -1906,6 +1906,12 @@ static void media_selftest_action(int id)
     media_mailbox_request_selftest();
     set_status("M1 LOOPBACK SENT TO CONSOLE LOG");
 }
+static void media_spi_action(int id)
+{
+    (void)id;
+    media_mailbox_request_spi_mhz(fpga_spi_clock_hz()==20000000u?10u:20u);
+    set_status("SPI RATE REQUESTED - CHECK CONSOLE");
+}
 static void media_mailbox_build(void)
 {
     media_mailbox_info_t st;
@@ -1932,6 +1938,9 @@ static void media_mailbox_build(void)
     m->action=media_probe_action;
     m=mi_add(MI_ACTION,"RUN MCU/FPGA FIFO LOOPBACK","");
     m->action=media_selftest_action;
+    snprintf(val,sizeof(val),"%lu MHZ",(unsigned long)(fpga_spi_clock_hz()/1000000u));
+    m=mi_add(MI_ACTION,"SPI LAB TOGGLE 10/20 MHZ",val);
+    m->action=media_spi_action;
 }
 static const menu_screen_t SCR_MEDIA_MAILBOX = {
     "SLOT 3 MEDIA MAILBOX",media_mailbox_build
