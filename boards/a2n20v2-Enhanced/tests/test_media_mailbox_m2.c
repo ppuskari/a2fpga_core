@@ -34,6 +34,7 @@ static bool direct_open,direct_short,direct_bad_magic;
 static unsigned direct_pos;
 static uint8_t fake_doc_ram[65536], fake_req_mode=3, fake_active_mode=3;
 static bool corrupt_doc_read;
+static unsigned transient_doc_reads,doc_write_frames;
 uint8_t fpga_spi_reg_read(uint8_t reg){
     return reg==0x6fu?(0xa0u|fake_req_mode):reg==0x6bu?(0xd0u|fake_active_mode):0;
 }
@@ -176,7 +177,10 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
 #ifdef A2_NTP_DIRECT
     if(space==FPGA_SPACE_SDRAM && addr>=0x40000u && addr<0x50000u){
         CHECK(len<=0x50000u-addr);memcpy(dst,fake_doc_ram+addr-0x40000u,len);
-        if(corrupt_doc_read)dst[0]^=1;
+        if(corrupt_doc_read || transient_doc_reads){
+            dst[0]^=1;
+            if(transient_doc_reads)transient_doc_reads--;
+        }
         return;
     }
 #endif
@@ -213,7 +217,7 @@ void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *src,uint16_t
 #ifdef A2_SMM_ENABLED
 #ifdef A2_NTP_DIRECT
     if(space==FPGA_SPACE_SDRAM && addr>=0x40000u && addr<0x50000u){
-        CHECK(len<=0x50000u-addr);memcpy(fake_doc_ram+addr-0x40000u,src,len);return;
+        CHECK(len<=0x50000u-addr);doc_write_frames++;memcpy(fake_doc_ram+addr-0x40000u,src,len);return;
     }
 #endif
     if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(fake_sdram+addr-SMM_BASE,src,len);return;}
@@ -668,8 +672,23 @@ int main(void)
     fake_req_mode=3;
     CHECK(copy_request(0,1024,0)==0);
     corrupt_doc_read=true;
+    const unsigned writes_before=doc_write_frames;
     CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    CHECK(doc_write_frames==writes_before+1);
     corrupt_doc_read=false;
+    CHECK(copy_request(0,32,0)==0);
+    transient_doc_reads=1;
+    const unsigned retry_writes=doc_write_frames;
+    const uint32_t retries_before=s_copy_retries;
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(doc_write_frames==retry_writes+1);
+    CHECK(s_copy_retries==retries_before+1);
+    CHECK(!memcmp(fake_doc_ram,direct_song,32));
+    CHECK(copy_request(32,32,0x100)==0);
+    transient_doc_reads=2;
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(s_copy_retries==retries_before+3);
+    CHECK(!memcmp(fake_doc_ram+0x100,direct_song+32,32));
     CHECK(copy_request(0,1024,0)==0);
     CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_DONE);
     CHECK(!memcmp(fake_doc_ram,direct_song,1024));
