@@ -1,5 +1,6 @@
 #include "ntp_direct.h"
 #include "ntp_source.h"
+#include "disk.h"
 #include "smm_ntp_stage.h"
 #include <string.h>
 /* Static bounded buffer; never allocate an entire song in BL616 SRAM. */
@@ -8,6 +9,9 @@ static const ntp_source_ops_t *src;
 static uint32_t size,pos,crc;
 static bool owned,scanning,opened;
 static uint8_t error;
+/* Retained only for mismatch diagnostics after staging closes its FIL. */
+static char reference_path[128];
+static uint32_t reference_size,reference_handle;
 static uint32_t source_crc(uint32_t c,const uint8_t *p,unsigned n){
     while(n--){
         c^=*p++;
@@ -35,6 +39,7 @@ static int fail(uint8_t e){
 }
 bool ntp_direct_begin(unsigned source,const char *path){
     if(owned||opened||smm_ntp_info().state!=SMM_STAGE_IDLE)return false;
+    reference_path[0]=0;reference_size=reference_handle=0;
     error=0;src=ntp_source_find(source);
     if(!src){error=NTP_DIRECT_ERR_PROVIDER;return false;}
     if(!path||!path[0]||!src->open(path,&size)){
@@ -43,6 +48,10 @@ bool ntp_direct_begin(unsigned source,const char *path){
     opened=true;
     if(size<9u||size>SMM_CAPACITY){fail(NTP_DIRECT_ERR_SIZE);return false;}
     if(!smm_ntp_begin(size)){fail(NTP_DIRECT_ERR_ALLOC);return false;}
+    if(source==NTP_SOURCE_SD && strlen(path)<sizeof reference_path){
+        memcpy(reference_path,path,strlen(path)+1u);
+        reference_size=size;reference_handle=smm_ntp_info().region.handle;
+    }
     owned=true;scanning=false;pos=0;crc=UINT32_MAX;return true;
 }
 int ntp_direct_step(void){
@@ -69,4 +78,22 @@ int ntp_direct_step(void){
     if(!close_source())return fail(NTP_DIRECT_ERR_CLOSE);
     if(!smm_ntp_commit(crc^UINT32_MAX))return fail(NTP_DIRECT_ERR_COMMIT);
     scanning=true;return NTP_DIRECT_MORE;
+}
+
+bool ntp_direct_reference(uint32_t offset,uint8_t *dst,uint16_t len)
+{
+    /* Only the media task calls this, after staging and full scan. */
+    const smm_stage_info_t st=smm_ntp_info();
+    if(ntp_direct_active() || !reference_path[0] ||
+       st.state!=SMM_STAGE_READY || !st.scan_verified ||
+       st.region.handle!=reference_handle || st.region.size!=reference_size ||
+       !dst || !len || len>32u || offset>=reference_size ||
+       len>reference_size-offset)return false;
+    fs_req_t r={.op=FSOP_NTP_DIAG_READ_AT,.path=reference_path,
+                .buf=dst,.len=len,.size=reference_size,.offset=offset};
+    if(disk_fs_request(&r)==0 && r.out==len)return true;
+    /* Best effort cleanup if the broker reports a failed close. Dedicated
+     * handle cannot belong to a different NTP request (single media task). */
+    fs_req_t c={.op=FSOP_NTP_CLOSE};(void)disk_fs_request(&c);
+    return false;
 }
