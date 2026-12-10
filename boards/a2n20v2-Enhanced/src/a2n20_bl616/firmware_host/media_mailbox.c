@@ -77,6 +77,7 @@ static uint32_t smm_now_ms(void){return (uint32_t)bflb_mtimer_get_time_ms();}
 static media_mailbox_info_t s_info;
 static volatile uint32_t s_probe_requested;
 static volatile uint32_t s_selftest_requested;
+static volatile uint32_t s_spi_requested;
 static uint8_t s_rx[MB_RX_CHUNK];
 static uint32_t s_received;
 static uint32_t s_expected;
@@ -96,6 +97,12 @@ void media_mailbox_request_probe(void)
 void media_mailbox_request_selftest(void)
 {
     __atomic_store_n(&s_selftest_requested,1u,__ATOMIC_RELEASE);
+}
+
+void media_mailbox_request_spi_mhz(unsigned mhz)
+{
+    if(mhz==10u || mhz==20u)
+        __atomic_store_n(&s_spi_requested,mhz,__ATOMIC_RELEASE);
 }
 
 static void mb_write(uint32_t addr,uint8_t v)
@@ -772,6 +779,13 @@ static uint8_t copy_step(void){
             unsigned i=0;while(i<n && b[i]==got[i])i++;
             osd_log("NTP R2 SRC MISMATCH OFF=%06lX A=%02X B=%02X",
                     (unsigned long)(s_copy_pos+i),(unsigned)b[i],(unsigned)got[i]);
+            uint8_t fresh=0;
+            uint16_t nr=smm_ntp_read(s_copy_pos+i,&fresh,1u);
+            osd_log("NTP R3 SRC HZ=%lu IDX=%u XOR=%02X FRESH=%02X N=%u",
+                    (unsigned long)fpga_spi_clock_hz(),i,(unsigned)(b[i]^got[i]),
+                    (unsigned)fresh,(unsigned)nr);
+            /* Diagnostic only: neither repeated reads nor majority vote
+             * establish the true value. Continue to abort before write. */
             s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
         }
         if(!copy_native_mode()){
@@ -877,6 +891,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         s_diag_overflows=s_info.overflows;s_diag_phase=0;
         s_diag_last_cmd=s_diag_last_seq=s_diag_last_rc=0;
         osd_log("NTP R2 BEGIN OVF=%u",(unsigned)s_info.overflows);
+        osd_log("NTP R3 SPI HZ=%lu",(unsigned long)fpga_spi_clock_hz());
         osd_log("NTP DIRECT BEGIN %lu SRC=%lu",(unsigned long)smm_ntp_info().region.size,(unsigned long)s_info.expected_len);
         return MEDIA_RESULT_OK;
     }
@@ -1295,6 +1310,29 @@ static void mb_selftest(void)
                 (unsigned)s_info.result);
 }
 
+static void mb_spi_request(bool online)
+{
+    const unsigned mhz=__atomic_exchange_n(&s_spi_requested,0u,__ATOMIC_ACQ_REL);
+    if(!mhz)return;
+    if(!online || s_test_active || s_m2_armed || s_m2_scan_active ||
+       s_m2_fs_stage!=M2_FS_NONE || s_info.queued ||
+       (s_info.flags&MB_F_CMD_PENDING) || mod_audio_status()==MOD_PCM_PLAYING
+#ifdef A2_SMM_ENABLED
+       || smm_ntp_info().state!=SMM_STAGE_IDLE
+#ifdef A2_NTP_DIRECT
+       || ntp_direct_active() || s_copy_active || s_wave_active
+#endif
+#endif
+    ){
+        osd_log("SPI R3 BUSY: STOP SONG/WAIT FOR IDLE, RETRY");
+        return;
+    }
+    if(fpga_spi_set_clock_hz(mhz*1000000u))
+        osd_log("SPI R3 SELECTED HZ=%lu",(unsigned long)fpga_spi_clock_hz());
+    else
+        osd_log("SPI R3 ID CHECK FAILED; HZ=%lu",(unsigned long)fpga_spi_clock_hz());
+}
+
 void media_mailbox_task(void *arg)
 {
     (void)arg;
@@ -1313,6 +1351,7 @@ void media_mailbox_task(void *arg)
         /* Acknowledge new Apple commands promptly; perform only a bounded
          * amount of SD directory work between SPI7 service passes. */
         m2_scan_step();
+        mb_spi_request(online);
         if(online && !s_prev_online) {
             osd_log("M1 ROMLESS MEDIA: SLOT3 SPI7 READY");
             if(s_m2_hw)
