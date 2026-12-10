@@ -228,7 +228,7 @@ static bool m2_visible(const char *name,uint8_t attr)
        strchr(name,'/') || strchr(name,'\\'))return false;
     if(attr&AM_DIR_BIT)return true;
     if(s_m2_ntp_catalog)
-        return n>=4u && m2_name_icmp(name+n-4u,".ntp")==0;
+        return !(attr&0x08u); /* regular files, irrespective of suffix; no volume labels */
     return mod_filename_matches(name);
 }
 /* The BL616->FPGA SD tunnel currently needs ~9s just to enumerate 39
