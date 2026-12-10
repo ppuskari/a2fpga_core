@@ -16,7 +16,7 @@ static uint32_t source_crc(uint32_t c,const uint8_t *p,unsigned n){
     }
     return c;
 }
-bool ntp_direct_active(void){return owned;}
+bool ntp_direct_active(void){return owned||opened;}
 uint8_t ntp_direct_error(void){return error;}
 static bool close_source(void){
     if(!opened)return true;
@@ -46,7 +46,7 @@ bool ntp_direct_begin(unsigned source,const char *path){
     owned=true;scanning=false;pos=0;crc=UINT32_MAX;return true;
 }
 int ntp_direct_step(void){
-    if(!owned)return NTP_DIRECT_ERROR;
+    if(!owned)return fail(NTP_DIRECT_ERR_CANCEL);
     if(scanning){
         int rc=smm_ntp_scan_step();
         if(rc<0)return fail(NTP_DIRECT_ERR_SCAN);
