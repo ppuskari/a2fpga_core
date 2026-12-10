@@ -121,6 +121,62 @@ static inline uint8_t spi_xchg_byte(uint8_t tx)
     return rx;
 }
 
+static uint32_t s_spi_hz=20000000u;
+static void spi_configure(uint32_t hz)
+{
+    struct bflb_spi_config_s spi_cfg = {
+        .freq = hz,
+        .role = SPI_ROLE_MASTER,
+        .mode = SPI_MODE1,              /* CPOL=0 CPHA=1 — matches FPGA Companion */
+        .data_width = SPI_DATA_WIDTH_8BIT,
+        .bit_order = SPI_BIT_MSB,
+        .byte_order = SPI_BYTE_LSB,
+        .tx_fifo_threshold = 0,
+        .rx_fifo_threshold = 0,
+    };
+    bflb_spi_init(spi0, &spi_cfg);
+
+    __atomic_store_n(&s_spi_hz,hz,__ATOMIC_RELEASE);
+}
+
+uint32_t fpga_spi_clock_hz(void)
+{
+    return __atomic_load_n(&s_spi_hz,__ATOMIC_ACQUIRE);
+}
+
+/* Only invoked between songs from the media task. The normal mutex
+ * protects all SPI frames, scratch buffers and CS. Never reinitialize
+ * the mutex or GPIOs here. No change to FPGA/SD-card clocks. */
+bool fpga_spi_set_clock_hz(uint32_t hz)
+{
+    if(!spi0 || !gpio_dev || (hz!=10000000u && hz!=20000000u))return false;
+    spi_lock_take();
+    if(fpga_spi_clock_hz()!=hz){
+        const uint32_t old=fpga_spi_clock_hz();
+        cs_deassert();
+        bflb_mtimer_delay_us(3);
+        spi_configure(hz);
+        bflb_mtimer_delay_us(3);
+        /* Check immutable FPGA ID twice while still owning the bus.
+         * Raw reads deliberately avoid recursive mutex acquisition. */
+        bool ok=true;
+        for(unsigned i=0;i<2u;i++){
+            if(fpga_spi_reg_read_raw(0)!='A' ||
+               fpga_spi_reg_read_raw(1)!='2' ||
+               fpga_spi_reg_read_raw(2)!='F' ||
+               fpga_spi_reg_read_raw(3)!='P')ok=false;
+        }
+        if(!ok){
+            cs_deassert();
+            spi_configure(old);
+            spi_lock_give();
+            return false;
+        }
+    }
+    spi_lock_give();
+    return true;
+}
+
 void fpga_spi_init(void)
 {
     gpio_dev = bflb_device_get_by_name("gpio");
@@ -136,17 +192,7 @@ void fpga_spi_init(void)
 
     spi0 = bflb_device_get_by_name("spi0");
 
-    struct bflb_spi_config_s spi_cfg = {
-        .freq = 20 * 1000 * 1000,
-        .role = SPI_ROLE_MASTER,
-        .mode = SPI_MODE1,              /* CPOL=0 CPHA=1 — matches FPGA Companion */
-        .data_width = SPI_DATA_WIDTH_8BIT,
-        .bit_order = SPI_BIT_MSB,
-        .byte_order = SPI_BYTE_LSB,
-        .tx_fifo_threshold = 0,
-        .rx_fifo_threshold = 0,
-    };
-    bflb_spi_init(spi0, &spi_cfg);
+    spi_configure(20000000u);
 
     SPI_LOCK_INIT();
 }
