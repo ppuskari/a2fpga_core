@@ -1314,9 +1314,11 @@ static void mb_spi_request(bool online)
 {
     const unsigned mhz=__atomic_exchange_n(&s_spi_requested,0u,__ATOMIC_ACQ_REL);
     if(!mhz)return;
+    const mod_pcm_status_t mod=mod_audio_status();
     if(!online || s_test_active || s_m2_armed || s_m2_scan_active ||
        s_m2_fs_stage!=M2_FS_NONE || s_info.queued ||
-       (s_info.flags&MB_F_CMD_PENDING) || mod_audio_status()==MOD_PCM_PLAYING
+       (s_info.flags&MB_F_CMD_PENDING) || mod==MOD_PCM_PLAYING ||
+       mod==MOD_PCM_LOADING || mod==MOD_PCM_SELECTED
 #ifdef A2_SMM_ENABLED
        || smm_ntp_info().state!=SMM_STAGE_IDLE
 #ifdef A2_NTP_DIRECT
