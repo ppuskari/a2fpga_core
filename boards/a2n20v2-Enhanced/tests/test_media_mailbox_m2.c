@@ -127,6 +127,10 @@ int disk_fs_request(fs_req_t *r)
         case 2:snprintf(r->name,sizeof r->name,"CHEER.MOD");r->attr=0;break;
         case 3:snprintf(r->name,sizeof r->name,"3edges.mod");r->attr=0;break;
         case 4:snprintf(r->name,sizeof r->name,"MOD.alpha");r->attr=0;break;
+#ifdef A2_NTP_DIRECT
+        case 5:snprintf(r->name,sizeof r->name,"BETA.NTP");r->attr=0;break;
+        case 6:snprintf(r->name,sizeof r->name,"alpha.ntp");r->attr=0;break;
+#endif
         default:break;
         }
         return 0;
@@ -590,6 +594,21 @@ int main(void)
     fake_transfer_size=3;
     path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_M2_FS);
     CHECK(!direct_open && smm_ntp_info().state==SMM_STAGE_IDLE);
+    CHECK(command(MEDIA_CMD_NTP_DIR_CAPS)==0x57);
+    path_cmd("MODS",MEDIA_CMD_NTP_DIR_OPEN,MEDIA_RESULT_OK);
+    complete_scan();
+    CHECK(s_m2_directory_open && s_m2_catalog_count==3);
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && response[1]==1);
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"alpha.ntp",9));
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"BETA.NTP",8));
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_M2_EOF);
+    CHECK(seek_catalog(1)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"alpha.ntp",9));
+    path_cmd("MODS",MEDIA_CMD_M2_OPEN,MEDIA_RESULT_OK);
+    complete_scan();
+    CHECK(s_m2_directory_open && s_m2_catalog_count==4);
+    CHECK(command(MEDIA_CMD_M2_CLOSE)==MEDIA_RESULT_OK);
+    puts("PASS A2 NTP catalog: directory-first, NTP-only sort and seek, MOD filter restored");
     puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
 #endif
     printf("PASS M2 MCU mailbox: 506-file sorted catalog with 1KiB and 256B blocks, J startup, cancellation\n");
