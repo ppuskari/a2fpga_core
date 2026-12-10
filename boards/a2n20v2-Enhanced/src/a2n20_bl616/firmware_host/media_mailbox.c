@@ -830,6 +830,13 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
 {
 #ifdef A2_NTP_DIRECT
     if(cmd==MEDIA_CMD_NTP_DIAG_CAPS)return s_m2_hw?0x5au:MEDIA_RESULT_M2_OLD_FPGA;
+    if(cmd==MEDIA_CMD_NTP_DIAG_HW){
+        const uint32_t a=s_info.expected_len;
+        osd_log("NTP R2 HOST HW FLAGS=%02X WANTSEQ=%02X ACK=%02X GLU=%02X",
+                (unsigned)(a&255u),(unsigned)((a>>8)&255u),
+                (unsigned)((a>>16)&255u),(unsigned)(a>>24));
+        return MEDIA_RESULT_OK;
+    }
     if(cmd==MEDIA_CMD_NTP_DIAG_HOST){
         uint32_t a=s_info.expected_len;
         osd_log("NTP R2 HOST STAGE=%02X INST=%02X CMD=%02X RC=%02X",
@@ -882,6 +889,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         int rc=ntp_direct_step();
         if(rc<0){
             osd_log("NTP DIRECT E=%u",(unsigned)ntp_direct_error());
+            smm_log_fault();
             return MEDIA_RESULT_SMM_VERIFY;
         }
         if(rc){
@@ -1216,7 +1224,7 @@ static bool mb_service_once(void)
         const uint8_t result=(cmd==MEDIA_CMD_BEGIN_TEST)?
                               MEDIA_RESULT_OK:mb_handle_cmd(cmd);
 #ifdef A2_NTP_DIRECT
-        if(cmd>=MEDIA_CMD_SMM_CAPS && cmd<=MEDIA_CMD_NTP_DIAG_HOST){
+        if(cmd>=MEDIA_CMD_SMM_CAPS && cmd<=MEDIA_CMD_NTP_DIAG_HW){
             s_diag_commands++;
             if(result>=0xe0u){
                 s_diag_errors++;
