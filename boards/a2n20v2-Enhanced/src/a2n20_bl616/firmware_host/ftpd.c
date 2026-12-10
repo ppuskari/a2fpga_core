@@ -32,6 +32,7 @@
 #include "osd_console.h"
 #include "heap_diag.h"
 #include "ftpd.h"
+#include "media_mailbox.h"
 #include "lwip_alloc_guard.h"
 
 #define FTP_PORT     21
@@ -463,6 +464,26 @@ static void session(ftps_t *fs)
             s_phase="FTP: CONTROL COMMAND";
             osd_log("FTP: CMD %.16s",line);
             char path[CWD_MAX];
+            /* Hold only an atomic admission reservation, never an NTP/SPI
+             * mutex over socket I/O. In isolation mode a pending FTP FS
+             * command makes NTP START return BUSY; once NTP owns admission
+             * new filesystem commands get a temporary FTP error. */
+            const bool data_cmd=!strcmp(line,"LIST") || !strcmp(line,"NLST") ||
+                                !strcmp(line,"RETR") || !strcmp(line,"STOR");
+            const bool fs_cmd=data_cmd || !strcmp(line,"CWD") ||
+                !strcmp(line,"SIZE") || !strcmp(line,"DELE") ||
+                !strcmp(line,"MKD") || !strcmp(line,"XMKD") ||
+                !strcmp(line,"RMD") || !strcmp(line,"XRMD") ||
+                !strcmp(line,"RNTO");
+            if(fs_cmd && !media_mailbox_ftp_enter()){
+                if(data_cmd)pasv_close(fs);
+                osd_log("FTP R4 DEFER %.16s",line);
+                reply(fs,"450 NTP load in progress; retry shortly.");
+                continue;
+            }
+            /* The single-iteration block routes the existing early
+             * continues through reservation release. QUIT never owns it. */
+            do {
             if (!strcmp(line, "USER")) {
                 reply(fs, "230 Logged in.");
             } else if (!strcmp(line, "PASS")) {
@@ -598,6 +619,8 @@ static void session(ftps_t *fs)
             } else {
                 reply(fs, "502 Not implemented.");
             }
+            } while(0);
+            if(fs_cmd)media_mailbox_ftp_leave();
         } else if (len < (int)sizeof(line) - 1) {
             line[len++] = c;
         } else overflow=true;
