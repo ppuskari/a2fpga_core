@@ -16,4 +16,6 @@ int ntp_direct_step(void);
 bool ntp_direct_cancel(void);
 bool ntp_direct_active(void);
 uint8_t ntp_direct_error(void);
+/* Diagnostic only: re-read same-size original SD file at an offset. */
+bool ntp_direct_reference(uint32_t offset,uint8_t *dst,uint16_t len);
 #endif
