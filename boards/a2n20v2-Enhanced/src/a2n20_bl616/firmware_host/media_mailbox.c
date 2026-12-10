@@ -36,7 +36,7 @@ static uint32_t s_wave_pos,s_wave_end,s_wave_handle,s_wave_crc,s_phase_ms;
 static uint32_t s_wave_bytes,s_wave_ranges;
 static bool s_wave_active,s_wave_nonzero;
 static uint32_t s_copy_pos,s_copy_end,s_copy_handle,s_copy_crc;
-static uint32_t s_copy_bytes,s_copy_ranges,s_copy_ms;
+static uint32_t s_copy_bytes,s_copy_ranges,s_copy_ms,s_copy_retries;
 static uint16_t s_copy_dest;
 static bool s_copy_active;
 static uint32_t s_read_bytes,s_read_ms;
@@ -748,10 +748,38 @@ static uint8_t copy_step(void){
         const uint32_t dst=0x040000u+s_copy_dest;
         fpga_spi_xfer_write(FPGA_SPACE_SDRAM,dst,b,n);
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,dst,got,n);
-        if(memcmp(b,got,n) || !copy_native_mode()){
-            osd_log("NTP COPY FAIL SRC=%06lX DST=%06lX",
-                    (unsigned long)s_copy_pos,(unsigned long)dst);
+        /* Same bounded read-only recovery as smm_ntp_push. Never rewrite
+         * a suspect destination; distinguish transient readback from a
+         * persistent mismatch. Mode guards remain fail-closed. */
+        if(!copy_native_mode()){
+            osd_log("NTP COPY MODE LOST DST=%06lX",(unsigned long)dst);
             s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        if(memcmp(b,got,n)){
+            unsigned i=0;while(i<n && b[i]==got[i])i++;
+            osd_log("NTP COPY RETRY SRC=%06lX DST=%06lX EXP=%02X GOT=%02X",
+                    (unsigned long)(s_copy_pos+i),(unsigned long)(dst+i),
+                    (unsigned)b[i],(unsigned)got[i]);
+            for(unsigned attempt=0;attempt<2 && memcmp(b,got,n);attempt++){
+                if(!copy_native_mode()){
+                    s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+                }
+                s_copy_retries++;
+                fpga_spi_xfer_read(FPGA_SPACE_SDRAM,dst,got,n);
+            }
+            if(memcmp(b,got,n)){
+                i=0;while(i<n && b[i]==got[i])i++;
+                osd_log("NTP COPY FAIL SRC=%06lX DST=%06lX EXP=%02X GOT=%02X",
+                        (unsigned long)(s_copy_pos+i),(unsigned long)(dst+i),
+                        (unsigned)b[i],(unsigned)got[i]);
+                s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+            }
+            /* Confirm recovered bytes with another independent frame. */
+            fpga_spi_xfer_read(FPGA_SPACE_SDRAM,dst,got,n);
+            if(memcmp(b,got,n) || !copy_native_mode()){
+                osd_log("NTP COPY UNSTABLE DST=%06lX",(unsigned long)dst);
+                s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
+            }
         }
         s_copy_pos+=n;s_copy_dest=(uint16_t)(s_copy_dest+n);
         s_copy_bytes+=n;budget-=n;
@@ -806,7 +834,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         }
         if(rc){
             s_phase_ms=smm_now_ms();s_wave_bytes=s_wave_ranges=0;
-            s_read_bytes=s_read_ms=s_copy_bytes=s_copy_ranges=s_copy_ms=0;
+            s_read_bytes=s_read_ms=s_copy_bytes=s_copy_ranges=s_copy_ms=s_copy_retries=0;
             const smm_stage_info_t done=smm_ntp_info();
             osd_log("NTP DIRECT PASS %lu CRC=%08lX MS=%lu",(unsigned long)done.received,(unsigned long)done.crc,(unsigned long)(smm_now_ms()-s_direct_start_ms));
         }
@@ -924,6 +952,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
                 (unsigned long)s_read_bytes,(unsigned long)s_read_ms,
                 (unsigned long)s_copy_bytes,(unsigned long)s_copy_ms,
                 (unsigned long)s_copy_ranges);
+        if(s_copy_ranges)osd_log("NTP COPY RETRIES=%lu",(unsigned long)s_copy_retries);
         s_read_bytes=s_read_ms=0;
         s_phase_ms=now;return MEDIA_RESULT_OK;
     }
