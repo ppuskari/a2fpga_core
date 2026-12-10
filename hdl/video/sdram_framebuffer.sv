@@ -461,6 +461,9 @@ module sdram_framebuffer #(
                               (next_line_w < fb_height_r) &&
                               (next_line_w != last_fetched_line_r) &&
                               px_empty;
+    // Keep the line address absolute, even if a late fetch missed one or
+    // more display lines. The previous incremental base assumed no skips.
+    wire [20:0] next_line_base_w = 21'(next_line_w) * 21'(packed_width_r);
     wire fetch_start_pulse_w = fetch_start_line0_w || fetch_start_next_w;
     wire fetch_done_pulse_w = (fetch_state_r == FETCH_WAIT) &&
                               fb_read_port.ready &&
@@ -575,7 +578,9 @@ module sdram_framebuffer #(
             FETCH_IDLE: begin
                 // Check every cycle — no cy_changed gate needed.
                 // last_fetched_line_r prevents redundant fetches.
-                if (cy_approaching_active_w && last_fetched_line_r != 9'd0) begin
+                // Use exactly the same predicates as the unpacker reset.
+                // Never switch banks or reset pixel X while old words drain.
+                if (fetch_start_line0_w) begin
                     // Approaching active area — prefetch line 0
                     last_fetched_line_r <= 9'd0;
                     fetch_bank_r <= 1'b0;
@@ -584,18 +589,15 @@ module sdram_framebuffer #(
                     fetch_line_base_r <= 21'd0;
                     fetch_addr_r <= 21'd0;
                     fetch_state_r <= FETCH_READ;
-                end else if (display_in_active_w &&
-                             next_line_w < fb_height_r &&
-                             next_line_w != last_fetched_line_r) begin
-                    // Displaying line N — prefetch line N+1
-                    // Use incremental addition instead of multiplication
-                    // (packed_width_r only changes at vsync so this is always correct)
+                end else if (fetch_start_next_w) begin
+                    // Displaying line N — prefetch line N+1.
+                    // Rebase to the actual target even after a skipped line.
                     last_fetched_line_r <= next_line_w;
                     fetch_bank_r <= next_line_w[0];
                     fetch_word_r <= 11'd0;
                     fetch_beats_left_r <= 4'd0;
-                    fetch_line_base_r <= fetch_line_base_r + {10'd0, packed_width_r};
-                    fetch_addr_r <= fetch_line_base_r + {10'd0, packed_width_r};
+                    fetch_line_base_r <= next_line_base_w;
+                    fetch_addr_r <= next_line_base_w;
                     fetch_state_r <= FETCH_READ;
                 end
             end
