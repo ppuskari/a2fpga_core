@@ -44,6 +44,9 @@
 
 /* Initialize SPI0 hardware and GPIO0 as manual CS# */
 void fpga_spi_init(void);
+/* Diagnostic rate, requested SDK frequency (not measured SCLK). */
+uint32_t fpga_spi_clock_hz(void);
+bool fpga_spi_set_clock_hz(uint32_t hz);
 
 /* Register read (reg 0x00-0x7E). Returns data byte. */
 uint8_t fpga_spi_reg_read(uint8_t reg);
