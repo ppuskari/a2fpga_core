@@ -32,6 +32,9 @@
 #include "ntp_direct.h"
 static bool s_direct_bad;
 static uint32_t s_direct_last_ms,s_direct_start_ms;
+static uint32_t s_wave_pos,s_wave_end,s_wave_handle,s_wave_crc,s_phase_ms;
+static uint32_t s_wave_bytes,s_wave_ranges;
+static bool s_wave_active,s_wave_nonzero;
 #endif
 #include "bflb_mtimer.h"
 static uint16_t s_ntp_overflow_start;
@@ -633,9 +636,71 @@ static void mb_drain(uint16_t remaining)
     }
 }
 
+#ifdef A2_NTP_DIRECT
+/* These predicates exactly mirror the original 6502 sample validator:
+ * nonideal resident samples need eight trailing zero stop bytes;
+ * ideal resident samples and type9 prefixes through loop end must be
+ * zero-free. Type8 requires no content predicate. Header/extent checks
+ * remain with the native player. Do not mutate or pin the staged region. */
+static uint32_t wave_u24(const uint8_t *p){
+    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16);
+}
+static uint8_t wave_begin(void){
+    bool armed=s_m2_armed && !s_m2_req_overflow && s_m2_req_len==7u;
+    s_m2_armed=false;
+    const smm_stage_info_t st=smm_ntp_info();
+    if(!s_m2_hw || st.state!=SMM_STAGE_READY || !st.scan_verified)
+        return MEDIA_RESULT_SMM_BUSY;
+#ifdef A2_SMM_STREAM
+    if(smm_stream_bound())return MEDIA_RESULT_SMM_BUSY;
+#endif
+    if(!armed || s_m2_req[6]>1u)return MEDIA_RESULT_M2_BAD_PATH;
+    uint32_t pos=wave_u24(s_m2_req),len=wave_u24(s_m2_req+3);
+    if(!len || pos>=st.region.size || len>st.region.size-pos ||
+       (!s_m2_req[6] && len<8u))return MEDIA_RESULT_LENGTH;
+    s_wave_nonzero=s_m2_req[6]!=0u;
+    s_wave_pos=s_wave_nonzero?pos:pos+len-8u;
+    s_wave_end=pos+len;s_wave_handle=st.region.handle;s_wave_crc=st.crc;
+    s_wave_active=true;s_wave_ranges++;
+    return MEDIA_RESULT_OK;
+}
+static uint8_t wave_step(void){
+    const smm_stage_info_t st=smm_ntp_info();
+    if(!s_wave_active)return MEDIA_RESULT_NO_BEGIN;
+    if(st.state!=SMM_STAGE_READY || !st.scan_verified ||
+       st.region.handle!=s_wave_handle || st.crc!=s_wave_crc){
+        s_wave_active=false;return MEDIA_RESULT_SMM_VERIFY;
+    }
+    uint8_t b[SMM_NTP_READ_MAX];
+    /* 4KiB maximum per command. Use the established bytewise read path,
+     * not an unverified fast burst mode. Each read yields the SPI mutex. */
+    for(unsigned budget=4096u;budget && s_wave_pos<s_wave_end;){
+        uint32_t left=s_wave_end-s_wave_pos;
+        uint16_t n=left<sizeof b?(uint16_t)left:(uint16_t)sizeof b;
+        if(n>budget)n=(uint16_t)budget;
+        if(smm_ntp_read(s_wave_pos,b,n)!=n){
+            s_wave_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        for(unsigned i=0;i<n;i++)if((b[i]!=0u)!=s_wave_nonzero){
+            osd_log("NTP WAVE FAIL OFF=%06lX MODE=%u",
+                    (unsigned long)(s_wave_pos+i),(unsigned)s_wave_nonzero);
+            s_wave_active=false;return MEDIA_RESULT_SMM_VERIFY;
+        }
+        s_wave_pos+=n;s_wave_bytes+=n;budget-=n;
+    }
+    if(s_wave_pos<s_wave_end)return MEDIA_RESULT_OK;
+    s_wave_active=false;return MEDIA_RESULT_SMM_DONE;
+}
+#endif
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
 #ifdef A2_NTP_DIRECT
+    if(cmd==MEDIA_CMD_NTP_WAVE_CAPS)return s_m2_hw?0x58u:MEDIA_RESULT_M2_OLD_FPGA;
+    if(s_wave_active){
+        if(cmd==MEDIA_CMD_NTP_WAVE_STEP)return wave_step();
+        if(cmd==MEDIA_CMD_SMM_ABORT)s_wave_active=false;
+        else return MEDIA_RESULT_SMM_BUSY;
+    }
     if(cmd==MEDIA_CMD_NTP_DIRECT_CAPS)return s_m2_hw?0x56u:MEDIA_RESULT_M2_OLD_FPGA;
     if(cmd==MEDIA_CMD_NTP_DIRECT_START){
         if(!s_m2_hw || s_test_active || s_m2_scan_active ||
@@ -665,6 +730,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             return MEDIA_RESULT_SMM_VERIFY;
         }
         if(rc){
+            s_phase_ms=smm_now_ms();s_wave_bytes=s_wave_ranges=0;
             const smm_stage_info_t done=smm_ntp_info();
             osd_log("NTP DIRECT PASS %lu CRC=%08lX MS=%lu",(unsigned long)done.received,(unsigned long)done.crc,(unsigned long)(smm_now_ms()-s_direct_start_ms));
         }
@@ -768,6 +834,16 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
 #ifdef A2_NTP_DIRECT
+    case MEDIA_CMD_NTP_WAVE_BEGIN:return wave_begin();
+    case MEDIA_CMD_NTP_WAVE_STEP:return MEDIA_RESULT_NO_BEGIN;
+    case MEDIA_CMD_NTP_PHASE: {
+        if(st.state!=SMM_STAGE_READY || !st.scan_verified)return MEDIA_RESULT_SMM_BUSY;
+        const uint32_t now=smm_now_ms();
+        osd_log("NTP PHASE %lu MS=%lu WAVE BYTES=%lu RANGES=%lu",
+                (unsigned long)s_info.expected_len,(unsigned long)(now-s_phase_ms),
+                (unsigned long)s_wave_bytes,(unsigned long)s_wave_ranges);
+        s_phase_ms=now;return MEDIA_RESULT_OK;
+    }
     case MEDIA_CMD_NTP_DIRECT_READ: {
         if(!s_m2_hw || st.state!=SMM_STAGE_READY || !st.scan_verified)
             return MEDIA_RESULT_SMM_BUSY;
@@ -1026,6 +1102,7 @@ void media_mailbox_task(void *arg)
     for(;;){
         const bool online=mb_service_once();
 #ifdef A2_NTP_DIRECT
+        if(!online)s_wave_active=false;
         if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
             if(ntp_direct_cancel())osd_log("NTP DIRECT CANCELLED");
         }
