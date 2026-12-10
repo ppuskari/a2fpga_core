@@ -76,6 +76,9 @@
 #define MEDIA_CMD_NTP_WAVE_BEGIN  0x43u /* ARM + offset24,length24,mode (0=tail8,1=no zero) */
 #define MEDIA_CMD_NTP_WAVE_STEP   0x44u /* bounded check, 54=done */
 #define MEDIA_CMD_NTP_PHASE       0x45u /* args=1 score ready,2 samples valid,3 upload done */
+#define MEDIA_CMD_NTP_COPY_CAPS   0x46u /* result 59: opt-in native bank0 copy */
+#define MEDIA_CMD_NTP_COPY_BEGIN  0x47u /* ARM + src24,len16,dest16 (bank0 byte offset) */
+#define MEDIA_CMD_NTP_COPY_STEP   0x48u /* bounded verified copy, 54=done */
 #define MEDIA_CMD_NTP_DIRECT_READ 0x3Fu /* args=file offset, reply len <=128 then bytes */
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
