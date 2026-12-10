@@ -280,24 +280,68 @@ bool smm_stream_unbind(void){
     if(!smm_ntp_release(stream_handle))return false;
     stream_handle=0;return true;
 }
+/* FPGA drained is a live idle indication, not a sticky grant. Video and
+ * other SDRAM clients can make it deassert between separate SPI commands.
+ * Keep hardware's write guard; retry rejected bytes and ARM with readback.
+ * No sample data is rewritten, and no region is released without drain. */
+static uint8_t bind_error,bind_status;
+uint8_t smm_stream_bind_error(void){return bind_error;}
+uint8_t smm_stream_bind_status(void){return bind_status;}
+static uint8_t stream_status(void){
+    uint8_t status=0xff;
+    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+10,&status,1);
+    bind_status=status;
+    return status;
+}
+static bool stream_write_checked(unsigned off,uint8_t value){
+    for(unsigned i=0;i<64;i++){
+        uint8_t got=0xff;
+        fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+off,&value,1);
+        fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+off,&got,1);
+        if(got==value)return true;
+    }
+    return false;
+}
+static bool stream_bind_fail(uint8_t error,bool cleanup){
+    bind_error=error;
+    (void)stream_status();
+    if(cleanup)(void)smm_stream_unbind();
+    return false;
+}
 bool smm_stream_bind(uint32_t expected_crc){
-    if(stream_handle||stage.state!=SMM_STAGE_READY||!stage.scan_verified||
-       stage.crc!=expected_crc||!stream_capability())return false;
+    bind_error=0;bind_status=0xff;
+    if(stream_handle){bind_error=1;return false;}
+    if(stage.state!=SMM_STAGE_READY){bind_error=2;return false;}
+    if(!stage.scan_verified){bind_error=3;return false;}
+    if(stage.crc!=expected_crc){bind_error=4;return false;}
+    if(!stream_capability()){bind_error=5;return false;}
     smm_region_t r;
-    if(!smm_ntp_acquire(&r))return false;
+    if(!smm_ntp_acquire(&r)){bind_error=6;return false;}
     stream_handle=r.handle;
-    if(!stream_stop_hw())return false;
+    if(!stream_stop_hw())return stream_bind_fail(7,false);
     uint8_t cfg[6],got[6];
     for(unsigned i=0;i<3;i++){
         cfg[i]=(uint8_t)(r.base>>(8*i));cfg[i+3]=(uint8_t)(r.size>>(8*i));
     }
-    for(unsigned i=0;i<6;i++)fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+4+i,cfg+i,1);
+    for(unsigned i=0;i<6;i++)
+        if(!stream_write_checked(4+i,cfg[i]))
+            return stream_bind_fail((uint8_t)(0x14+i),true);
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+4,got,6);
-    if(memcmp(cfg,got,6)){(void)smm_stream_unbind();return false;}
-    uint8_t cmd=0xa5,status;
-    fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+10,&cmd,1);
-    fpga_spi_xfer_read(FPGA_SPACE_LOCAL,STREAM_AP+10,&status,1);
-    if((status&5u)!=5u || status&0xf8u){(void)smm_stream_unbind();return false;}
-    return true;
+    if(memcmp(cfg,got,6))return stream_bind_fail(0x1a,true);
+    uint8_t cmd=0xa5;
+    for(unsigned i=0;i<64;i++){
+        uint8_t status=stream_status();
+        if((status&5u)==5u && !(status&0xf8u))return true;
+        if(status&0xf9u)return stream_bind_fail(0x1b,true);
+        /* Only request ARM when the verified descriptor is valid and the
+         * hardware reports drained. A busy transition can still reject it. */
+        if((status&6u)==6u)
+            fpga_spi_xfer_write(FPGA_SPACE_LOCAL,STREAM_AP+10,&cmd,1);
+    }
+    {
+        uint8_t status=stream_status();
+        if((status&5u)==5u && !(status&0xf8u))return true;
+    }
+    return stream_bind_fail(0x1b,true);
 }
 #endif
