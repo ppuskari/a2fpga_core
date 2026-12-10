@@ -34,6 +34,7 @@ static bool direct_open,direct_short,direct_bad_magic;
 static unsigned direct_pos;
 static uint8_t fake_doc_ram[65536], fake_req_mode=3, fake_active_mode=3;
 static bool corrupt_doc_read;
+static unsigned transient_src_reads;
 static unsigned transient_doc_reads,doc_write_frames;
 uint8_t fpga_spi_reg_read(uint8_t reg){
     return reg==0x6fu?(0xa0u|fake_req_mode):reg==0x6bu?(0xd0u|fake_active_mode):0;
@@ -89,7 +90,7 @@ int disk_fs_request(fs_req_t *r)
     switch(r->op) {
 #ifdef A2_NTP_DIRECT
     case FSOP_NTP_OPEN:
-        if(direct_open||strcmp(r->path,"NTP/TEST.NTP")||fake_usb)return -1;
+        if(direct_open||(strcmp(r->path,"NTP/TEST.NTP") && strcmp(r->path,"NTP/TEST#D50008"))||fake_usb)return -1;
         direct_open=true;direct_pos=0;r->size=sizeof direct_song;return 0;
     case FSOP_NTP_READ:
         CHECK(direct_open && r->len<=1024u && direct_pos+r->len<=sizeof direct_song);
@@ -136,6 +137,8 @@ int disk_fs_request(fs_req_t *r)
 #ifdef A2_NTP_DIRECT
         case 5:snprintf(r->name,sizeof r->name,"BETA.NTP");r->attr=0;break;
         case 6:snprintf(r->name,sizeof r->name,"alpha.ntp");r->attr=0;break;
+        case 7:snprintf(r->name,sizeof r->name,"RIAD");r->attr=0;break;
+        case 8:snprintf(r->name,sizeof r->name,"TEST#D50008");r->attr=0;break;
 #endif
         default:break;
         }
@@ -184,7 +187,11 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *dst,uint16_t len)
         return;
     }
 #endif
-    if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(dst,fake_sdram+addr-SMM_BASE,len);return;}
+    if(space==FPGA_SPACE_SDRAM){CHECK(addr>=SMM_BASE && addr<=SMM_END && len<=SMM_END-addr);memcpy(dst,fake_sdram+addr-SMM_BASE,len);
+#ifdef A2_NTP_DIRECT
+        if(transient_src_reads){dst[0]^=1;transient_src_reads--;}
+#endif
+        return;}
 #endif
     CHECK(space==7);
     memset(dst,0,len);
@@ -648,6 +655,13 @@ int main(void)
     CHECK(command(MEDIA_CMD_NTP_PHASE)==MEDIA_RESULT_OK);
     puts("PASS A3 waveform predicates: bounded 24-bit ranges, zero-free, tail8, corrupt byte rejection");
     CHECK(command(MEDIA_CMD_NTP_COPY_CAPS)==0x59);
+    CHECK(command(MEDIA_CMD_NTP_DIAG_CAPS)==0x5a);
+    CHECK(copy_request(0,32,0)==0);
+    transient_src_reads=1;
+    const unsigned no_write=doc_write_frames;
+    CHECK(command(MEDIA_CMD_NTP_COPY_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    CHECK(doc_write_frames==no_write);
+    CHECK(command(MEDIA_CMD_NTP_DIAG_HOST)==0);
     CHECK(copy_request(0,0,0)==MEDIA_RESULT_LENGTH);
     CHECK(copy_request(70000,2,0)==MEDIA_RESULT_LENGTH);
     CHECK(copy_request(0,257,0xff00)==MEDIA_RESULT_LENGTH);
@@ -720,18 +734,26 @@ int main(void)
     CHECK(command(MEDIA_CMD_NTP_DIR_CAPS)==0x57);
     path_cmd("MODS",MEDIA_CMD_NTP_DIR_OPEN,MEDIA_RESULT_OK);
     complete_scan();
-    CHECK(s_m2_directory_open && s_m2_catalog_count==3);
+    CHECK(s_m2_directory_open && s_m2_catalog_count==9);
     CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && response[1]==1);
-    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"alpha.ntp",9));
-    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"BETA.NTP",8));
+    CHECK(seek_catalog(7)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"RIAD",4));
+    CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"TEST#D50008",11));
     CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_M2_EOF);
-    CHECK(seek_catalog(1)==MEDIA_RESULT_OK);
+    CHECK(seek_catalog(2)==MEDIA_RESULT_OK);
     CHECK(command(MEDIA_CMD_M2_NEXT)==MEDIA_RESULT_OK && !memcmp(response+2,"alpha.ntp",9));
     path_cmd("MODS",MEDIA_CMD_M2_OPEN,MEDIA_RESULT_OK);
     complete_scan();
     CHECK(s_m2_directory_open && s_m2_catalog_count==4);
     CHECK(command(MEDIA_CMD_M2_CLOSE)==MEDIA_RESULT_OK);
-    puts("PASS A2 NTP catalog: directory-first, NTP-only sort and seek, MOD filter restored");
+    puts("PASS R2 NTP catalog: all extensions, extensionless names, directory-first sort and seek, MOD filter restored");
+    fake_transfer_size=1;
+    path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    steps=0;
+    do{rc=command(MEDIA_CMD_NTP_DIRECT_STEP);CHECK(++steps<100);}while(rc==MEDIA_RESULT_OK);
+    CHECK(rc==MEDIA_RESULT_SMM_DONE && smm_ntp_info().scan_verified);
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    puts("PASS R2 CiderPress suffix direct loading, source mismatch prevents writes");
     puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
 #endif
     printf("PASS M2 MCU mailbox: 506-file sorted catalog with 1KiB and 256B blocks, J startup, cancellation\n");
