@@ -1403,6 +1403,7 @@ static void fs_service(void)
 #endif
     switch (r->op) {
 #ifdef A2_NTP_DIRECT
+    case FSOP_NTP_DIAG_READ_AT:
     case FSOP_NTP_OPEN:
         if(g_ntp_fil_open || g_ftp_write_open || g_trace_fil_open ||
            disk_remount_pending() || disk_backend_is_usb()){
@@ -1417,7 +1418,21 @@ static void fs_service(void)
         snprintf(full,sizeof(full),"0:/%s",r->path);
         fr=f_open(&g_ntp_fil,full,FA_READ);
         g_ntp_fil_open=(fr==FR_OK);
-        if(fr==FR_OK)r->size=(uint32_t)f_size(&g_ntp_fil);
+        if(fr==FR_OK && r->op==FSOP_NTP_DIAG_READ_AT){
+            /* Single broker operation, no persistent additional FIL and no
+             * FTP/MOD handle alias. Never change the staged SDRAM. */
+            if(!r->buf || !r->len || r->len>32u ||
+               f_size(&g_ntp_fil)!=r->size || r->offset>=r->size ||
+               r->len>r->size-r->offset)fr=FR_INVALID_PARAMETER;
+            else{
+                fr=f_lseek(&g_ntp_fil,(FSIZE_t)r->offset);
+                if(fr==FR_OK)fr=f_read(&g_ntp_fil,r->buf,r->len,&n);
+                if(fr==FR_OK)r->out=n;
+            }
+            FRESULT close_fr=f_close(&g_ntp_fil);
+            if(close_fr==FR_OK)g_ntp_fil_open=false;
+            else fr=close_fr;
+        }else if(fr==FR_OK)r->size=(uint32_t)f_size(&g_ntp_fil);
         break;
     case FSOP_NTP_READ:
         fr=g_ntp_fil_open && !disk_remount_pending() && r->len<=1024u ?
