@@ -594,6 +594,7 @@ int main(void)
     fake_transfer_size=3;
     path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_M2_FS);
     CHECK(!direct_open && smm_ntp_info().state==SMM_STAGE_IDLE);
+    stress_mode=0;
     CHECK(command(MEDIA_CMD_NTP_DIR_CAPS)==0x57);
     path_cmd("MODS",MEDIA_CMD_NTP_DIR_OPEN,MEDIA_RESULT_OK);
     complete_scan();
