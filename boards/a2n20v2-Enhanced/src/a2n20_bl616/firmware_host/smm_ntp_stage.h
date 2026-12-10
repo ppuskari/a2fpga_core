@@ -23,6 +23,8 @@ uint16_t smm_ntp_read(uint32_t offset,uint8_t *data,uint16_t capacity);
 #ifdef A2_SMM_STREAM
 bool smm_stream_boot_guard(void);
 bool smm_stream_bind(uint32_t expected_crc);
+uint8_t smm_stream_bind_error(void);
+uint8_t smm_stream_bind_status(void);
 bool smm_stream_unbind(void);
 bool smm_stream_bound(void);
 #endif
