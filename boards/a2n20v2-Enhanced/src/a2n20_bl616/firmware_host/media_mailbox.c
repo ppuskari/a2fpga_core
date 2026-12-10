@@ -640,7 +640,11 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
 #ifdef A2_SMM_STREAM
     case MEDIA_CMD_SMM_STREAM_CAPS:return s_m2_hw?0x55u:MEDIA_RESULT_M2_OLD_FPGA;
     case MEDIA_CMD_SMM_BIND:
-        if(!smm_stream_bind(s_info.expected_len))return MEDIA_RESULT_SMM_VERIFY;
+        if(!smm_stream_bind(s_info.expected_len)){
+            osd_log("SMM BIND E=%02X HW=%02X",(unsigned)smm_stream_bind_error(),(unsigned)smm_stream_bind_status());
+            osd_log("SMM CRC %08lX EXP %08lX",(unsigned long)st.crc,(unsigned long)s_info.expected_len);
+            return MEDIA_RESULT_SMM_VERIFY;
+        }
         osd_log("SMM DOC LEASE BASE=%06lX SIZE=%lu",(unsigned long)st.region.base,(unsigned long)st.region.size);
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_SMM_UNBIND:
