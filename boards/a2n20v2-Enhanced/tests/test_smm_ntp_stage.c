@@ -7,7 +7,8 @@ static uint8_t ram[SMM_CAPACITY];
 static bool corrupt;
 #ifdef A2_SMM_STREAM
 static uint8_t lease_regs[11]={'N','T','S','1',0,0,0,0,0,0,2};
-static bool hold_drain;
+static bool hold_drain,hold_config;
+static unsigned drop_once[11];
 #endif
 #ifdef A2_SMM_BURST
 static bool corrupt_fast_write,corrupt_fast_read;
@@ -19,9 +20,20 @@ void fpga_spi_xfer_write(uint8_t space,uint32_t addr,const uint8_t *data,uint16_
         assert(addr>=0x800500u&&addr+len<=0x80050bu);
         unsigned off=addr-0x800500u;
         if(off==10){
-            if(*data==0x5a)lease_regs[10]=hold_drain?0:2;
-            if(*data==0xa5)lease_regs[10]=5;
-        }else memcpy(lease_regs+off,data,len);
+            if(*data==0x5a)lease_regs[10]=(lease_regs[10]&4u)|(hold_drain?0:2);
+            if(*data==0xa5){
+                if(drop_once[off]){drop_once[off]--;return;}
+                if((lease_regs[10]&7)==6)lease_regs[10]=5;
+            }
+        }else if(off>=4 && off<=9){
+            if(hold_config)return;
+            if(drop_once[off]){drop_once[off]--;return;}
+            if((lease_regs[10]&3)==2)memcpy(lease_regs+off,data,len);
+            uint32_t base=(uint32_t)lease_regs[4]|((uint32_t)lease_regs[5]<<8)|((uint32_t)lease_regs[6]<<16);
+            uint32_t size=(uint32_t)lease_regs[7]|((uint32_t)lease_regs[8]<<8)|((uint32_t)lease_regs[9]<<16);
+            if(base>=SMM_BASE && !(base&511u) && size && base+size<=SMM_END)lease_regs[10]|=4;
+            else lease_regs[10]&=(uint8_t)~4u;
+        }
         return;
     }
 #endif
@@ -115,7 +127,14 @@ int main(void){
     int rc;do{rc=smm_ntp_scan_step();}while(!rc);
     assert(rc==1&&smm_ntp_info().scan_verified);
     assert(!smm_stream_bind(st.crc^1u));
+    assert(smm_stream_bind_error()==4);
+    hold_config=true;
+    assert(!smm_stream_bind(st.crc)&&!smm_stream_bound());
+    assert(smm_stream_bind_error()>=0x14&&smm_stream_bind_error()<=0x19);
+    hold_config=false;
+    for(unsigned i=4;i<=10;i++)drop_once[i]=1;
     assert(smm_stream_bind(st.crc)&&smm_stream_bound());
+    assert(smm_stream_bind_error()==0&&smm_stream_bind_status()==5);
     assert(!smm_ntp_abort());
     assert(((uint32_t)lease_regs[4]|((uint32_t)lease_regs[5]<<8)|((uint32_t)lease_regs[6]<<16))==st.region.base);
     hold_drain=true;assert(!smm_stream_unbind()&&!smm_ntp_abort());
