@@ -64,6 +64,12 @@
 #define MEDIA_CMD_SMM_STREAM_CAPS 0x39u /* result 55: lease capable */
 #define MEDIA_CMD_SMM_BIND 0x3Au /* args = verified whole-file CRC */
 #define MEDIA_CMD_SMM_UNBIND 0x3Bu /* stop gate, drain, release pin */
+/* Direct source protocol: CAPS=56; M2 ARM then path NUL FIFO, START args
+ * provider ID (1=SD), STEP until DONE=54. QUERY exposes size/CRC; existing
+ * SMM_READ/BIND/UNBIND/ABORT use same verified allocation. */
+#define MEDIA_CMD_NTP_DIRECT_CAPS 0x3Cu
+#define MEDIA_CMD_NTP_DIRECT_START 0x3Du
+#define MEDIA_CMD_NTP_DIRECT_STEP 0x3Eu
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
 #define MEDIA_RESULT_SMM_NOMEM  0xF1u
