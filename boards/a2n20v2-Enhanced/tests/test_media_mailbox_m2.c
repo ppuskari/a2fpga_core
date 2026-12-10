@@ -766,6 +766,34 @@ int main(void)
     CHECK(rc==MEDIA_RESULT_SMM_DONE && smm_ntp_info().scan_verified);
     CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
     puts("PASS R2 CiderPress suffix direct loading, source mismatch prevents writes");
+    /* Normal mode allows the original concurrency. Isolation uses one
+     * atomic admission state so neither side can win a check/start race. */
+    CHECK(media_mailbox_ftp_enter());
+    CHECK(r4_ntp_enter());
+    CHECK(media_mailbox_toggle_ftp_guard()==-1);
+    r4_ntp_leave();media_mailbox_ftp_leave();
+    CHECK(media_mailbox_toggle_ftp_guard()==1);
+    CHECK(media_mailbox_ftp_enter());
+    fake_transfer_size=1;
+    path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_SMM_BUSY);
+    media_mailbox_ftp_leave();
+    path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    CHECK(!media_mailbox_ftp_enter());
+    steps=0;
+    do{rc=command(MEDIA_CMD_NTP_DIRECT_STEP);CHECK(++steps<100);}while(rc==MEDIA_RESULT_OK);
+    CHECK(rc==MEDIA_RESULT_SMM_DONE);
+    CHECK(!media_mailbox_ftp_enter());
+    fake_transfer_size=3;
+    CHECK(command(MEDIA_CMD_NTP_PHASE)==MEDIA_RESULT_OK);
+    CHECK(media_mailbox_ftp_enter());media_mailbox_ftp_leave();
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    fake_transfer_size=1;
+    path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    CHECK(!media_mailbox_ftp_enter());
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    CHECK(media_mailbox_ftp_enter());media_mailbox_ftp_leave();
+    CHECK(media_mailbox_toggle_ftp_guard()==0);
+    puts("PASS R4 FTP/NTP admission, normal overlap, busy, phase-3 release and abort");
     puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
 #endif
     fake_mod_status=MOD_PCM_IDLE;
