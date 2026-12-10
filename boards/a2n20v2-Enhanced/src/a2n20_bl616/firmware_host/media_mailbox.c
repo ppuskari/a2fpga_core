@@ -210,12 +210,15 @@ static int m2_catalog_cmp(const void *a,const void *b)
     if(x->is_dir!=y->is_dir)return x->is_dir ? -1:1;
     return m2_name_icmp(m2_entry_name(x),m2_entry_name(y));
 }
+static bool s_m2_ntp_catalog, s_m2_ntp_restart;
 static bool m2_visible(const char *name,uint8_t attr)
 {
     const size_t n=strlen(name);
     if(n==0u || n>M2_ENTRY_MAX || name[0]=='.' ||
        strchr(name,'/') || strchr(name,'\\'))return false;
     if(attr&AM_DIR_BIT)return true;
+    if(s_m2_ntp_catalog)
+        return n>=4u && m2_name_icmp(name+n-4u,".ntp")==0;
     return mod_filename_matches(name);
 }
 /* The BL616->FPGA SD tunnel currently needs ~9s just to enumerate 39
@@ -243,6 +246,7 @@ static unsigned s_m2_scan_raw, s_m2_scan_filtered, s_m2_scan_long;
 static void m2_scan_start(const char *path)
 {
     m2_catalog_clear();
+    s_m2_ntp_catalog=s_m2_ntp_restart;
     snprintf(s_m2_scan_path,sizeof(s_m2_scan_path),"%s",path);
     s_m2_scan_raw=s_m2_scan_filtered=s_m2_scan_long=0u;
     s_m2_scan_failed=false;
@@ -270,7 +274,7 @@ static void m2_scan_abort(bool reopen,const char *path)
     if(reopen)m2_scan_start(s_m2_restart_path);
 }
 
-static uint8_t m2_dir_open(void)
+static uint8_t m2_dir_open(bool ntp)
 {
     const char *path=m2_path();
     s_m2_armed=false;
@@ -278,6 +282,8 @@ static uint8_t m2_dir_open(void)
         osd_log("M2 FAT DIR: invalid Apple path");
         return MEDIA_RESULT_M2_BAD_PATH;
     }
+    if(ntp && disk_backend_is_usb())return MEDIA_RESULT_M2_FS;
+    s_m2_ntp_restart=ntp;
     m2_scan_abort(true,path);
     return MEDIA_RESULT_OK;
 }
@@ -319,7 +325,7 @@ static void m2_scan_consume_entry(void)
     }
     const size_t len=strlen(s_m2_fs_job.name);
     if(strlen(s_m2_scan_path)+len+
-       (s_m2_scan_path[0]?2u:1u)>127u) {
+       (s_m2_scan_path[0]?2u:1u)>(s_m2_ntp_catalog?65u:127u)) {
         s_m2_scan_long++;
         return;
     }
@@ -812,7 +818,13 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         s_m2_armed=true;
         return MEDIA_RESULT_OK;
     case MEDIA_CMD_M2_OPEN:
-        return s_m2_hw ? m2_dir_open():MEDIA_RESULT_M2_OLD_FPGA;
+        return s_m2_hw ? m2_dir_open(false):MEDIA_RESULT_M2_OLD_FPGA;
+#ifdef A2_NTP_DIRECT
+    case MEDIA_CMD_NTP_DIR_CAPS:
+        return s_m2_hw ? 0x57u:MEDIA_RESULT_M2_OLD_FPGA;
+    case MEDIA_CMD_NTP_DIR_OPEN:
+        return s_m2_hw ? m2_dir_open(true):MEDIA_RESULT_M2_OLD_FPGA;
+#endif
     case MEDIA_CMD_M2_NEXT:
         return s_m2_hw ? m2_dir_next():MEDIA_RESULT_M2_OLD_FPGA;
     case MEDIA_CMD_M2_CLOSE:
