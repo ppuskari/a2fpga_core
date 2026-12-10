@@ -1,0 +1,14 @@
+name: Framebuffer line drain regression
+on:
+  push:
+    branches: ['petar/m8-smm-stream-a1']
+  workflow_dispatch:
+jobs:
+  framebuffer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y verilator
+      - run: |
+          verilator --binary --timing -Wno-fatal --top-module tb_framebuffer_r5a --Mdir /tmp/r5a-obj hdl/memory/mem_port_if.sv hdl/video/sdram_framebuffer.sv boards/a2n20v2-Enhanced/tests/tb_framebuffer_r5a.sv
+          /tmp/r5a-obj/Vtb_framebuffer_r5a
