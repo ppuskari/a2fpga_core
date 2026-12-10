@@ -72,6 +72,10 @@
 #define MEDIA_CMD_NTP_DIRECT_STEP 0x3Eu
 #define MEDIA_CMD_NTP_DIR_OPEN    0x40u /* M2 ARM + relative path, SD only */
 #define MEDIA_CMD_NTP_DIR_CAPS    0x41u /* result 57 */
+#define MEDIA_CMD_NTP_WAVE_CAPS   0x42u /* result 58 */
+#define MEDIA_CMD_NTP_WAVE_BEGIN  0x43u /* ARM + offset24,length24,mode (0=tail8,1=no zero) */
+#define MEDIA_CMD_NTP_WAVE_STEP   0x44u /* bounded check, 54=done */
+#define MEDIA_CMD_NTP_PHASE       0x45u /* args=1 score ready,2 samples valid,3 upload done */
 #define MEDIA_CMD_NTP_DIRECT_READ 0x3Fu /* args=file offset, reply len <=128 then bytes */
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
