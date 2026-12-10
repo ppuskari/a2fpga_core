@@ -632,7 +632,8 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
 #ifdef A2_NTP_DIRECT
     if(cmd==MEDIA_CMD_NTP_DIRECT_CAPS)return s_m2_hw?0x56u:MEDIA_RESULT_M2_OLD_FPGA;
     if(cmd==MEDIA_CMD_NTP_DIRECT_START){
-        if(!s_m2_hw || s_test_active || ntp_direct_active() ||
+        if(!s_m2_hw || s_test_active || s_m2_scan_active ||
+           s_m2_fs_stage!=M2_FS_NONE || ntp_direct_active() ||
            smm_ntp_info().state!=SMM_STAGE_IDLE)return MEDIA_RESULT_SMM_BUSY;
         const char *p=m2_path();
         s_m2_armed=false;
