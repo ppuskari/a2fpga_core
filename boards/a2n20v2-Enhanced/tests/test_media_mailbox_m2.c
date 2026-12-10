@@ -275,6 +275,17 @@ static void complete_scan(void)
     }
 }
 /* Send the same raw 16-bit absolute index as the Apple 6502 page-seek. */
+#ifdef A2_NTP_DIRECT
+static uint8_t wave_request(uint32_t off,uint32_t len,uint8_t mode)
+{
+    CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_OK);
+    uint8_t req[7]={(uint8_t)off,(uint8_t)(off>>8),(uint8_t)(off>>16),
+                    (uint8_t)len,(uint8_t)(len>>8),(uint8_t)(len>>16),mode};
+    for(unsigned i=0;i<sizeof req;i++)
+        upload[(upload_head+upload_count++)%256u]=req[i];
+    return command(MEDIA_CMD_NTP_WAVE_BEGIN);
+}
+#endif
 static uint8_t seek_catalog(unsigned offset)
 {
     CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_OK);
@@ -573,13 +584,48 @@ int main(void)
     smm_stage_info_t info=smm_ntp_info();
     CHECK(info.received==sizeof direct_song && info.scan_verified);
     CHECK(!memcmp(fake_sdram+info.region.base-SMM_BASE,direct_song,sizeof direct_song));
+    CHECK(command(MEDIA_CMD_NTP_WAVE_CAPS)==0x58u);
+    CHECK(wave_request(0,0,1)==MEDIA_RESULT_LENGTH);
+    CHECK(wave_request(sizeof direct_song-7,8,0)==MEDIA_RESULT_LENGTH);
+    CHECK(wave_request(20,7,0)==MEDIA_RESULT_LENGTH);
+    CHECK(wave_request(0,9,2)==MEDIA_RESULT_M2_BAD_PATH);
+    CHECK(wave_request(0,9,1)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_DONE);
+    /* Known bytes from source; deliberately use the same snapshot and
+     * re-check after changing only the fixture bytes to inject a failure. */
+    uint8_t *snap=fake_sdram+info.region.base-SMM_BASE;
+    CHECK(wave_request(0,9,0)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    /* Model a zero-free span crossing 64KiB and two bounded work slices. */
+    memset(snap+62000,0x7f,8001);
+    CHECK(wave_request(62000,8001,1)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_M2_ARM)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_DONE);
+    snap[66000]=0;
+    CHECK(wave_request(62000,8001,1)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    memset(snap+69993,0,8);
+    const uint32_t before_wave=s_wave_bytes;
+    CHECK(wave_request(1000,69001,0)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_DONE);
+    CHECK(s_wave_bytes-before_wave==8);
+    snap[70000]=1;
+    CHECK(wave_request(1000,69001,0)==MEDIA_RESULT_OK);
+    CHECK(command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_SMM_VERIFY);
+    memcpy(snap,direct_song,sizeof direct_song);
+    fake_transfer_size=1;
+    CHECK(command(MEDIA_CMD_NTP_PHASE)==MEDIA_RESULT_OK);
+    puts("PASS A3 waveform predicates: bounded 24-bit ranges, zero-free, tail8, corrupt byte rejection");
     fake_transfer_size=65531;
     CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_OK);
     CHECK(response_count==129 && response[0]==128 && !memcmp(response+1,direct_song+65531,128));
     fake_transfer_size=sizeof direct_song-7;
     CHECK(command(MEDIA_CMD_NTP_DIRECT_READ)==MEDIA_RESULT_OK);
     CHECK(response_count==8 && response[0]==7 && !memcmp(response+1,direct_song+sizeof direct_song-7,7));
+    CHECK(wave_request(0,9,1)==MEDIA_RESULT_OK);
     CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    CHECK(!s_wave_active && command(MEDIA_CMD_NTP_WAVE_STEP)==MEDIA_RESULT_NO_BEGIN);
     fake_transfer_size=1;path_cmd("NTP/TEST.NTP",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
     CHECK(command(MEDIA_CMD_NTP_DIRECT_STEP)==MEDIA_RESULT_OK);
     CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK && !direct_open);
