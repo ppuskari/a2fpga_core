@@ -798,6 +798,47 @@ static uint8_t copy_begin(void){
             (unsigned long)s_copy_ranges,(unsigned long)src,(unsigned long)len,(unsigned long)dst);
     return MEDIA_RESULT_OK;
 }
+/* A4R5: forensic reads only. Reuse the two copy buffers; no allocation
+ * or recovery write. IDX is relative to the original <=32-byte frame.
+ * Probe the suspect byte before SD traffic can change the timing state. */
+static void r5_source_probe(uint32_t off,uint16_t n,unsigned idx,
+                            uint8_t *a,uint8_t *b,uint32_t base)
+{
+    const uint8_t va=a[idx],vb=b[idx];
+    unsigned ca=0,cb=0,other=0,shorts=0,mask=0;
+    uint8_t v=0;
+    for(unsigned j=0;j<32u;j++){
+        if(smm_ntp_read(off+idx,&v,1u)!=1u){shorts++;continue;}
+        mask|=(unsigned)(v^va);
+        if(v==va)ca++;else if(v==vb)cb++;else other++;
+    }
+    osd_log("NTP R5 SINGLE A=%u B=%u OTHER=%u SHORT=%u",ca,cb,other,shorts);
+    osd_log("NTP R5 SINGLE XOR_A=%02X PHYS=%06lX",mask,(unsigned long)(base+off+idx));
+    /* Reopen and read the full original frame twice. File size and region
+     * handle must still match; identical size is not proof of identity. */
+    if(!ntp_direct_reference(off,a,n) || !ntp_direct_reference(off,b,n)){
+        osd_log("NTP R5 SD UNAVAILABLE");return;
+    }
+    if(memcmp(a,b,n)){
+        osd_log("NTP R5 SD UNSTABLE A=%02X B=%02X",(unsigned)a[idx],(unsigned)b[idx]);return;
+    }
+    osd_log("NTP R5 SD OFF=%06lX BYTE=%02X MATCH=%c",
+            (unsigned long)(off+idx),(unsigned)a[idx],
+            a[idx]==va?'A':a[idx]==vb?'B':'?');
+    unsigned bad=0,xorbits=0;
+    if(smm_ntp_read(off,b,n)==n){
+        for(unsigned j=0;j<n;j++)if(a[j]!=b[j]){bad++;xorbits|=a[j]^b[j];}
+        osd_log("NTP R5 BYTEWISE BAD=%u XOR=%02X VAL=%02X",bad,xorbits,(unsigned)b[idx]);
+    }else osd_log("NTP R5 BYTEWISE SHORT");
+#ifdef A2_SMM_BURST
+    bad=xorbits=0;
+    fpga_spi_smm_burst_read(base+off,b,n);
+    for(unsigned j=0;j<n;j++)if(a[j]!=b[j]){bad++;xorbits|=a[j]^b[j];}
+    osd_log("NTP R5 BURST BAD=%u XOR=%02X VAL=%02X",bad,xorbits,(unsigned)b[idx]);
+#else
+    osd_log("NTP R5 BURST DISABLED");
+#endif
+}
 static uint8_t copy_step(void){
     const smm_stage_info_t st=smm_ntp_info();
     if(!s_copy_active){osd_log("NTP R2 COPY STEP INACTIVE");return MEDIA_RESULT_NO_BEGIN;}
@@ -834,6 +875,7 @@ static uint8_t copy_step(void){
                     (unsigned long)fpga_spi_clock_hz(),i,(unsigned)(b[i]^got[i]),
                     (unsigned)fresh,(unsigned)nr);
             osd_log("NTP R4 ADMISSION=%02X",(unsigned)__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE));
+            r5_source_probe(s_copy_pos,n,i,b,got,st.region.base);
             /* Diagnostic only: neither repeated reads nor majority vote
              * establish the true value. Continue to abort before write. */
             s_copy_active=false;return MEDIA_RESULT_SMM_VERIFY;
