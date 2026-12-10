@@ -111,6 +111,7 @@ typedef enum {
     FSOP_TRACE_OPEN, FSOP_TRACE_WRITE, FSOP_TRACE_CLOSE,
     FSOP_FTP_READ_TIMED, FSOP_FTP_WRITE_TIMED,
     FSOP_NTP_OPEN, FSOP_NTP_READ, FSOP_NTP_CLOSE,
+    FSOP_NTP_DIAG_READ_AT, /* path, size=expected file size, offset, len<=32 */
 } fs_op_t;
 
 typedef struct {
@@ -125,6 +126,7 @@ typedef struct {
     uint16_t    fdate, ftime; /* FatFS packed date/time     */
     char        name[128];    /* LIST_NEXT entry name       */
     uint32_t    service_us;  /* timed FTP data operations only */
+    uint32_t    offset;      /* NTP diagnostic read-at */
 } fs_req_t;
 
 int  disk_fs_request(fs_req_t *r);          /* returns FRESULT */
