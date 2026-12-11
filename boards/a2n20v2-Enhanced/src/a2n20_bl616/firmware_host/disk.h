@@ -132,6 +132,8 @@ typedef struct {
 } fs_req_t;
 
 int  disk_fs_request(fs_req_t *r);          /* returns FRESULT */
+/* Shallow MEDIA service loop only; drain bounded deferred broker telemetry. */
+void disk_fs_diag_poll(void);
 
 /* Nonblocking FS broker for the Apple M2 FAT catalog builder. Submit returns
  * false when the single broker slot is busy; poll returns false until the
