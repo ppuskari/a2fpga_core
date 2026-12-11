@@ -30,6 +30,7 @@
 #include "smm_ntp_stage.h"
 #ifdef A2_NTP_DIRECT
 #include "ntp_direct.h"
+#include "ntp_source.h"
 static bool s_direct_bad,s_r6_cancel_pending;
 static uint32_t s_direct_last_ms,s_direct_start_ms,s_r6_cancel_ms;
 static uint32_t s_wave_pos,s_wave_end,s_wave_handle,s_wave_crc,s_phase_ms;
@@ -1540,6 +1541,7 @@ void media_mailbox_task(void *arg)
             s_wave_active=false;s_copy_active=false;
         }
         r6_cancel_poll(online);
+        ntp_source_diag_poll();
 #endif
 #ifdef A2_NTP_DIRECT
         /* Never release the load reservation while provider cancellation
