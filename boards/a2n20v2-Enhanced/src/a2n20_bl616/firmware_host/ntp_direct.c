@@ -68,7 +68,7 @@ int ntp_direct_step(void){
         uint16_t n=left<sizeof data?(uint16_t)left:(uint16_t)sizeof data;
         uint16_t got=0;
         if(!src->read(data,n,&got)||got!=n)return fail(NTP_DIRECT_ERR_READ);
-        if(!pos && (memcmp(data,"nfc!",4)||data[4]>2||data[5]!=4))
+        if(!pos && (memcmp(data,"nfc!",4)||data[4]>2||(data[5]!=4 && data[5]!=8)))
             return fail(NTP_DIRECT_ERR_FORMAT);
         crc=source_crc(crc,data,n);
         if(!smm_ntp_push(data,n))return fail(NTP_DIRECT_ERR_WRITE);
