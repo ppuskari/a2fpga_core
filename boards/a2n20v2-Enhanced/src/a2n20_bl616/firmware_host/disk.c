@@ -1359,13 +1359,46 @@ static void fs_publish(fs_req_t *r,uint32_t start)
     g_fs_req=r;
     __atomic_store_n(&g_fs_state,FS_PEND,__ATOMIC_RELEASE);
 }
+/* No printf or OSD mutex in the deep blocking broker path. A one-record
+ * nonblocking mailbox is shared by producers; count lost reports explicitly.
+ * State 0=empty, 1=private producer/consumer, 2=published. */
+enum { FS_DIAG_SLOW=1,FS_DIAG_CLAIM,FS_DIAG_QUEUE,FS_DIAG_RUN };
+typedef struct {
+    uint32_t kind,op,claim,queue,run;
+    int rc;
+} fs_diag_t;
+static fs_diag_t g_fs_diag;
+static uint32_t g_fs_diag_state,g_fs_diag_dropped;
+static void fs_diag_record(const fs_req_t *r,int rc,unsigned kind,uint32_t run)
+{
+    uint32_t expected=0;
+    if(!__atomic_compare_exchange_n(&g_fs_diag_state,&expected,1u,false,
+                                   __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+        __atomic_fetch_add(&g_fs_diag_dropped,1u,__ATOMIC_RELAXED);
+        return;
+    }
+    g_fs_diag=(fs_diag_t){kind,r->op,r->claim_us,
+                         kind==FS_DIAG_RUN?0u:r->queue_us,run,rc};
+    __atomic_store_n(&g_fs_diag_state,2u,__ATOMIC_RELEASE);
+}
 static void fs_slow(const fs_req_t *r,int rc)
 {
-    if(fs_foreground(r->op) &&
-       (r->claim_us>100000u || r->queue_us>100000u || r->service_us>100000u))
-        osd_log("FS R6 SLOW OP=%u RC=%d CLAIM=%lu QUEUE=%lu RUN=%lu US",
-                (unsigned)r->op,rc,(unsigned long)r->claim_us,
-                (unsigned long)r->queue_us,(unsigned long)r->service_us);
+    /* Include background FTP operations; R6 only logged foreground. */
+    if(r->claim_us>100000u || r->queue_us>100000u || r->service_us>100000u)
+        fs_diag_record(r,rc,FS_DIAG_SLOW,r->service_us);
+}
+void disk_fs_diag_poll(void)
+{
+    uint32_t expected=2u;
+    if(!__atomic_compare_exchange_n(&g_fs_diag_state,&expected,1u,false,
+                                   __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
+    fs_diag_t d=g_fs_diag;
+    __atomic_store_n(&g_fs_diag_state,0u,__ATOMIC_RELEASE);
+    osd_log("FS R6A EVENT=%u OP=%u RC=%d",(unsigned)d.kind,(unsigned)d.op,d.rc);
+    osd_log("FS R6A US CLAIM=%lu QUEUE=%lu RUN=%lu",
+            (unsigned long)d.claim,(unsigned long)d.queue,(unsigned long)d.run);
+    uint32_t dropped=__atomic_exchange_n(&g_fs_diag_dropped,0u,__ATOMIC_ACQ_REL);
+    if(dropped)osd_log("FS R6A DIAG DROPPED=%lu",(unsigned long)dropped);
 }
 int disk_fs_request(fs_req_t *r)
 {
@@ -1380,8 +1413,7 @@ int disk_fs_request(fs_req_t *r)
         if(ntp && (uint32_t)(fs_now()-start)>=250000u){
             __atomic_fetch_sub(waiters,1u,__ATOMIC_ACQ_REL);
             r->claim_us=fs_now()-start;r->queue_us=r->service_us=r->out=0;
-            osd_log("FS R6 CLAIM TIMEOUT OP=%u US=%lu",(unsigned)r->op,
-                    (unsigned long)r->claim_us);
+            fs_diag_record(r,-1,FS_DIAG_CLAIM,0u);
             return -1;
         }
         usb_osal_msleep(1);
@@ -1400,14 +1432,13 @@ int disk_fs_request(fs_req_t *r)
                 r->queue_us=elapsed;
                 g_fs_req=NULL;
                 __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
-                osd_log("FS R6 QUEUE TIMEOUT OP=%u US=%lu",(unsigned)r->op,
-                        (unsigned long)elapsed);
+                fs_diag_record(r,-1,FS_DIAG_QUEUE,0u);
                 return -1;
             }
             if(!warned && expected==FS_RUN){
                 warned=true;
-                osd_log("FS R6 RUN SLOW OP=%u US=%lu",(unsigned)r->op,
-                        (unsigned long)elapsed);
+                /* Do not read disk-task-owned fields during FS_RUN. */
+                fs_diag_record(r,0,FS_DIAG_RUN,elapsed);
             }
         }
         usb_osal_msleep(1);
