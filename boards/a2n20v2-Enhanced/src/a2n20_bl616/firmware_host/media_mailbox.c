@@ -78,47 +78,82 @@ static media_mailbox_info_t s_info;
 static volatile uint32_t s_probe_requested;
 static volatile uint32_t s_selftest_requested;
 static volatile uint32_t s_spi_requested;
-/* Single atomic word prevents the check-then-start race between the FTP
- * worker and mailbox task. No heap, wait, SPI mutex or network lock. */
+/* R6: short read-only FTP claims and a leased NTP reservation.
+ * Mutation transactions retain their original exclusive lifetime. */
 #define R4_ISOLATE 1u
 #define R4_NTP     2u
 #define R4_FTP     4u
+#define R6_PENDING 8u
+#define R6_FTP_READ 16u
+#define R6_HANDOFF_MS 5000u
 static uint32_t s_r4_admission;
-bool media_mailbox_ftp_enter(void)
+#ifdef A2_NTP_DIRECT
+static uint32_t s_r6_pending_ms; /* media task owns timestamp */
+#endif
+static bool r6_ftp_enter(bool readonly)
 {
     uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
     do {
-        if((old&R4_FTP) || (old&(R4_ISOLATE|R4_NTP))==(R4_ISOLATE|R4_NTP))
+        if((old&R4_FTP) || ((old&R4_ISOLATE) && (old&(R4_NTP|R6_PENDING))))
             return false;
-    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R4_FTP,
-                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,
+                    old|R4_FTP|(readonly?R6_FTP_READ:0u),
+                    false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
     return true;
 }
+bool media_mailbox_ftp_enter(void){return r6_ftp_enter(false);}
+bool media_mailbox_ftp_enter_readonly(void){return r6_ftp_enter(true);}
 void media_mailbox_ftp_leave(void)
 {
-    __atomic_fetch_and(&s_r4_admission,~R4_FTP,__ATOMIC_ACQ_REL);
+    __atomic_fetch_and(&s_r4_admission,~(R4_FTP|R6_FTP_READ),__ATOMIC_ACQ_REL);
 }
 int media_mailbox_toggle_ftp_guard(void)
 {
     uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
     do {
         if(old&R4_NTP)return -1;
-    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old^R4_ISOLATE,
-                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,
+                (old^R4_ISOLATE)&~R6_PENDING,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
     return (old&R4_ISOLATE)?0:1;
 }
 #ifdef A2_NTP_DIRECT
-static bool r4_ntp_enter(void)
+static void r6_expire_pending(bool online)
 {
     uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
-    do {
-        if((old&R4_NTP) || (old&(R4_ISOLATE|R4_FTP))==(R4_ISOLATE|R4_FTP))
-            return false;
-    } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R4_NTP,
-                                         false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
-    osd_log("NTP R4 FTP GUARD=%u FTP ACTIVE=%u",(unsigned)!!(old&R4_ISOLATE),
-            (unsigned)!!(old&R4_FTP));
-    return true;
+    if((old&R6_PENDING) && (!online ||
+       (uint32_t)(smm_now_ms()-s_r6_pending_ms)>=R6_HANDOFF_MS)){
+        __atomic_fetch_and(&s_r4_admission,~R6_PENDING,__ATOMIC_ACQ_REL);
+        osd_log("NTP R6 HANDOFF EXPIRED");
+    }
+}
+static bool r4_ntp_enter(void)
+{
+    /* Guard ON: stop new FTP claims before waiting for the current read
+     * unit. Never wait on a write transaction or network socket. A busy
+     * response reserves the next opportunity for a retry, not a file. */
+    unsigned waits=0;
+    for(;;){
+        uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+        if(old&R4_NTP)return false;
+        if((old&(R4_ISOLATE|R4_FTP))==(R4_ISOLATE|R4_FTP)){
+            if(!(old&R6_PENDING)){
+                s_r6_pending_ms=smm_now_ms();
+                if(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R6_PENDING,
+                       false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))continue;
+                osd_log("NTP R6 HANDOFF PENDING");
+            }
+            if(!(old&R6_FTP_READ) || waits++>=15u)return false;
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if(__atomic_compare_exchange_n(&s_r4_admission,&old,
+                 (old&~R6_PENDING)|R4_NTP,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+            osd_log("NTP R4 FTP GUARD=%u FTP ACTIVE=%u",
+                    (unsigned)!!(old&R4_ISOLATE),(unsigned)!!(old&R4_FTP));
+            if(old&R6_PENDING)osd_log("NTP R6 HANDOFF GRANTED WAIT=%u",waits);
+            return true;
+        }
+    }
 }
 static void r4_ntp_leave(void)
 {
@@ -978,7 +1013,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             return MEDIA_RESULT_SMM_BUSY;
         }
         if(!ntp_direct_begin(s_info.expected_len,p)){
-            r4_ntp_leave();
+            if(!ntp_direct_active())r4_ntp_leave();
             osd_log("NTP DIRECT OPEN E=%u",(unsigned)ntp_direct_error());
             return MEDIA_RESULT_M2_FS;
         }
@@ -1456,8 +1491,11 @@ void media_mailbox_task(void *arg)
         }
 #endif
 #ifdef A2_NTP_DIRECT
-        if(!online || (!ntp_direct_active() && smm_ntp_info().state==SMM_STAGE_IDLE))
+        /* Never release the load reservation while provider cancellation
+         * is still outstanding. A pending admission is separately leased. */
+        if(!ntp_direct_active() && (!online || smm_ntp_info().state==SMM_STAGE_IDLE))
             r4_ntp_leave();
+        r6_expire_pending(online);
 #endif
         /* Acknowledge new Apple commands promptly; perform only a bounded
          * amount of SD directory work between SPI7 service passes. */
