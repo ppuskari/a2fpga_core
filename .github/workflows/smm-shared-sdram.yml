@@ -1,7 +1,7 @@
 name: Shared SDRAM manager and relocated MOD stores
 on:
   push:
-    branches: ['petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6']
+    branches: ['petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a']
   workflow_dispatch:
 jobs:
   host-regressions:
