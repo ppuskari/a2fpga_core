@@ -13,4 +13,6 @@ typedef struct {
     bool (*close)(void);
 } ntp_source_ops_t;
 const ntp_source_ops_t *ntp_source_find(unsigned id);
+/* MEDIA loop, after returning from command handler. */
+void ntp_source_diag_poll(void);
 #endif
