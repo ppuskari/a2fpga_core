@@ -92,6 +92,7 @@ bool mod_audio_jukebox_start_from_file(const char *path) {
     juke_calls++;snprintf(last_juke,sizeof last_juke,"%s",path);return true;
 }
 bool disk_backend_is_usb(void) {return fake_usb;}
+void disk_fs_diag_poll(void) {}
 int disk_fs_request(fs_req_t *r)
 {
     r->out=0;
