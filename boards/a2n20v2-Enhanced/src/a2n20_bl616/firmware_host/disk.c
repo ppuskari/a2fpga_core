@@ -1366,10 +1366,12 @@ enum { FS_DIAG_SLOW=1,FS_DIAG_CLAIM,FS_DIAG_QUEUE,FS_DIAG_RUN };
 typedef struct {
     uint32_t kind,op,claim,queue,run;
     int rc;
+    disk_io_diag_t io;
 } fs_diag_t;
 static fs_diag_t g_fs_diag;
 static uint32_t g_fs_diag_state,g_fs_diag_dropped;
-static void fs_diag_record(const fs_req_t *r,int rc,unsigned kind,uint32_t run)
+static void fs_diag_record(const fs_req_t *r,int rc,unsigned kind,uint32_t run,
+                           const disk_io_diag_t *io)
 {
     uint32_t expected=0;
     if(!__atomic_compare_exchange_n(&g_fs_diag_state,&expected,1u,false,
@@ -1377,15 +1379,17 @@ static void fs_diag_record(const fs_req_t *r,int rc,unsigned kind,uint32_t run)
         __atomic_fetch_add(&g_fs_diag_dropped,1u,__ATOMIC_RELAXED);
         return;
     }
-    g_fs_diag=(fs_diag_t){kind,r->op,r->claim_us,
-                         kind==FS_DIAG_RUN?0u:r->queue_us,run,rc};
+    g_fs_diag=(fs_diag_t){.kind=kind,.op=r->op,.claim=r->claim_us,
+                         .queue=kind==FS_DIAG_RUN?0u:r->queue_us,.run=run,.rc=rc};
+    if(io)g_fs_diag.io=*io;
     __atomic_store_n(&g_fs_diag_state,2u,__ATOMIC_RELEASE);
 }
 static void fs_slow(const fs_req_t *r,int rc)
 {
     /* Include background FTP operations; R6 only logged foreground. */
-    if(r->claim_us>100000u || r->queue_us>100000u || r->service_us>100000u)
-        fs_diag_record(r,rc,FS_DIAG_SLOW,r->service_us);
+    if(r->service_us<=100000u &&
+       (r->claim_us>100000u || r->queue_us>100000u))
+        fs_diag_record(r,rc,FS_DIAG_SLOW,r->service_us,NULL);
 }
 void disk_fs_diag_poll(void)
 {
@@ -1397,6 +1401,12 @@ void disk_fs_diag_poll(void)
     osd_log("FS R6A EVENT=%u OP=%u RC=%d",(unsigned)d.kind,(unsigned)d.op,d.rc);
     osd_log("FS R6A US CLAIM=%lu QUEUE=%lu RUN=%lu",
             (unsigned long)d.claim,(unsigned long)d.queue,(unsigned long)d.run);
+    if(d.io.calls)
+        osd_log("FS R6A SD N=%lu SEC=%lu E=%lu",(unsigned long)d.io.calls,
+                (unsigned long)d.io.sectors,(unsigned long)d.io.errors);
+    if(d.io.calls)
+        osd_log("FS R6A SD US TOTAL=%lu MAX=%lu",(unsigned long)d.io.us,
+                (unsigned long)d.io.max_us);
     uint32_t dropped=__atomic_exchange_n(&g_fs_diag_dropped,0u,__ATOMIC_ACQ_REL);
     if(dropped)osd_log("FS R6A DIAG DROPPED=%lu",(unsigned long)dropped);
 }
@@ -1413,7 +1423,7 @@ int disk_fs_request(fs_req_t *r)
         if(ntp && (uint32_t)(fs_now()-start)>=250000u){
             __atomic_fetch_sub(waiters,1u,__ATOMIC_ACQ_REL);
             r->claim_us=fs_now()-start;r->queue_us=r->service_us=r->out=0;
-            fs_diag_record(r,-1,FS_DIAG_CLAIM,0u);
+            fs_diag_record(r,-1,FS_DIAG_CLAIM,0u,NULL);
             return -1;
         }
         usb_osal_msleep(1);
@@ -1432,13 +1442,13 @@ int disk_fs_request(fs_req_t *r)
                 r->queue_us=elapsed;
                 g_fs_req=NULL;
                 __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
-                fs_diag_record(r,-1,FS_DIAG_QUEUE,0u);
+                fs_diag_record(r,-1,FS_DIAG_QUEUE,0u,NULL);
                 return -1;
             }
             if(!warned && expected==FS_RUN){
                 warned=true;
                 /* Do not read disk-task-owned fields during FS_RUN. */
-                fs_diag_record(r,0,FS_DIAG_RUN,elapsed);
+                fs_diag_record(r,0,FS_DIAG_RUN,elapsed,NULL);
             }
         }
         usb_osal_msleep(1);
@@ -1498,6 +1508,7 @@ static void fs_service(void)
         __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);return;}
     const uint32_t run_start=fs_now();
     r->queue_us=run_start-g_fs_post_us;
+    disk_io_diag_begin();
     char full[SETTINGS_NAME_LEN + 4];
     FRESULT fr = FR_OK;
     UINT n = 0;
@@ -1818,6 +1829,10 @@ static void fs_service(void)
     }
 
     r->service_us=fs_now()-run_start;
+    if(r->service_us>100000u){
+        const disk_io_diag_t io=disk_io_diag_snapshot();
+        fs_diag_record(r,fr,FS_DIAG_SLOW,r->service_us,&io);
+    }
     g_fs_fr = fr;
     __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);
 }
