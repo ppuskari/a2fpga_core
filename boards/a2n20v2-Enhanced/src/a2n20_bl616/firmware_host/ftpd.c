@@ -245,22 +245,49 @@ static int data_accept(ftps_t *fs)
 static const char *k_mon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
+/* Read-only operations reserve one broker request. No reservation during
+ * accept, send, receive, or the gap between directory entries. In strict
+ * isolation an already-open cursor may pause; never report a truncated
+ * directory listing as successful. */
+#define FTP_R6_BUSY (-2)
+static int ftp_read_fs(fs_req_t *r)
+{
+    uint64_t start=bflb_mtimer_get_time_us();
+    while(!media_mailbox_ftp_enter_readonly()){
+        if(bflb_mtimer_get_time_us()-start>=30000000ull){
+            osd_log("FTP R6 PAUSE TIMEOUT OP=%u",(unsigned)r->op);
+            return FTP_R6_BUSY;
+        }
+        usb_osal_msleep(10);
+    }
+    uint64_t wait=bflb_mtimer_get_time_us()-start;
+    int rc=disk_fs_request(r);
+    media_mailbox_ftp_leave();
+    if(wait>=50000ull)osd_log("FTP R6 PAUSE OP=%u MS=%lu",(unsigned)r->op,
+                             (unsigned long)(wait/1000ull));
+    return rc;
+}
 static bool send_list(int dfd, const char *path, bool names_only)
 {
     usb_osal_mutex_take(s_fslock);
     fs_req_t r = { .op = FSOP_LIST_OPEN, .path = path };
-    int fr=disk_fs_request(&r);
+    int fr=ftp_read_fs(&r);
     if(fr!=0) {
         usb_osal_mutex_give(s_fslock);
         osd_log("FTP: LIST OPEN FR=%d",fr);
         return false;
     }
     bool ok=true;
+    uint64_t claim=r.claim_us,queue=r.queue_us,run=r.service_us;
+    uint32_t entries=0,max_run=r.service_us;
     for (;;) {
         fs_req_t e = { .op = FSOP_LIST_NEXT };
-        fr=disk_fs_request(&e);
+        fr=ftp_read_fs(&e);
+        claim+=e.claim_us;queue+=e.queue_us;run+=e.service_us;
+        if(e.service_us>max_run)max_run=e.service_us;
         if(fr!=0) { ok=false; osd_log("FTP: LIST NEXT FR=%d",fr); break; }
         if(!e.name[0]) break;
+        entries++;
         char line[256];
         int n;
         if (names_only) {
@@ -284,6 +311,10 @@ static bool send_list(int dfd, const char *path, bool names_only)
     fs_req_t c = { .op = FSOP_LIST_CLOSE };
     if(disk_fs_request(&c)!=0) ok=false;
     usb_osal_mutex_give(s_fslock);
+    osd_log("FTP R6 LIST N=%lu CLAIM=%lu QUEUE=%lu RUN=%lu MS MAX=%lu US",
+            (unsigned long)entries,(unsigned long)(claim/1000ull),
+            (unsigned long)(queue/1000ull),(unsigned long)(run/1000ull),
+            (unsigned long)max_run);
     osd_log("FTP: LIST %s",ok?"OK":"FAILED");
     return ok;
 }
@@ -305,7 +336,7 @@ static uint64_t perf_now(void)
 static int perf_fs(ftp_perf_t *p,fs_req_t *r)
 {
     uint64_t start=perf_now();
-    int rc=disk_fs_request(r);
+    int rc=r->op==FSOP_FTP_READ_TIMED?ftp_read_fs(r):disk_fs_request(r);
     p->fs_us+=perf_now()-start;
     p->fat_us+=r->service_us;
     return rc;
@@ -329,7 +360,7 @@ static void do_retr(ftps_t *fs, const char *path)
 {
     usb_osal_mutex_take(s_fslock);
     fs_req_t o = { .op = FSOP_OPEN_R, .path = path };
-    if (disk_fs_request(&o) != 0) {
+    if (ftp_read_fs(&o) != 0) {
         usb_osal_mutex_give(s_fslock);
         reply(fs, "550 Not found.");
         return;
@@ -385,11 +416,18 @@ static void do_stor(ftps_t *fs, const char *path)
     reply(fs,"150 Opening data connection.");
     int dfd=data_accept(fs);
     if(dfd<0) { reply(fs,"425 No data connection."); return; }
+    /* A write transaction must protect the NTP snapshot until close,
+     * but do not reserve admission while waiting for the data socket. */
+    if(!media_mailbox_ftp_enter()){
+        lwip_close(dfd);reply(fs,"450 NTP load pending; retry shortly.");
+        osd_log("FTP R6 DEFER STOR");return;
+    }
     usb_osal_mutex_take(s_fslock);
     fs_req_t o={.op=FSOP_OPEN_W,.path=path};
     if(disk_path_mounted(path) || disk_fs_request(&o)!=0) {
         usb_osal_mutex_give(s_fslock);
         lwip_close(dfd);
+        media_mailbox_ftp_leave();
         reply(fs,"550 Cannot create file.");
         return;
     }
@@ -419,6 +457,7 @@ static void do_stor(ftps_t *fs, const char *path)
     usb_osal_mutex_give(s_fslock);
     lwip_close(dfd);
     perf.close_us=perf_now()-close_start;
+    media_mailbox_ftp_leave();
     reply(fs, ok ? "226 Transfer complete." : "426 Transfer aborted.");
     perf_report("STOR",ok,&perf);
     if (ok)
@@ -464,14 +503,12 @@ static void session(ftps_t *fs)
             s_phase="FTP: CONTROL COMMAND";
             osd_log("FTP: CMD %.16s",line);
             char path[CWD_MAX];
-            /* Hold only an atomic admission reservation, never an NTP/SPI
-             * mutex over socket I/O. In isolation mode a pending FTP FS
-             * command makes NTP START return BUSY; once NTP owns admission
-             * new filesystem commands get a temporary FTP error. */
+            /* R6: readonly requests acquire admission at each FS call.
+             * STOR reserves only after data_accept. Other mutations hold
+             * a single short transaction reservation. */
             const bool data_cmd=!strcmp(line,"LIST") || !strcmp(line,"NLST") ||
                                 !strcmp(line,"RETR") || !strcmp(line,"STOR");
-            const bool fs_cmd=data_cmd || !strcmp(line,"CWD") ||
-                !strcmp(line,"SIZE") || !strcmp(line,"DELE") ||
+            const bool fs_cmd=!strcmp(line,"DELE") ||
                 !strcmp(line,"MKD") || !strcmp(line,"XMKD") ||
                 !strcmp(line,"RMD") || !strcmp(line,"XRMD") ||
                 !strcmp(line,"RNTO");
@@ -508,7 +545,9 @@ static void session(ftps_t *fs)
             } else if (!strcmp(line, "CWD")) {
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fs_req_t st = { .op = FSOP_STAT, .path = path };
-                    if (disk_fs_request(&st) == 0 && (st.attr & 0x10)) {
+                    int fr=ftp_read_fs(&st);
+                    if(fr==FTP_R6_BUSY){reply(fs,"450 NTP load pending; retry shortly.");continue;}
+                    if (fr == 0 && (st.attr & 0x10)) {
                         snprintf(fs->cwd, sizeof(fs->cwd), "%s", path);
                         replyf(fs, "250 \"/%s\"", fs->cwd);
                     } else {
@@ -551,7 +590,9 @@ static void session(ftps_t *fs)
             } else if (!strcmp(line, "SIZE")) {
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fs_req_t st = { .op = FSOP_STAT, .path = path };
-                    if (disk_fs_request(&st) == 0 && !(st.attr & 0x10)) {
+                    int fr=ftp_read_fs(&st);
+                    if(fr==FTP_R6_BUSY){reply(fs,"450 NTP load pending; retry shortly.");continue;}
+                    if (fr == 0 && !(st.attr & 0x10)) {
                         replyf(fs, "213 %lu", (unsigned long)st.size);
                         continue;
                     }
