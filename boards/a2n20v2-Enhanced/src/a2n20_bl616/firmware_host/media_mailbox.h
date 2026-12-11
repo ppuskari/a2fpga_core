@@ -114,6 +114,8 @@ void media_mailbox_request_spi_mhz(unsigned mhz);
 /* A4R4: nonblocking admission reservation, not a mutex. The single FTP
  * worker must pair each accepted filesystem command with leave. */
 bool media_mailbox_ftp_enter(void);
+/* Read-only admission covers one broker request, not a network command. */
+bool media_mailbox_ftp_enter_readonly(void);
 void media_mailbox_ftp_leave(void);
 /* -1 = NTP load active; 0 = normal; 1 = isolate FTP filesystem commands. */
 int media_mailbox_toggle_ftp_guard(void);
