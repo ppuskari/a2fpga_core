@@ -12,6 +12,11 @@
 #define _DISKIO_HOST_H
 
 #include <stdbool.h>
+#include <stdint.h>
+/* Disk-task-owned telemetry for the current FatFS broker request. */
+typedef struct { uint32_t calls,sectors,us,max_us,errors; } disk_io_diag_t;
+void disk_io_diag_begin(void);
+disk_io_diag_t disk_io_diag_snapshot(void);
 
 struct usbh_msc;
 
