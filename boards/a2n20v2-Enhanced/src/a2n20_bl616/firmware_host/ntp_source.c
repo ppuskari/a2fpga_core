@@ -8,6 +8,9 @@
 static struct {
     uint32_t n,claim,queue,run,max_run,max_wait;
 } qos;
+/* Synchronous requests owned exclusively by MEDIA. Never reuse before
+ * broker returns (including an executing request that overruns a deadline). */
+static fs_req_t request;
 static void qos_record(const fs_req_t *r)
 {
     uint32_t wait=r->claim_us+r->queue_us;
@@ -25,25 +28,27 @@ static void qos_report(void)
 }
 static bool sd_open(const char *name,uint32_t *size){
     memset(&qos,0,sizeof qos);
-    fs_req_t r={.op=FSOP_NTP_OPEN,.path=name};
-    int rc=disk_fs_request(&r);qos_record(&r);
+    memset(&request,0,sizeof request);
+    request.op=FSOP_NTP_OPEN;request.path=name;
+    int rc=disk_fs_request(&request);qos_record(&request);
     if(rc!=0){
         qos_report();
-        /* A broker timeout may be reported after the open actually ran. */
-        fs_req_t c={.op=FSOP_NTP_CLOSE};(void)disk_fs_request(&c);
+        /* R6 never returns early for a running request. A failed open
+         * must not introduce an unnecessary nested close request. */
         return false;
     }
-    *size=r.size;return true;
+    *size=request.size;return true;
 }
 static bool sd_read(uint8_t *data,uint16_t requested,uint16_t *actual){
-    fs_req_t r={.op=FSOP_NTP_READ,.buf=data,.len=requested};
-    int rc=disk_fs_request(&r);qos_record(&r);
-    if(rc!=0||r.out>requested)return false;
-    *actual=(uint16_t)r.out;return true;
+    memset(&request,0,sizeof request);
+    request.op=FSOP_NTP_READ;request.buf=data;request.len=requested;
+    int rc=disk_fs_request(&request);qos_record(&request);
+    if(rc!=0||request.out>requested)return false;
+    *actual=(uint16_t)request.out;return true;
 }
 static bool sd_close(void){
-    fs_req_t r={.op=FSOP_NTP_CLOSE};
-    int rc=disk_fs_request(&r);qos_record(&r);qos_report();
+    memset(&request,0,sizeof request);request.op=FSOP_NTP_CLOSE;
+    int rc=disk_fs_request(&request);qos_record(&request);qos_report();
     return rc==0;
 }
 static const ntp_source_ops_t sd={sd_open,sd_read,sd_close};
