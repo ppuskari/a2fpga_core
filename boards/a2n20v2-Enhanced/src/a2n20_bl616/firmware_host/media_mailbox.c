@@ -1495,6 +1495,22 @@ static void mb_spi_request(bool online)
         osd_log("SPI R3 ID CHECK FAILED; HZ=%lu",(unsigned long)fpga_spi_clock_hz());
 }
 
+#ifdef A2_NTP_DIRECT
+static void r6_cancel_poll(bool online)
+{
+    uint32_t now=smm_now_ms();
+    if(ntp_direct_active() && (!online || (uint32_t)(now-s_direct_last_ms)>30000u))
+        s_r6_cancel_pending=true;
+    if(s_r6_cancel_pending && (uint32_t)(now-s_r6_cancel_ms)>=100u){
+        s_r6_cancel_ms=now;
+        if(ntp_direct_cancel()){
+            s_r6_cancel_pending=false;r4_ntp_leave();
+            osd_log("NTP R6 CANCEL COMPLETE");
+        }
+    }
+}
+#endif
+
 void media_mailbox_task(void *arg)
 {
     (void)arg;
@@ -1506,16 +1522,7 @@ void media_mailbox_task(void *arg)
                 osd_log("NTP R2 OFFLINE WAVE=%u COPY=%u",(unsigned)s_wave_active,(unsigned)s_copy_active);
             s_wave_active=false;s_copy_active=false;
         }
-        uint32_t now=smm_now_ms();
-        if(ntp_direct_active() && (!online || (uint32_t)(now-s_direct_last_ms)>30000u))
-            s_r6_cancel_pending=true;
-        if(s_r6_cancel_pending && (uint32_t)(now-s_r6_cancel_ms)>=100u){
-            s_r6_cancel_ms=now;
-            if(ntp_direct_cancel()){
-                s_r6_cancel_pending=false;r4_ntp_leave();
-                osd_log("NTP R6 CANCEL COMPLETE");
-            }
-        }
+        r6_cancel_poll(online);
 #endif
 #ifdef A2_NTP_DIRECT
         /* Never release the load reservation while provider cancellation
