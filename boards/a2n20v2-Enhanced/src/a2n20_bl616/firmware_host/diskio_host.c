@@ -19,6 +19,19 @@
 #include "usbh_msc.h"
 
 #include "diskio_host.h"
+#include "bflb_mtimer.h"
+
+/* Single FatFS owner; no logging, allocations, or extra SD commands. */
+static disk_io_diag_t s_io_diag;
+void disk_io_diag_begin(void){memset(&s_io_diag,0,sizeof s_io_diag);}
+disk_io_diag_t disk_io_diag_snapshot(void){return s_io_diag;}
+static void sd_diag_record(uint32_t start,UINT count,DRESULT rc)
+{
+    uint32_t us=(uint32_t)bflb_mtimer_get_time_us()-start;
+    s_io_diag.calls++;s_io_diag.sectors+=count;s_io_diag.us+=us;
+    if(us>s_io_diag.max_us)s_io_diag.max_us=us;
+    if(rc!=RES_OK)s_io_diag.errors++;
+}
 
 /* USB Mass Storage bulk DATA must land in a NON-CACHEABLE, aligned buffer: the
  * BL616 USB host DMAs sector data straight into the caller's buffer (only the
@@ -93,7 +106,9 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
         }
         return RES_OK;
     }
-    return mmc_disk_read(0, buff, sector, count);
+    uint32_t start=(uint32_t)bflb_mtimer_get_time_us();
+    DRESULT rc=mmc_disk_read(0,buff,sector,count);
+    sd_diag_record(start,count,rc);return rc;
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
@@ -114,7 +129,9 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
         }
         return RES_OK;
     }
-    return mmc_disk_write(0, buff, sector, count);
+    uint32_t start=(uint32_t)bflb_mtimer_get_time_us();
+    DRESULT rc=mmc_disk_write(0,buff,sector,count);
+    sd_diag_record(start,count,rc);return rc;
 }
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
