@@ -7,7 +7,8 @@
 /* One small media-task-owned aggregate. No per-sector logging or heap. */
 static struct {
     uint32_t n,claim,queue,run,max_run,max_wait;
-} qos;
+} qos, report;
+static bool report_pending;
 /* Synchronous requests owned exclusively by MEDIA. Never reuse before
  * broker returns (including an executing request that overruns a deadline). */
 static fs_req_t request;
@@ -18,13 +19,16 @@ static void qos_record(const fs_req_t *r)
     if(wait>qos.max_wait)qos.max_wait=wait;
     if(r->service_us>qos.max_run)qos.max_run=r->service_us;
 }
-static void qos_report(void)
+static void qos_report(void){report=qos;report_pending=true;}
+void ntp_source_diag_poll(void)
 {
+    if(!report_pending)return;
+    report_pending=false;
     osd_log("NTP R6 FS N=%lu CLAIM=%lu QUEUE=%lu RUN=%lu MS",
-            (unsigned long)qos.n,(unsigned long)(qos.claim/1000u),
-            (unsigned long)(qos.queue/1000u),(unsigned long)(qos.run/1000u));
+            (unsigned long)report.n,(unsigned long)(report.claim/1000u),
+            (unsigned long)(report.queue/1000u),(unsigned long)(report.run/1000u));
     osd_log("NTP R6 FS MAXWAIT=%lu MAXRUN=%lu US",
-            (unsigned long)qos.max_wait,(unsigned long)qos.max_run);
+            (unsigned long)report.max_wait,(unsigned long)report.max_run);
 }
 static bool sd_open(const char *name,uint32_t *size){
     memset(&qos,0,sizeof qos);
