@@ -23,6 +23,7 @@
 #include "usb_osal.h"      /* usb_osal_msleep */
 #include "osd_console.h"   /* shared boot/status console */
 #include "heap_diag.h"
+#include "storage_qos.h"
 #include "bflb_mtimer.h"   /* bflb_mtimer_get_time_us — load-latency timing */
 #include "gcr_dsk.h"       /* on-the-fly .dsk/.do <-> 6-and-2 GCR nibble codec */
 #include "settings.h"      /* persisted image overrides + boot preference */
@@ -1258,9 +1259,12 @@ bool disk_remount_pending(void)
 #define FS_PEND 1
 #define FS_DONE 2
 #define FS_CLAIM 3 /* producer owns submission slot, pointer not published */
+#define FS_RUN 4   /* disk task owns the live request; never cancel/free */
 static fs_req_t *volatile g_fs_req;
 static volatile int       g_fs_state = FS_IDLE;
 static volatile int       g_fs_fr;
+static uint32_t g_fs_fg_waiters,g_fs_bg_waiters,g_fs_fg_streak;
+static uint32_t g_fs_async_since,g_fs_post_us;
 static FIL                g_fs_fil;
 static DIR                g_fs_dir;
 static bool               g_fs_fil_open, g_fs_dir_open;
@@ -1288,7 +1292,7 @@ bool disk_prepare_fpga_update(void)
     if(g_ntp_fil_open)return false;
 #endif
     if(disk_remount_pending() || g_fs_fil_open || g_trace_fil_open ||
-       state==FS_PEND || state==FS_CLAIM)
+       state==FS_PEND || state==FS_CLAIM || state==FS_RUN)
         return false;
     for(int v=0;v<NDRV;++v)
         if(g_mounted[v] && g_writable[v] && f_sync(&g_img[v])!=FR_OK)
@@ -1300,66 +1304,140 @@ bool disk_prepare_fpga_update(void)
     return true;
 }
 
-int disk_fs_request(fs_req_t *r)
+/* FTP/trace are background; host catalogs, MOD, instruments and NTP
+ * compete in the foreground lane. Disk II/SmartPort keep existing
+ * disk_poll priority. No request is preempted during a FatFS operation. */
+static bool fs_foreground(fs_op_t op)
 {
-    int expected;
-    int result;
-    bool timed_out=false;
-    if (!r) return -1;
-    /* FTP and Sensei MOD loader are now independent producer threads.
-     * CAS claims the entire request lifecycle, without racing another
-     * caller between the old IDLE test and publication of g_fs_req. */
-    do {
-        expected=FS_IDLE;
-        if (__atomic_compare_exchange_n(&g_fs_state,&expected,FS_CLAIM,
-               false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) break;
-        usb_osal_msleep(1);
-    } while (1);
-    r->out=0;
-    g_fs_req=r;
-    __atomic_store_n(&g_fs_state,FS_PEND,__ATOMIC_RELEASE);
-    for (unsigned waited=0;
-         __atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE)!=FS_DONE;
-         ++waited) {
-        if(waited>30000u)timed_out=true;
-        /* Never return with g_fs_req pointing into this caller's stack.
-         * On disk-thread stalls retain the ownership until the disk
-         * service completes, avoiding a use-after-free corruption. */
-        usb_osal_msleep(1);
-    }
-    result=g_fs_fr;
-    g_fs_req=NULL;
-    __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
-    return timed_out ? -1 : result;
-}
-
-/* M2 Apple browsing cannot block SPI7's command/ACK service while a slow
- * SD sector streams through the FPGA register tunnel. Reuse the same broker
- * as synchronous disk_fs_request(), but allow the mailbox task to submit and
- * check ONE persistent request without waiting for the disk thread.
- * The common FS_CLAIM/PEND/DONE/IDLE states serialize all FS producers. */
-bool disk_fs_try_submit(fs_req_t *r)
-{
-    int expected=FS_IDLE;
-    if(!r || !__atomic_compare_exchange_n(&g_fs_state,&expected,FS_CLAIM,
-                                           false,__ATOMIC_ACQ_REL,
-                                           __ATOMIC_ACQUIRE))
+    switch(op){
+    case FSOP_OPEN_R:case FSOP_OPEN_W:case FSOP_READ:case FSOP_WRITE:
+    case FSOP_CLOSE:case FSOP_DELETE:case FSOP_RENAME:case FSOP_MKDIR:
+    case FSOP_RMDIR:case FSOP_STAT:case FSOP_LIST_OPEN:case FSOP_LIST_NEXT:
+    case FSOP_LIST_CLOSE:case FSOP_FTP_READ_TIMED:case FSOP_FTP_WRITE_TIMED:
+    case FSOP_TRACE_OPEN:case FSOP_TRACE_WRITE:case FSOP_TRACE_CLOSE:
         return false;
-    r->out=0u;
-    g_fs_req=r;
-    __atomic_store_n(&g_fs_state,FS_PEND,__ATOMIC_RELEASE);
+    default:return true;
+    }
+}
+static bool fs_ntp(fs_op_t op)
+{
+    return op==FSOP_NTP_OPEN || op==FSOP_NTP_READ ||
+           op==FSOP_NTP_CLOSE || op==FSOP_NTP_DIAG_READ_AT;
+}
+static uint32_t fs_now(void){return (uint32_t)bflb_mtimer_get_time_us();}
+static unsigned fs_fg_demand(void)
+{
+    unsigned n=__atomic_load_n(&g_fs_fg_waiters,__ATOMIC_ACQUIRE);
+    uint32_t t=__atomic_load_n(&g_fs_async_since,__ATOMIC_ACQUIRE);
+    /* The async media scan retries every service pass. Expiry prevents
+     * an abandoned request from reserving the broker indefinitely. */
+    return n+(t && fs_qos_lease_live(fs_now(),t,50000u)?1u:0u);
+}
+static bool fs_claim(bool fg)
+{
+    unsigned f=fs_fg_demand(),b=__atomic_load_n(&g_fs_bg_waiters,__ATOMIC_ACQUIRE);
+    unsigned streak=__atomic_load_n(&g_fs_fg_streak,__ATOMIC_ACQUIRE);
+    if(!fs_qos_allowed(fg,f,b,streak))return false;
+    int expected=FS_IDLE;
+    if(!__atomic_compare_exchange_n(&g_fs_state,&expected,FS_CLAIM,
+                    false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
+    /* Recheck after acquiring to close the arrival-vs-claim window.
+     * No request pointer has been published yet. */
+    f=fs_fg_demand();b=__atomic_load_n(&g_fs_bg_waiters,__ATOMIC_ACQUIRE);
+    streak=__atomic_load_n(&g_fs_fg_streak,__ATOMIC_ACQUIRE);
+    if(!fs_qos_allowed(fg,f,b,streak)){
+        __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
+        return false;
+    }
+    __atomic_store_n(&g_fs_fg_streak,fs_qos_next_streak(fg,b,streak),__ATOMIC_RELEASE);
     return true;
 }
-
-bool disk_fs_try_complete(fs_req_t *r, int *result)
+static void fs_publish(fs_req_t *r,uint32_t start)
+{
+    r->out=0;r->queue_us=r->service_us=0;
+    g_fs_post_us=fs_now();r->claim_us=g_fs_post_us-start;
+    g_fs_req=r;
+    __atomic_store_n(&g_fs_state,FS_PEND,__ATOMIC_RELEASE);
+}
+static void fs_slow(const fs_req_t *r,int rc)
+{
+    if(fs_foreground(r->op) &&
+       (r->claim_us>100000u || r->queue_us>100000u || r->service_us>100000u))
+        osd_log("FS R6 SLOW OP=%u RC=%d CLAIM=%lu QUEUE=%lu RUN=%lu US",
+                (unsigned)r->op,rc,(unsigned long)r->claim_us,
+                (unsigned long)r->queue_us,(unsigned long)r->service_us);
+}
+int disk_fs_request(fs_req_t *r)
+{
+    if(!r)return -1;
+    const bool fg=fs_foreground(r->op),ntp=fs_ntp(r->op);
+    uint32_t *waiters=fg?&g_fs_fg_waiters:&g_fs_bg_waiters;
+    const uint32_t start=fs_now();
+    __atomic_fetch_add(waiters,1u,__ATOMIC_ACQ_REL);
+    while(!fs_claim(fg)){
+        /* Safe to fail before publication; no caller pointer is live.
+         * NTP host has a finite per-command ACK deadline. */
+        if(ntp && (uint32_t)(fs_now()-start)>=250000u){
+            __atomic_fetch_sub(waiters,1u,__ATOMIC_ACQ_REL);
+            r->claim_us=fs_now()-start;r->queue_us=r->service_us=r->out=0;
+            osd_log("FS R6 CLAIM TIMEOUT OP=%u US=%lu",(unsigned)r->op,
+                    (unsigned long)r->claim_us);
+            return -1;
+        }
+        usb_osal_msleep(1);
+    }
+    __atomic_fetch_sub(waiters,1u,__ATOMIC_ACQ_REL);
+    fs_publish(r,start);
+    bool warned=false;
+    while(__atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE)!=FS_DONE){
+        uint32_t elapsed=fs_now()-g_fs_post_us;
+        if(ntp && elapsed>=350000u){
+            int expected=FS_PEND;
+            /* Only cancel a job that the disk task has NOT taken.
+             * FS_RUN protects all stack buffers until real completion. */
+            if(__atomic_compare_exchange_n(&g_fs_state,&expected,FS_CLAIM,
+                          false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+                r->queue_us=elapsed;
+                g_fs_req=NULL;
+                __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
+                osd_log("FS R6 QUEUE TIMEOUT OP=%u US=%lu",(unsigned)r->op,
+                        (unsigned long)elapsed);
+                return -1;
+            }
+            if(!warned && expected==FS_RUN){
+                warned=true;
+                osd_log("FS R6 RUN SLOW OP=%u US=%lu",(unsigned)r->op,
+                        (unsigned long)elapsed);
+            }
+        }
+        usb_osal_msleep(1);
+    }
+    const int result=g_fs_fr;
+    g_fs_req=NULL;
+    __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
+    fs_slow(r,result);
+    /* Report real result, not a false failure after a successful mutation. */
+    return result;
+}
+bool disk_fs_try_submit(fs_req_t *r)
+{
+    if(!r)return false;
+    const uint32_t now=fs_now();
+    __atomic_store_n(&g_fs_async_since,now?now:1u,__ATOMIC_RELEASE);
+    if(!fs_claim(true))return false;
+    __atomic_store_n(&g_fs_async_since,0u,__ATOMIC_RELEASE);
+    fs_publish(r,now);
+    return true;
+}
+bool disk_fs_try_complete(fs_req_t *r,int *result)
 {
     if(!r || __atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE)!=FS_DONE ||
-       g_fs_req!=r)
-        return false;
+       g_fs_req!=r)return false;
     const int fr=g_fs_fr;
     g_fs_req=NULL;
     __atomic_store_n(&g_fs_state,FS_IDLE,__ATOMIC_RELEASE);
     if(result)*result=fr;
+    fs_slow(r,fr);
     return true;
 }
 
@@ -1381,10 +1459,14 @@ bool disk_path_mounted(const char *path)
  * track serving keeps its cadence; everything else completes in one step. */
 static void fs_service(void)
 {
-    if (__atomic_load_n(&g_fs_state,__ATOMIC_ACQUIRE)!=FS_PEND)
-        return;
+    int expected=FS_PEND;
+    if(!__atomic_compare_exchange_n(&g_fs_state,&expected,FS_RUN,
+                    false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
     fs_req_t *r=g_fs_req;
-    if (!r) return;
+    if(!r){g_fs_fr=FR_INVALID_PARAMETER;
+        __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);return;}
+    const uint32_t run_start=fs_now();
+    r->queue_us=run_start-g_fs_post_us;
     char full[SETTINGS_NAME_LEN + 4];
     FRESULT fr = FR_OK;
     UINT n = 0;
@@ -1396,6 +1478,7 @@ static void fs_service(void)
         r->op==FSOP_FTP_WRITE_TIMED || r->op==FSOP_DELETE ||
         r->op==FSOP_RENAME || r->op==FSOP_RMDIR || r->op==FSOP_MKDIR ||
         r->op==FSOP_TRACE_OPEN || r->op==FSOP_TRACE_WRITE)){
+        r->service_us=fs_now()-run_start;
         g_fs_fr=FR_DENIED;
         __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);
         return;
@@ -1703,6 +1786,7 @@ static void fs_service(void)
         break;
     }
 
+    r->service_us=fs_now()-run_start;
     g_fs_fr = fr;
     __atomic_store_n(&g_fs_state,FS_DONE,__ATOMIC_RELEASE);
 }
