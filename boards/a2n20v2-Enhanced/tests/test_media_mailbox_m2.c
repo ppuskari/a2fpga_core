@@ -30,7 +30,7 @@ static uint8_t fake_sdram[SMM_CAPACITY];
 static bool fake_hw=true,fake_usb;
 #ifdef A2_NTP_DIRECT
 static uint8_t direct_song[70001];
-static bool direct_open,direct_short,direct_bad_magic;
+static bool direct_open,direct_short,direct_bad_magic,direct_close_fail;
 static unsigned direct_pos,reference_reads;
 static uint8_t fake_doc_ram[65536], fake_req_mode=3, fake_active_mode=3;
 static bool corrupt_doc_read;
@@ -113,7 +113,7 @@ int disk_fs_request(fs_req_t *r)
            r->len>sizeof direct_song-r->offset)return -1;
         memcpy(r->buf,direct_song+r->offset,r->len);
         r->out=r->len;reference_reads++;return 0;
-    case FSOP_NTP_CLOSE:direct_open=false;return 0;
+    case FSOP_NTP_CLOSE:if(direct_close_fail)return -1;direct_open=false;return 0;
 #endif
     case FSOP_MEDIA_LIST_OPEN:
         open_calls++;
@@ -807,7 +807,15 @@ int main(void)
     fake_transfer_size=1;
     path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
     CHECK(!media_mailbox_ftp_enter());
-    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
+    direct_close_fail=true;
+    CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_SMM_BUSY);
+    CHECK(s_r6_cancel_pending && direct_open && ntp_direct_active());
+    CHECK(!media_mailbox_ftp_enter());
+    direct_close_fail=false;
+    s_r6_cancel_ms=smm_now_ms()-100u;
+    r6_cancel_poll(true);
+    CHECK(!s_r6_cancel_pending && !direct_open && !ntp_direct_active());
+    CHECK(smm_ntp_info().state==SMM_STAGE_IDLE);
     CHECK(media_mailbox_ftp_enter());media_mailbox_ftp_leave();
     CHECK(media_mailbox_ftp_enter_readonly());
     CHECK((s_r4_admission&R6_FTP_READ)!=0u);
