@@ -789,8 +789,12 @@ int main(void)
     CHECK(media_mailbox_ftp_enter());
     fake_transfer_size=1;
     path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_SMM_BUSY);
+    CHECK((s_r4_admission&R6_PENDING)!=0u);
     media_mailbox_ftp_leave();
+    CHECK(!media_mailbox_ftp_enter());
+    CHECK(!media_mailbox_ftp_enter_readonly());
     path_cmd("NTP/TEST#D50008",MEDIA_CMD_NTP_DIRECT_START,MEDIA_RESULT_OK);
+    CHECK(!(s_r4_admission&R6_PENDING));
     CHECK(!media_mailbox_ftp_enter());
     steps=0;
     do{rc=command(MEDIA_CMD_NTP_DIRECT_STEP);CHECK(++steps<100);}while(rc==MEDIA_RESULT_OK);
@@ -805,8 +809,19 @@ int main(void)
     CHECK(!media_mailbox_ftp_enter());
     CHECK(command(MEDIA_CMD_SMM_ABORT)==MEDIA_RESULT_OK);
     CHECK(media_mailbox_ftp_enter());media_mailbox_ftp_leave();
+    CHECK(media_mailbox_ftp_enter_readonly());
+    CHECK((s_r4_admission&R6_FTP_READ)!=0u);
+    CHECK(!r4_ntp_enter()); /* fake scheduler deliberately does not release */
+    CHECK((s_r4_admission&R6_PENDING)!=0u);
+    media_mailbox_ftp_leave();
+    CHECK(!(s_r4_admission&R6_FTP_READ));
+    CHECK(!media_mailbox_ftp_enter_readonly());
+    s_r6_pending_ms=smm_now_ms()-R6_HANDOFF_MS;
+    r6_expire_pending(true);
+    CHECK(media_mailbox_ftp_enter_readonly());
+    media_mailbox_ftp_leave();
     CHECK(media_mailbox_toggle_ftp_guard()==0);
-    puts("PASS R4 FTP/NTP admission, normal overlap, busy, phase-3 release and abort");
+    puts("PASS R6 handoff blocks FTP reacquisition, expires safely, phase-3 release and abort");
     puts("PASS M6D direct source: real mailbox/provider/stager, full readback, 128-byte reads, abort, short read, bad signature, unavailable provider");
 #endif
     fake_mod_status=MOD_PCM_IDLE;
