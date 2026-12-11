@@ -56,6 +56,7 @@ bool g_slots_applied_early = false;
 #include "usbh_msc.h"       /* USB Mass Storage host class */
 #include "osd_console.h"
 #include "heap_diag.h"    /* shared boot/status console */
+#include "mm.h"           /* SDK registered CPU-only WRAM heap */
 #include "net_diag.h"
 #include "settings.h"       /* persisted preferences (flash) */
 #include "menu.h"
@@ -1228,6 +1229,33 @@ int menu_hook_net_lines(char lines[][41], int max)
     return n;
 }
 
+/* R6A: the media worker is permanent, with no USB DMA into its stack.
+ * Allocate its stack from the registered WRAM pool instead of reducing
+ * the already small OCRAM heap. Static TCB and stack live until reset.
+ * Same FreeRTOS task priority as before; never change the global allocator. */
+#define R6A_MEDIA_STACK_BYTES 6144u
+static StaticTask_t s_media_tcb;
+static void create_media_task(void)
+{
+    StackType_t *stack=kmalloc(R6A_MEDIA_STACK_BYTES,
+                               MM_FLAG_HEAP_WRAM_0|MM_FLAG_ALIGN_CACHE);
+    if(stack){
+        TaskHandle_t h=xTaskCreateStatic(media_mailbox_task,"media",
+                      R6A_MEDIA_STACK_BYTES/sizeof(StackType_t),NULL,
+                      CONFIG_USBHOST_PSC_PRIO-2,stack,&s_media_tcb);
+        if(h){
+            osd_log("R6A MEDIA STACK=%u WRAM",(unsigned)R6A_MEDIA_STACK_BYTES);
+            osd_log("R6A MEDIA STACK BASE=%08lx",(unsigned long)(uintptr_t)stack);
+            return;
+        }
+        kfree(stack);
+    }
+    /* Keep the card usable if WRAM is unavailable. This is deliberately
+     * a degraded configuration, not a successful full stress-test setup. */
+    osd_log("R6A MEDIA STACK=4096 OCRAM FALLBACK");
+    usb_osal_thread_create("media",4096,CONFIG_USBHOST_PSC_PRIO-2,
+                           media_mailbox_task,NULL);
+}
 int main(void)
 {
     board_init();
@@ -1365,8 +1393,7 @@ int main(void)
 
     /* Romless Apple IIe/IIgs slot3 $C0B0-BF mailbox, SPI XFER7.
      * No mouse/GLU/SSI263 ownership. Lower priority than audio servicing. */
-    usb_osal_thread_create("media", 3072, CONFIG_USBHOST_PSC_PRIO - 2,
-                           media_mailbox_task, NULL);
+    create_media_task();
 
     /* R8: keep speech below BOTH the USB PSC host-service task (28)
      * and the HID/menu poll task (29). R7 accidentally ran the hot
