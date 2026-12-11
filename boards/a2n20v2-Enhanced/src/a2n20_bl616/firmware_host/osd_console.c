@@ -32,6 +32,11 @@ static uint32_t s_last_repaint_us;
 static bool s_dirty;
 #define OSD_CONSOLE_REPAINT_INTERVAL_US 1000000u
 static usb_osal_mutex_t s_lock;
+/* Only osd_log owns these while holding s_lock; no per-caller stack arrays. */
+static char s_format_line[CON_COLS+1];
+#if !defined(A2_LOG_TIMESTAMPS) || A2_LOG_TIMESTAMPS
+static char s_format_remote[CON_COLS+24];
+#endif
 
 /* The very first osd_log()/show() runs single-threaded at boot (the startup
  * banner), so creating the mutex lazily here is race-free in practice. */
@@ -57,10 +62,10 @@ void osd_log(const char *fmt, ...)
     ensure_lock();
     usb_osal_mutex_take(s_lock);
 
-    char line[CON_COLS + 1];
+    char *line=s_format_line;
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    vsnprintf(line, sizeof(s_format_line), fmt, ap);
     va_end(ap);
 
     /* Uppercase so it renders in the Apple II primary character set. */
@@ -74,9 +79,9 @@ void osd_log(const char *fmt, ...)
 #define A2_LOG_TIMESTAMPS 1
 #endif
 #if A2_LOG_TIMESTAMPS
-    char remote[CON_COLS+24];
+    char *remote=s_format_remote;
     uint64_t ms=bflb_mtimer_get_time_ms();
-    snprintf(remote,sizeof remote,"[%09lu.%03lu] %s",
+    snprintf(remote,sizeof s_format_remote,"[%09lu.%03lu] %s",
              (unsigned long)(ms/1000u),(unsigned long)(ms%1000u),line);
     telnetd_console_tee(remote);
 #else
