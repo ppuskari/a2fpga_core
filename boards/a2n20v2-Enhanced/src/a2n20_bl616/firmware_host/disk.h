@@ -125,7 +125,9 @@ typedef struct {
     uint8_t     attr;         /* FatFS AM_* bits            */
     uint16_t    fdate, ftime; /* FatFS packed date/time     */
     char        name[128];    /* LIST_NEXT entry name       */
-    uint32_t    service_us;  /* timed FTP data operations only */
+    uint32_t    service_us;  /* disk-task execution time */
+    uint32_t    claim_us;    /* producer admission wait */
+    uint32_t    queue_us;    /* publish to disk-task dispatch */
     uint32_t    offset;      /* NTP diagnostic read-at */
 } fs_req_t;
 
