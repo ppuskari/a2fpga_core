@@ -30,8 +30,8 @@
 #include "smm_ntp_stage.h"
 #ifdef A2_NTP_DIRECT
 #include "ntp_direct.h"
-static bool s_direct_bad;
-static uint32_t s_direct_last_ms,s_direct_start_ms;
+static bool s_direct_bad,s_r6_cancel_pending;
+static uint32_t s_direct_last_ms,s_direct_start_ms,s_r6_cancel_ms;
 static uint32_t s_wave_pos,s_wave_end,s_wave_handle,s_wave_crc,s_phase_ms;
 static uint32_t s_wave_bytes,s_wave_ranges;
 static bool s_wave_active,s_wave_nonzero;
@@ -1003,7 +1003,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     if(cmd==MEDIA_CMD_NTP_DIRECT_CAPS)return s_m2_hw?0x56u:MEDIA_RESULT_M2_OLD_FPGA;
     if(cmd==MEDIA_CMD_NTP_DIRECT_START){
         if(!s_m2_hw || s_test_active || s_m2_scan_active ||
-           s_m2_fs_stage!=M2_FS_NONE || ntp_direct_active() ||
+           s_m2_fs_stage!=M2_FS_NONE || ntp_direct_active() || s_r6_cancel_pending ||
            smm_ntp_info().state!=SMM_STAGE_IDLE)return MEDIA_RESULT_SMM_BUSY;
         const char *p=m2_path();
         s_m2_armed=false;
@@ -1014,11 +1014,13 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         }
         if(!ntp_direct_begin(s_info.expected_len,p)){
             if(!ntp_direct_active())r4_ntp_leave();
+            else{s_r6_cancel_pending=true;s_r6_cancel_ms=smm_now_ms();}
             osd_log("NTP DIRECT OPEN E=%u",(unsigned)ntp_direct_error());
             return MEDIA_RESULT_M2_FS;
         }
         s_ntp_overflow_start=s_info.overflows;s_smm_pending_len=0;
-        s_direct_bad=false;s_direct_last_ms=s_direct_start_ms=smm_now_ms();
+        s_direct_bad=s_r6_cancel_pending=false;
+        s_direct_last_ms=s_direct_start_ms=smm_now_ms();
         s_diag_commands=s_diag_errors=s_diag_copy_steps=0;
         s_diag_overflows=s_info.overflows;s_diag_phase=0;
         s_diag_last_cmd=s_diag_last_seq=s_diag_last_rc=0;
@@ -1030,13 +1032,15 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     if(cmd==MEDIA_CMD_NTP_DIRECT_STEP){
         if(!ntp_direct_active())return MEDIA_RESULT_NO_BEGIN;
         s_direct_last_ms=smm_now_ms();
-        if(s_direct_bad){
-            if(ntp_direct_cancel())r4_ntp_leave();
+        if(s_direct_bad || s_r6_cancel_pending){
+            if(ntp_direct_cancel()){s_r6_cancel_pending=false;r4_ntp_leave();}
+            else{s_r6_cancel_pending=true;s_r6_cancel_ms=smm_now_ms();}
             return MEDIA_RESULT_SMM_VERIFY;
         }
         int rc=ntp_direct_step();
         if(rc<0){
             if(!ntp_direct_active())r4_ntp_leave();
+            else{s_r6_cancel_pending=true;s_r6_cancel_ms=smm_now_ms();}
             osd_log("NTP DIRECT E=%u",(unsigned)ntp_direct_error());
             smm_log_fault();
             return MEDIA_RESULT_SMM_VERIFY;
@@ -1057,9 +1061,20 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
     }
     if(ntp_direct_active()){
         if(cmd==MEDIA_CMD_SMM_ABORT){
-            if(!ntp_direct_cancel())return MEDIA_RESULT_SMM_BUSY;
+            if(!ntp_direct_cancel()){
+                s_r6_cancel_pending=true;s_r6_cancel_ms=smm_now_ms();
+                osd_log("NTP R6 CANCEL QUEUED");
+                return MEDIA_RESULT_SMM_BUSY;
+            }
+            s_r6_cancel_pending=false;
             r4_ntp_leave();return MEDIA_RESULT_OK;
         }
+#ifdef A2_SMM_STREAM
+        /* Host release often starts with UNBIND even when staging failed
+         * before a lease existed. Idempotent, never free a live region. */
+        if(cmd==MEDIA_CMD_SMM_UNBIND && !smm_stream_bound())
+            return MEDIA_RESULT_OK;
+#endif
         if(cmd!=MEDIA_CMD_SMM_QUERY)return MEDIA_RESULT_SMM_BUSY;
     }
 #endif
@@ -1158,8 +1173,13 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
                 (unsigned long)s_diag_copy_steps,(unsigned long)s_diag_commands,(unsigned long)s_diag_errors,
                 (unsigned)s_diag_overflows,(unsigned)s_info.overflows);
 #endif
+#ifdef A2_SMM_STREAM
+        /* ABORT is explicit host cancellation. Drain/unpin before freeing. */
+        if(smm_stream_bound() && !smm_stream_unbind())return MEDIA_RESULT_SMM_BUSY;
+#endif
         if(!smm_ntp_abort())return MEDIA_RESULT_SMM_BUSY;
 #ifdef A2_NTP_DIRECT
+        s_r6_cancel_pending=false;
         r4_ntp_leave();
 #endif
         s_smm_pending_len=0;return MEDIA_RESULT_OK;
@@ -1486,8 +1506,15 @@ void media_mailbox_task(void *arg)
                 osd_log("NTP R2 OFFLINE WAVE=%u COPY=%u",(unsigned)s_wave_active,(unsigned)s_copy_active);
             s_wave_active=false;s_copy_active=false;
         }
-        if(ntp_direct_active() && (!online || (uint32_t)(smm_now_ms()-s_direct_last_ms)>30000u)){
-            if(ntp_direct_cancel()){r4_ntp_leave();osd_log("NTP DIRECT CANCELLED");}
+        uint32_t now=smm_now_ms();
+        if(ntp_direct_active() && (!online || (uint32_t)(now-s_direct_last_ms)>30000u))
+            s_r6_cancel_pending=true;
+        if(s_r6_cancel_pending && (uint32_t)(now-s_r6_cancel_ms)>=100u){
+            s_r6_cancel_ms=now;
+            if(ntp_direct_cancel()){
+                s_r6_cancel_pending=false;r4_ntp_leave();
+                osd_log("NTP R6 CANCEL COMPLETE");
+            }
         }
 #endif
 #ifdef A2_NTP_DIRECT
