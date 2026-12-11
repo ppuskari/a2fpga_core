@@ -1,7 +1,7 @@
 name: Shared SDRAM manager and relocated MOD stores
 on:
   push:
-    branches: ['petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5']
+    branches: ['petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6']
   workflow_dispatch:
 jobs:
   host-regressions:
@@ -15,6 +15,8 @@ jobs:
           S="$ROOT/src/a2n20_bl616/firmware"
           gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$H" "$ROOT/tests/test_sdram_manager.c" "$H/sdram_manager.c" -o /tmp/smm
           /tmp/smm
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$H" "$ROOT/tests/test_storage_qos.c" -o /tmp/storage-qos
+          /tmp/storage-qos
           gcc -std=c11 -O2 -Wall -Wextra -Werror -DA2_SMM_ENABLED -DHXCMOD_MAXCHANNELS=8 -I"$H" -I"$S" "$ROOT/tests/test_smm_mod_coexist.c" "$H/sdram_manager.c" "$H/mcu_mod_sample_store.c" "$H/mcu_mod_pattern_store.c" -o /tmp/smm-mod
           /tmp/smm-mod
           gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp
