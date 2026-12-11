@@ -1515,6 +1515,23 @@ void media_mailbox_task(void *arg)
 {
     (void)arg;
     for(;;){
+#ifdef A2_R6A_STACK_DIAG
+        /* High-water scan only once per second, at shallow stack depth.
+         * Report only a new low band or the initial sample. */
+        static uint32_t last_sample,low_band=UINT32_MAX;
+        uint32_t now_ms=(uint32_t)bflb_mtimer_get_time_ms();
+        if(!last_sample || (uint32_t)(now_ms-last_sample)>=1000u){
+            last_sample=now_ms;
+            unsigned free_bytes=(unsigned)uxTaskGetStackHighWaterMark(NULL)*sizeof(StackType_t);
+            unsigned band=free_bytes/256u;
+            if(band<low_band){
+                low_band=band;
+                osd_log("R6A MEDIA STACKLOW=%uB%s",free_bytes,
+                        free_bytes<512u?" CRITICAL":free_bytes<1024u?" WARNING":"");
+            }
+        }
+#endif
+        disk_fs_diag_poll();
         const bool online=mb_service_once();
 #ifdef A2_NTP_DIRECT
         if(!online){
