@@ -41,7 +41,9 @@ sdk_add_compile_definitions(-DA2_NET_HEAP=${A2_NET_HEAP} -DA2_NET_TCP=${A2_NET_T
 message(STATUS "A2R7 NET PROFILE=${A2_NET_PROFILE} HEAP=${A2_NET_HEAP} PBUF=${A2_NET_PBUF} TCP=${A2_NET_TCP}")
 # Multi-threaded SPI access (overlay writers + W5100 bridge task) -> enable the
 # FreeRTOS mutex in the shared fpga_spi.c. The device build omits this (no FreeRTOS).
-sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE)
+sdk_add_compile_definitions(-DFPGA_SPI_THREADSAFE -DA2_R6A_STACK_DIAG)
+# Emit compiler frame usage for the actual RV32 application sources.
+target_compile_options(app PRIVATE -fstack-usage)
 # Experimental SMM2 firmware only. Old host regressions retain legacy fixed addresses.
 set(A2_SMM_ENABLED 1 CACHE STRING "1=shared SDRAM manager, 0=legacy fixed MOD banks")
 if(A2_SMM_ENABLED)
