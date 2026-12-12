@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -82,12 +84,59 @@ def invoke(tool: str, *args: object) -> None:
         raise RuntimeError(f"ROM preparation failed: {tool} {' '.join(map(str, args))}")
 
 
+def reuse_worktree_piano() -> bool:
+    """Hydrate a new worktree from an already verified local asset.
+    
+    Only inspect registered worktrees of this repository. Never change
+    another worktree or accept an unchecked PCM file. The generated ROM
+    remains ignored by Git; --check remains strictly read-only.
+    """
+    try:
+        cp = subprocess.run(
+            ["git", "-C", str(ROOT), "worktree", "list", "--porcelain", "-z"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except OSError:
+        return False
+    if cp.returncode:
+        return False
+    for field in cp.stdout.split(b"\0"):
+        if not field.startswith(b"worktree "):
+            continue
+        source = Path(os.fsdecode(field[len(b"worktree "):])) / PIANO.relative_to(ROOT)
+        if not source.is_file() or source.resolve() == PIANO.resolve():
+            continue
+        # Copy to a temporary file in this worktree, then validate that
+        # exact copy. Invalid or inaccessible candidates are skipped.
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                    dir=PIANO.parent, prefix=".piano-", suffix=".mem",
+                    delete=False) as fp:
+                tmp = Path(fp.name)
+            shutil.copyfile(source, tmp)
+            result = subprocess.run(
+                [sys.executable, str(EXTRACT), "--check", "--out", str(tmp)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            if result.returncode:
+                print(f"Skipping invalid cached SynthLAB ROM: {source}", file=sys.stderr)
+                continue
+            os.replace(tmp, PIANO)
+            print(f"Reused verified SynthLAB ROM from {source}")
+            return True
+        except OSError as exc:
+            print(f"Skipping inaccessible cached SynthLAB ROM: {exc}", file=sys.stderr)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+    return False
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true",
                     help="verify all existing ROMs without generating/downloading anything")
     ap.add_argument("--offline", action="store_true",
-                    help="use previously extracted piano or --disk, never access network")
+                    help="reuse a verified ROM in this or another registered worktree, or --disk; never access network")
     ap.add_argument("--disk", type=Path,
                     help="local original 800KiB ProDOS-order synthLAB.po")
     opts = ap.parse_args()
@@ -114,7 +163,7 @@ def main() -> None:
         try:
             invoke("extract_synthlab_piano.py", "--check", "--out", PIANO)
         except RuntimeError as exc:
-            if opts.check or opts.offline and disk is None:
+            if opts.check:
                 raise
             print("Existing SynthLAB ROM failed verification: will re-extract"
                   " from an authenticated source", file=sys.stderr)
@@ -125,6 +174,9 @@ def main() -> None:
             "or supply --disk to prepare an offline build."
         )
 
+    if not PIANO.is_file() and disk is None:
+        reuse_worktree_piano()
+
     if not PIANO.is_file():
         if disk is not None:
             if not disk.is_file():
@@ -133,7 +185,7 @@ def main() -> None:
         elif opts.offline:
             raise RuntimeError(
                 f"Offline piano ROM missing: {PIANO}\n"
-                "Set A2FPGA_SYNTHLAB_DISK to your synthLAB.po image, or pass "
+                "No verified ROM in registered worktrees. Set A2FPGA_SYNTHLAB_DISK to your synthLAB.po image, or pass "
                 "--disk /path/to/synthLAB.po; run once to populate local cache."
             )
         else:
