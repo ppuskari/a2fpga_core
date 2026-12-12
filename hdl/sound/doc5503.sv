@@ -2849,6 +2849,8 @@ module native_doc_stream_cursor (
     reg [45:0] adv_meta;
     reg [2:0] pending_track;
     reg [7:0] pending_step;
+    reg [22:0] pending_pos;
+    reg pending_looped;
     reg pending_advance;
     reg [7:0] armed,looped,fault,ended;
     wire [23:0] cfg_span={1'b0,cfg_limit}-{1'b0,cfg_repeat};
@@ -2878,17 +2880,23 @@ module native_doc_stream_cursor (
             if(accept_advance) begin
                 pending_track<=advance_track;
                 pending_step<=step;
+                // Capture the selected position alongside synchronous metadata.
+                // Forward an in-flight move on consecutive same-track requests.
+                // No extra cursor latency and no loss of adjacent steps.
+                pending_pos <= (advance_ok && pending_track==advance_track) ?
+                    adv_result : pos[advance_track];
+                pending_looped <= looped[advance_track];
             end
         end
     end
-    wire [22:0] adv_pos=pos[pending_track];
+    wire [22:0] adv_pos=pending_pos;
     wire [22:0] adv_limit=adv_meta[45:23];
     wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,pending_step};
     wire crosses=next_pos>={1'b0,adv_limit};
     wire [22:0] wrap_pos=next_pos[22:0]-adv_meta[22:0];
     // Select the final next address once, not once per descriptor bank.
     wire adv_fault=pending_step>8;
-    wire adv_stop=crosses && !looped[pending_track];
+    wire adv_stop=crosses && !pending_looped;
     wire [22:0] adv_result=(adv_fault || adv_stop)?adv_limit:
         crosses?wrap_pos:next_pos[22:0];
     wire advance_ok=pending_advance && armed[pending_track] && !fault[pending_track] && !ended[pending_track];
