@@ -1,7 +1,7 @@
 name: Native DOC direct transport
 on:
   push:
-    branches: ['petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1']
+    branches: ['petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3']
   workflow_dispatch:
 jobs:
   transport:
