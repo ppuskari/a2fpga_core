@@ -1,13 +1,15 @@
 name: Native DOC direct transport
 on:
   push:
-    branches: ['petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3']
+    branches: ['petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3','petar/m7-ntp-eight-stream-a3r1']
   workflow_dispatch:
 jobs:
   transport:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: |
           mkdir -p /tmp/native-doc
@@ -28,3 +30,5 @@ jobs:
           sed -n '/^module smm_doc_lease(/,$p' boards/a2n20v2-Enhanced/hdl/bl616/bl616_spi_connector.sv > /tmp/native-doc/lease.sv
           iverilog -g2012 -s tb_smm_doc_lease -o /tmp/native-doc/lease /tmp/native-doc/lease.sv boards/a2n20v2-Enhanced/tests/tb_smm_doc_lease.sv
           vvp /tmp/native-doc/lease
+
+      - run: python3 boards/a2n20v2-Enhanced/tests/test_a3r1_accumulator.py
