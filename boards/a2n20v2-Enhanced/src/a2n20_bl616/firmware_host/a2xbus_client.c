@@ -60,7 +60,8 @@ static int transfer(int fd, uint8_t *p, uint32_t n, int writing, uint32_t end) {
         if(r) return r;
         r=writing?lwip_send(fd,p,n,0):lwip_recv(fd,p,n,0);
         if(r<0 && transient()) continue;
-        if(r<=0) return IO;
+        if(r==0) {errno=ECONNRESET;return IO;}
+        if(r<0) return IO;
         p+=r; n-=(uint32_t)r;
     }
     return OK;
@@ -124,13 +125,13 @@ void a2xbus_probe(unsigned count) {
         uint32_t size=lengths[i&3u];
         if((int32_t)(run_end-now_ms())<=0) {rc=TIMEOUT;break;}
         for(uint32_t j=0;j<size;j++) payload[j]=(uint8_t)(i+j);
-        uint32_t t=now_ms();
+        uint32_t t=(uint32_t)bflb_mtimer_get_time_us();
         rc=rpc(fd,AXB_ECHO,i+2,size,&n,deadline(run_end));
         if(rc) break;
         if(n!=size) {rc=DATA;break;}
         for(uint32_t j=0;j<size;j++) if(payload[j]!=(uint8_t)(i+j)) {rc=DATA;break;}
         if(rc) break;
-        uint32_t rtt=now_ms()-t;
+        uint32_t rtt=(uint32_t)bflb_mtimer_get_time_us()-t;
         if(rtt<min) min=rtt;
         if(rtt>max) max=rtt;
         sum+=rtt; bytes+=size; done++;
@@ -141,6 +142,6 @@ finish:
     if(fd>=0) lwip_close(fd);
     osd_log("AXB %s STAGE=%s RC=%d ERR=%d",rc?"FAIL":"PASS",stage,rc,err);
     osd_log("AXB ECHO %u/%u BYTES=%u MS=%u",done,count,bytes,(unsigned)(now_ms()-start));
-    if(done) osd_log("AXB RTT MS MIN/AVG/MAX %u/%u/%u",(unsigned)min,(unsigned)(sum/done),(unsigned)max);
+    if(done) osd_log("AXB RTT US MIN/AVG/MAX %u/%u/%u",(unsigned)min,(unsigned)(sum/done),(unsigned)max);
     osd_log("AXB ALLOC FAIL +%u",lwip_alloc_failure_count()-alloc);
 }
