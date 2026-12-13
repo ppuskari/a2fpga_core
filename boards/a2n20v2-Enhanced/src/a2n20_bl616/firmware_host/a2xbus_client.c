@@ -6,6 +6,7 @@
 #include "a2xbus_client.h"
 #include "a2xbus_wire.h"
 #include "lwip/sockets.h"
+#include "lwip/err.h" /* use SDK-linked err_to_errno, not newlib socket constants */
 #include "lwip/inet.h"
 #include "lwip/netif.h"
 #include "bflb_mtimer.h"
@@ -35,8 +36,18 @@ static uint32_t deadline(uint32_t run_end) {
     int32_t left=(int32_t)(run_end-now);
     return left <= (int32_t)RPC_MS ? run_end : now+RPC_MS;
 }
+/* BL616 SDK v2.3.27 compiles lwIP with LWIP_PROVIDE_ERRNO.
+ * Its socket error numbers differ from newlib's <errno.h> (e.g.
+ * EINPROGRESS=115 in lwIP, 119 in newlib). errno storage is provided
+ * by __errno() in the SDK, but comparisons must use lwIP's mapping.
+ * Do not globally redefine errno macros or modify the SDK. */
+static int pending(int e) {
+    return e==err_to_errno(ERR_INPROGRESS) ||
+           e==err_to_errno(ERR_ALREADY) ||
+           e==err_to_errno(ERR_WOULDBLOCK);
+}
 static int transient(void) {
-    return errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR;
+    return pending(errno) || errno==EINTR;
 }
 static int ready(int fd, int writing, uint32_t end) {
     for (;;) {
@@ -60,7 +71,7 @@ static int transfer(int fd, uint8_t *p, uint32_t n, int writing, uint32_t end) {
         if(r) return r;
         r=writing?lwip_send(fd,p,n,0):lwip_recv(fd,p,n,0);
         if(r<0 && transient()) continue;
-        if(r==0) {errno=ECONNRESET;return IO;}
+        if(r==0) {errno=err_to_errno(ERR_RST);return IO;}
         if(r<0) return IO;
         p+=r; n-=(uint32_t)r;
     }
@@ -97,7 +108,8 @@ void a2xbus_probe(unsigned count) {
     int rc=IO,fd=-1,err=0;
     unsigned alloc=lwip_alloc_failure_count();
     const char *stage="SOCKET";
-    osd_log("AXB A1.2 %s:%u N=%u",A2XBUS_SERVER_IP,(unsigned)A2XBUS_SERVER_PORT,count);
+    osd_log("AXB A1.2R1 %s:%u N=%u",A2XBUS_SERVER_IP,(unsigned)A2XBUS_SERVER_PORT,count);
+    osd_log("AXB ERRMAP PROGRESS=%d LIBC=%d",err_to_errno(ERR_INPROGRESS),EINPROGRESS);
     fd=lwip_socket(AF_INET,SOCK_STREAM,0);
     if(fd<0) goto finish;
     stage="NONBLOCK";
@@ -105,13 +117,22 @@ void a2xbus_probe(unsigned count) {
     if(lwip_ioctl(fd,FIONBIO,&one)<0) goto finish;
     stage="CONNECT";
     if(lwip_connect(fd,(struct sockaddr *)&a,sizeof(a))<0) {
-        if(errno!=EINPROGRESS && errno!=EWOULDBLOCK && errno!=EALREADY) goto finish;
+        err=errno;
+        if(!pending(err)) goto finish;
+        stage="CONNECT WAIT";
+        err=0;
         rc=ready(fd,1,deadline(run_end));
         if(rc) goto finish;
+        stage="CONNECT SOERR";
         socklen_t len=sizeof(err);
         rc=IO;
-        if(lwip_getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len)<0 || err) goto finish;
+        if(lwip_getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len)<0) {
+            err=errno;
+            goto finish;
+        }
+        if(err) goto finish;
     }
+    osd_log("AXB TCP CONNECT OK");
     { int on=1; (void)lwip_setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on)); }
     stage="HELLO";
     rc=rpc(fd,AXB_HELLO,1,0,&n,deadline(run_end));
