@@ -159,6 +159,7 @@ target_sources(app PRIVATE
     fpga_jtag.c
     fpgaupdate.c
     telnetd.c
+    a2xbus_client.c
     sscbridge.c
     ftpd.c
     lwip_alloc_guard.c
@@ -198,6 +199,24 @@ set_source_files_properties(
     PROPERTIES COMPILE_DEFINITIONS "SSI263_R8_FAST_SWELL=1;SSI263_DIGITAL_NO_CARRIER=1"
 )
 target_link_libraries(app m)
+# M9 A1.2: endpoint is build-time configurable; default unconfigured.
+# No boot-time traffic, no persisted settings migration.
+set(A2XBUS_SERVER_IP "0.0.0.0" CACHE STRING "A2XBus lab IPv4 endpoint")
+set(A2XBUS_SERVER_PORT "48721" CACHE STRING "A2XBus lab TCP port")
+if(DEFINED ENV{A2XBUS_SERVER_IP})
+    set(A2XBUS_SERVER_IP "$ENV{A2XBUS_SERVER_IP}")
+endif()
+if(DEFINED ENV{A2XBUS_SERVER_PORT})
+    set(A2XBUS_SERVER_PORT "$ENV{A2XBUS_SERVER_PORT}")
+endif()
+if(NOT A2XBUS_SERVER_IP MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "A2XBus endpoint must be dotted IPv4")
+endif()
+if(NOT A2XBUS_SERVER_PORT MATCHES "^[1-9][0-9]*$" OR A2XBUS_SERVER_PORT GREATER 65535)
+    message(FATAL_ERROR "A2XBus TCP port must be 1..65535")
+endif()
+target_compile_definitions(app PRIVATE A2XBUS_SERVER_IP="${A2XBUS_SERVER_IP}" A2XBUS_SERVER_PORT=${A2XBUS_SERVER_PORT})
+message(STATUS "M9 A2XBus endpoint ${A2XBUS_SERVER_IP}:${A2XBUS_SERVER_PORT} (manual probe only)")
 sdk_set_main_file(main.c)
 
 project(a2n20_bl616_host)
