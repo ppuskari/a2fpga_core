@@ -35,6 +35,7 @@
 #include "boot_timeline.h"   /* 'b' = boot-milestone timeline */
 #include "media_mailbox.h" /* p/P = slot-3 media mailbox probe/loopback */
 #include "mcu_mod_audio.h" /* j/J, n/N, 1/0 jukebox controls */
+#include "a2xbus_client.h" /* x/X = manual A2XBus probe */
 
 #define TELNET_PORT     23
 /* Lightweight remote LIVE mirror; Telnet scrollback is deliberately not a
@@ -362,6 +363,7 @@ static void session(int fd)
                 "keys: c=console m=menu p/P=media test, j/J=jukebox folder/tree, n/N=next/prev, 1/0=once/repeat, k=stop\r\n"
                 "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
                 "SPI lab: 8=10MHz 9=20MHz; 7=toggle FTP load isolation\r\n"
+                "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
 
@@ -436,6 +438,11 @@ static void session(int fd)
             if(esc_st==0 && !menu_mode && ch=='k') {
                 mod_audio_request_stop();
                 tn_puts(fd,"\r\n-- MOD STOP REQUESTED --\r\n");
+                continue;
+            }
+            if (esc_st == 0 && !menu_mode && (ch=='x' || ch=='X')) {
+                tn_puts(fd,"\r\n-- AXB PROBE RUNNING; RESULTS IN CONSOLE --\r\n");
+                a2xbus_probe(ch=='x'?4u:1000u);
                 continue;
             }
             if (esc_st == 0 && !menu_mode && ch=='7') {
