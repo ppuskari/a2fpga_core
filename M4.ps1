@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k','petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1')
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k','petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
@@ -190,9 +190,14 @@ function Get-Verified-Binary-Hash {
             Fail "Expected compact dual-catalog firmware marker '$marker' absent. Inspect merged source and build log."
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1')) {
         foreach($marker in @('SMM T=','SMM NTP BEGIN','SMM NTP VERIFIED')) {
             if(-not $txt.Contains($marker)) { Fail "Expected SMM diagnostic '$marker' absent from Stage2." }
+        }
+    }
+    if((& git -C $root branch --show-current | Out-String).Trim() -eq 'petar/m9-a2xbus-a1') {
+        foreach($marker in @('AXB A1.2','AXB HELLO OK','AXB ECHO')) {
+            if(-not $txt.Contains($marker)) { Fail "Expected A2XBus diagnostic '$marker' absent from Stage2." }
         }
     }
     return (Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash
@@ -278,6 +283,10 @@ function Build-Stage2 {
         if($profileLine.Count -ne 1) { Fail 'A2R7 network profile missing or ambiguous in generated CMake cache.' }
         $record['networkProfile']=($profileLine[0].Line -split '=',2)[1]
         Write-Host "A2R7 network profile: $($record.networkProfile)"
+    }
+    if($record.branch -eq 'petar/m9-a2xbus-a1') {
+        $record['a2xbusEndpoint']=if($env:A2XBUS_SERVER_IP){$env:A2XBUS_SERVER_IP}else{'0.0.0.0'}
+        $record['a2xbusPort']=if($env:A2XBUS_SERVER_PORT){$env:A2XBUS_SERVER_PORT}else{'48721'}
     }
     $record | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
     Write-Host "SHA256: $hash"
