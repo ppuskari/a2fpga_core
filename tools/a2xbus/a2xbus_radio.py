@@ -49,7 +49,8 @@ def command(args):
         base += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                  "-af", "volume=0.2"]
     else:
-        base += ["-rw_timeout", "5000000", "-i", args.url]
+        base += ["-rw_timeout", "5000000", "-i", args.url,
+                 "-af", f"volume={args.gain:.6f}"]
     return base + ["-vn", "-sn", "-dn", "-ac", "2", "-ar", "44100",
                    "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
 
@@ -92,7 +93,11 @@ def main():
     source = ap.add_mutually_exclusive_group(required=True)
     source.add_argument("--tone", action="store_true")
     source.add_argument("--url", help="operator-selected HTTP(S) radio stream")
+    ap.add_argument("--gain", type=float, default=0.5,
+                    help="radio volume multiplier 0..1; default 0.5")
     args = ap.parse_args()
+    if not 0 <= args.gain <= 1:
+        ap.error("--gain must be between 0 and 1")
     allowed = {str(ipaddress.IPv4Address(ip)) for ip in args.allow}
     if args.url and not args.url.lower().startswith(("http://", "https://")):
         ap.error("use an HTTP(S) stream URL")
