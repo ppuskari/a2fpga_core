@@ -75,13 +75,14 @@ def serve_client(conn, peer, args):
             seq = (seq + 1) & 0xffffffff
             data = read_pcm(proc.stdout)
     finally:
+        # Close reader first: a blocked ffmpeg pipe writer can then exit.
+        proc.stdout.close()
         proc.terminate()
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        proc.stdout.close()
         print(f"AXR CLOSE {peer} blocks={count}", flush=True)
 
 def main():
