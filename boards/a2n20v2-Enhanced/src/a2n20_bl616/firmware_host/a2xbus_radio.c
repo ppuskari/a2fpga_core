@@ -48,7 +48,8 @@ void axradio_request(bool start) {
     __atomic_store_n(&request,start?1u:2u,__ATOMIC_RELEASE);
 }
 bool axradio_active(void) {
-    return __atomic_load_n(&active,__ATOMIC_ACQUIRE)!=0u;
+    return __atomic_load_n(&active,__ATOMIC_ACQUIRE)!=0u ||
+           __atomic_load_n(&request,__ATOMIC_ACQUIRE)==1u;
 }
 static void ctrl(uint32_t addr,uint8_t val) {
     fpga_spi_xfer_write(PCM_SPACE,addr,&val,1u);
@@ -178,6 +179,7 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
             if(!snapshot()){finish("PCM LINK",0);return;}
             uint16_t avail=free_frames();
             if(avail>PCM_FRAMES){finish("PCM STATUS",0);return;}
+            if(status[10] || status[11]){finish("PCM OVERFLOW",0);return;}
             if(enabled) {
                 uint16_t count=udr();
                 uint16_t level=(uint16_t)(PCM_FRAMES-avail);
@@ -194,7 +196,10 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
                 low=PCM_FRAMES;last_report=ms();
                 osd_log("AXR PLAY PREFILL=%u",(unsigned)(PCM_FRAMES-avail));
             }
-            if(avail<BLOCK_FRAMES)return;
+            /* PC v1 free count bytes are not atomically latched in RTL.
+             * While consuming, a low/high rollover can overstate free by
+             * up to 255 frames. Leave that margin rather than overrun FIFO. */
+            if(avail < BLOCK_FRAMES+(enabled?255u:0u))return;
             fpga_spi_xfer_write(PCM_SPACE,0,scratch,AXB_MAX);
             ++blocks;++seq;
             if(enabled && (uint32_t)(ms()-last_report)>=10000u) {
