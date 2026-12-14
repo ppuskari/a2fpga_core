@@ -1,0 +1,213 @@
+/* M9 radio A1: AXB1 framed PCM stream, single owner of SPACE6 via modpcm.
+ * No separate task, heap buffer, SDRAM allocation, or SPI lock across network
+ * operations. Never run network receive in the local MOD playback path.
+ * Each tick has bounded work; TCP receive-window provides backpressure. */
+#include "a2xbus_radio.h"
+#include "a2xbus_wire.h"
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+#include "lwip/err.h"
+#include "lwip/netif.h"
+#include "fpga_spi.h"
+#include "bflb_mtimer.h"
+#include "osd_console.h"
+#include "lwip_alloc_guard.h"
+#include <errno.h>
+#include <string.h>
+
+#ifndef A2XBUS_RADIO_IP
+#define A2XBUS_RADIO_IP "0.0.0.0"
+#endif
+#ifndef A2XBUS_RADIO_PORT
+#define A2XBUS_RADIO_PORT 48722
+#endif
+#define RADIO_OPEN 0x10u
+#define RADIO_PCM  0x11u
+#define PCM_SPACE 6u
+#define PCM_CTRL 0x800000u
+#define PCM_ENABLE 0x800001u
+#define PCM_FRAMES 2048u
+#define BLOCK_FRAMES 256u
+#define PREFILL_FRAMES 1536u
+#define START_TIMEOUT 10000u
+#define DATA_TIMEOUT 3000u
+enum { IDLE, CONNECTING, SENDING, ACK_HEADER, ACK_DATA, DATA_HEADER, DATA_BODY, READY };
+static unsigned request, active;
+static int fd=-1;
+static unsigned state, pos;
+static uint32_t seq, last_ms, last_report, crc, blocks, rebuffer, alloc_base;
+static uint16_t low, prev_udr;
+static bool claimed, enabled;
+static uint8_t header[AXB_HEADER], status[16];
+static uint32_t ms(void) { return (uint32_t)bflb_mtimer_get_time_ms(); }
+static bool again(int e) {
+    return e==err_to_errno(ERR_WOULDBLOCK) || e==err_to_errno(ERR_INPROGRESS) ||
+           e==err_to_errno(ERR_ALREADY) || e==EINTR;
+}
+void axradio_request(bool start) {
+    __atomic_store_n(&request,start?1u:2u,__ATOMIC_RELEASE);
+}
+bool axradio_active(void) {
+    return __atomic_load_n(&active,__ATOMIC_ACQUIRE)!=0u;
+}
+static void ctrl(uint32_t addr,uint8_t val) {
+    fpga_spi_xfer_write(PCM_SPACE,addr,&val,1u);
+}
+static bool snapshot(void) {
+    fpga_spi_xfer_read(PCM_SPACE,PCM_CTRL,status,sizeof status);
+    return status[0]==0x50 && status[1]==0x43 && status[2]==1u;
+}
+static uint16_t free_frames(void) {
+    return (uint16_t)(status[6]|((uint16_t)status[7]<<8));
+}
+static uint16_t udr(void) {
+    return (uint16_t)(status[8]|((uint16_t)status[9]<<8));
+}
+static void finish(const char *why,int err) {
+    if(claimed) {ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);}
+    if(fd>=0) {lwip_close(fd);fd=-1;}
+    if(state!=IDLE)
+        osd_log("AXR END %s ERR=%d BLK=%lu RB=%lu ALLOC+%u",why,err,
+                (unsigned long)blocks,(unsigned long)rebuffer,
+                lwip_alloc_failure_count()-alloc_base);
+    state=IDLE;claimed=enabled=false;pos=0;
+    __atomic_store_n(&active,0u,__ATOMIC_RELEASE);
+}
+void axradio_preempt(void) {
+    /* Executed only by modpcm immediately before a local playback request. */
+    __atomic_exchange_n(&request,0u,__ATOMIC_ACQ_REL);
+    if(state!=IDLE)finish("LOCAL MOD",0);
+}
+static void next(unsigned s) {state=s;pos=0;last_ms=ms();}
+static void open_radio(void) {
+    struct sockaddr_in a;
+    memset(&a,0,sizeof a);
+    a.sin_family=AF_INET;a.sin_port=htons(A2XBUS_RADIO_PORT);
+    if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a.sin_addr) || !a.sin_addr.s_addr) {
+        osd_log("AXR NO NET OR ENDPOINT");return;
+    }
+    __atomic_store_n(&active,1u,__ATOMIC_RELEASE);
+    alloc_base=lwip_alloc_failure_count();blocks=rebuffer=0;low=PCM_FRAMES;
+    seq=2;claimed=enabled=false;next(CONNECTING);
+    osd_log("AXR A1 %s:%u",A2XBUS_RADIO_IP,(unsigned)A2XBUS_RADIO_PORT);
+    fd=lwip_socket(AF_INET,SOCK_STREAM,0);
+    if(fd<0){finish("SOCKET",errno);return;}
+    unsigned long one=1;
+    if(lwip_ioctl(fd,FIONBIO,&one)<0){finish("NONBLOCK",errno);return;}
+    int rc=lwip_connect(fd,(struct sockaddr *)&a,sizeof a);
+    if(rc<0 && !again(errno)){finish("CONNECT",errno);return;}
+    if(rc==0) {
+        axb_header(header,RADIO_OPEN,1,NULL,0);next(SENDING);
+    }
+}
+static bool validate(uint8_t op,uint32_t s,uint32_t n) {
+    return !memcmp(header,"AXB1",4) && header[4]==1 && header[5]==op &&
+           header[6]==0 && header[7]==AXB_RESPONSE &&
+           axb_get32(header+8)==s && axb_get32(header+12)==n;
+}
+/* Return 1 when entire buffer has arrived, 0 when incomplete, -1 on failure.
+ * A partial frame never reaches the PCM FIFO. */
+static int rx(uint8_t *p,unsigned n) {
+    int r=lwip_recv(fd,p+pos,n-pos,0);
+    if(r<0 && again(errno))return 0;
+    if(r<=0){finish(r==0?"EOF":"RECV",r==0?0:errno);return -1;}
+    pos+=(unsigned)r;last_ms=ms();return pos==n?1:0;
+}
+void axradio_poll(bool mod_busy,uint8_t *scratch) {
+    unsigned cmd=__atomic_exchange_n(&request,0u,__ATOMIC_ACQ_REL);
+    if(cmd==2u && state!=IDLE){finish("STOP",0);return;}
+    if(mod_busy) {
+        if(state!=IDLE)finish("LOCAL MOD",0);
+        if(cmd==1u)osd_log("AXR BUSY: STOP MOD FIRST");
+        return;
+    }
+    if(cmd==1u) {
+        if(state!=IDLE)osd_log("AXR ALREADY ACTIVE");
+        else open_radio();
+    }
+    if(state==IDLE)return;
+    if((uint32_t)(ms()-last_ms)>(claimed?DATA_TIMEOUT:START_TIMEOUT)) {
+        finish("TIMEOUT",0);return;
+    }
+    /* At most six short steps per audio tick; no blocking select or recv. */
+    for(unsigned steps=0;steps<6 && state!=IDLE;steps++) {
+        switch(state) {
+        case CONNECTING: {
+            fd_set w,e;FD_ZERO(&w);FD_ZERO(&e);FD_SET(fd,&w);FD_SET(fd,&e);
+            struct timeval tv={0,0};
+            int r=lwip_select(fd+1,NULL,&w,&e,&tv);
+            if(r<0){if(again(errno))return;finish("SELECT",errno);return;}
+            if(!r)return;
+            int err=0;socklen_t len=sizeof err;
+            if(lwip_getsockopt(fd,SOL_SOCKET,SO_ERROR,&err,&len)<0){finish("SO_ERROR",errno);return;}
+            if(err){finish("CONNECT",err);return;}
+            axb_header(header,RADIO_OPEN,1,NULL,0);next(SENDING);
+            break;
+        }
+        case SENDING: {
+            int r=lwip_send(fd,header+pos,AXB_HEADER-pos,0);
+            if(r<0 && again(errno))return;
+            if(r<=0){finish("OPEN SEND",r<0?errno:0);return;}
+            pos+=(unsigned)r;last_ms=ms();
+            if(pos<AXB_HEADER)return;
+            next(ACK_HEADER);break;
+        }
+        case ACK_HEADER:
+            if(rx(header,AXB_HEADER)!=1)return;
+            if(!validate(RADIO_OPEN,1,8)){finish("OPEN HEADER",0);return;}
+            crc=axb_get32(header+16);next(ACK_DATA);break;
+        case ACK_DATA:
+            if(rx(scratch,8)!=1)return;
+            if(axb_crc(scratch,8)!=crc || axb_get32(scratch)!=44100u ||
+               scratch[4]!=2 || scratch[5]!=16 || scratch[6]!=1 || scratch[7]!=0) {
+                finish("FORMAT",0);return;
+            }
+            if(!snapshot()){finish("FPGA PC V1 REQUIRED",0);return;}
+            claimed=true;ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);
+            osd_log("AXR OPEN 44100 S16LE STEREO");
+            next(DATA_HEADER);break;
+        case DATA_HEADER:
+            if(rx(header,AXB_HEADER)!=1)return;
+            if(!validate(RADIO_PCM,seq,AXB_MAX)){finish("PCM HEADER",0);return;}
+            crc=axb_get32(header+16);next(DATA_BODY);break;
+        case DATA_BODY:
+            if(rx(scratch,AXB_MAX)!=1)return;
+            if(axb_crc(scratch,AXB_MAX)!=crc){finish("PCM CRC",0);return;}
+            next(READY);break;
+        case READY: {
+            if(!snapshot()){finish("PCM LINK",0);return;}
+            uint16_t avail=free_frames();
+            if(avail>PCM_FRAMES){finish("PCM STATUS",0);return;}
+            if(enabled) {
+                uint16_t count=udr();
+                uint16_t level=(uint16_t)(PCM_FRAMES-avail);
+                if(level<low)low=level;
+                if(count!=prev_udr) {
+                    /* Do not let an empty FIFO click indefinitely. Rebuffer
+                     * from this validated pending frame, then restart. */
+                    rebuffer++;ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);
+                    enabled=false;return;
+                }
+            }
+            if(!enabled && PCM_FRAMES-avail>=PREFILL_FRAMES) {
+                prev_udr=udr();ctrl(PCM_ENABLE,1);enabled=true;
+                low=PCM_FRAMES;last_report=ms();
+                osd_log("AXR PLAY PREFILL=%u",(unsigned)(PCM_FRAMES-avail));
+            }
+            if(avail<BLOCK_FRAMES)return;
+            fpga_spi_xfer_write(PCM_SPACE,0,scratch,AXB_MAX);
+            ++blocks;++seq;
+            if(enabled && (uint32_t)(ms()-last_report)>=10000u) {
+                osd_log("AXR BLK=%lu LOW=%u UDR=%u RB=%lu ALLOC+%u",
+                        (unsigned long)blocks,(unsigned)low,(unsigned)udr(),
+                        (unsigned long)rebuffer,lwip_alloc_failure_count()-alloc_base);
+                low=PCM_FRAMES;last_report=ms();
+            }
+            next(DATA_HEADER);
+            /* One block per tick. At 44.1 kHz it represents 5.8 ms. */
+            return;
+        }
+        default:finish("STATE",0);return;
+        }
+    }
+}
