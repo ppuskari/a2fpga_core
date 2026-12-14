@@ -36,6 +36,7 @@
 #include "media_mailbox.h" /* p/P = slot-3 media mailbox probe/loopback */
 #include "mcu_mod_audio.h" /* j/J, n/N, 1/0 jukebox controls */
 #include "a2xbus_client.h" /* x/X = manual A2XBus probe */
+#include "a2xbus_radio.h"
 
 #define TELNET_PORT     23
 /* Lightweight remote LIVE mirror; Telnet scrollback is deliberately not a
@@ -364,6 +365,7 @@ static void session(int fd)
                 "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
                 "SPI lab: 8=10MHz 9=20MHz; 7=toggle FTP load isolation\r\n"
                 "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
+                "A2XBus radio: r=start R=stop (stop MOD first)\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
 
@@ -440,7 +442,16 @@ static void session(int fd)
                 tn_puts(fd,"\r\n-- MOD STOP REQUESTED --\r\n");
                 continue;
             }
+            if (esc_st == 0 && !menu_mode && (ch=='r' || ch=='R')) {
+                axradio_request(ch=='r');
+                tn_puts(fd,ch=='r'?"\r\n-- AXR START REQUESTED --\r\n":"\r\n-- AXR STOP REQUESTED --\r\n");
+                continue;
+            }
             if (esc_st == 0 && !menu_mode && (ch=='x' || ch=='X')) {
+                if(axradio_active()) {
+                    tn_puts(fd,"\r\n-- STOP RADIO BEFORE ECHO LAB --\r\n");
+                    continue;
+                }
                 tn_puts(fd,"\r\n-- AXB PROBE RUNNING; RESULTS IN CONSOLE --\r\n");
                 a2xbus_probe(ch=='x'?4u:1000u);
                 continue;
