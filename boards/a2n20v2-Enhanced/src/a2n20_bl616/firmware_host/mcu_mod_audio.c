@@ -8,6 +8,7 @@
  * sound sample-bank generation, or NTP instrument translation.
  */
 #include "mcu_mod_audio.h"
+#include "a2xbus_radio.h"
 #include "mcu_mod_jukebox.h"
 #include "mcu_mod_format.h"
 #include "mod_filename.h"
@@ -529,6 +530,10 @@ void mod_audio_task(void *arg)
         const bool replay=__atomic_exchange_n(&s_replay,0u,__ATOMIC_ACQ_REL)!=0u;
         const uint32_t nav=__atomic_exchange_n(&s_nav,0u,__ATOMIC_ACQ_REL);
         const bool stop=__atomic_exchange_n(&s_stop,0u,__ATOMIC_ACQ_REL)!=0u;
+        /* Same task is the exclusive owner of SPACE6. Local controls
+         * preempt radio before the existing player can reset/write PCM. */
+        if(stop || jukebox || selected || resume || nav || replay)
+            axradio_preempt();
         if(stop) {
             if(playing){player_release();playing=false;}
             mod_now_playing_clear();
@@ -624,6 +629,7 @@ void mod_audio_task(void *arg)
             playing=start_song(s_last_request,0u,0u);
             blocks=window=0;
         }
+        axradio_poll(playing,(uint8_t *)s_pcm);
         bool fast_refill=false;
         if(playing) {
             if(!pcm_read_status()) {
