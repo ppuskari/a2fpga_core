@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""A2XBus radio A1: one explicitly authorized LAN PCM consumer.
+Separate port from A1 ECHO. No remote URL selection or shell execution.
+Linux/Pi/Debian only; ffmpeg handles compressed stream and resampling."""
+import argparse
+import ipaddress
+import os
+import select
+import socket
+import struct
+import subprocess
+import time
+import zlib
+
+HEADER = struct.Struct("!4sBBHIII")
+FORMAT = struct.Struct("!IBBBB")
+OPEN, PCM, RESPONSE = 0x10, 0x11, 1
+BLOCK = 1024
+
+def packet(op, seq, data=b"", flags=RESPONSE):
+    return HEADER.pack(b"AXB1", 1, op, flags, seq, len(data),
+                       zlib.crc32(data) & 0xffffffff) + data
+
+def recv_exact(sock, count):
+    result = bytearray()
+    while len(result) < count:
+        part = sock.recv(count - len(result))
+        if not part:
+            raise EOFError("client closed")
+        result.extend(part)
+    return bytes(result)
+
+def read_pcm(pipe):
+    data = bytearray()
+    deadline = time.monotonic() + 8
+    while len(data) < BLOCK:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+            raise TimeoutError("decoder produced no complete PCM block")
+        part = os.read(pipe.fileno(), BLOCK - len(data))
+        if not part:
+            raise EOFError("decoder ended")
+        data.extend(part)
+    return bytes(data)
+
+def command(args):
+    base = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning"]
+    if args.tone:
+        base += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                 "-af", "volume=0.2"]
+    else:
+        base += ["-rw_timeout", "5000000", "-i", args.url]
+    return base + ["-vn", "-sn", "-dn", "-ac", "2", "-ar", "44100",
+                   "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
+
+def serve_client(conn, peer, args):
+    conn.settimeout(5)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+    if recv_exact(conn, HEADER.size) != packet(OPEN, 1, flags=0):
+        raise ValueError("invalid RADIO_OPEN")
+    proc = subprocess.Popen(command(args), stdout=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, bufsize=0)
+    count = 0
+    try:
+        # Decode the first block before advertising success.
+        data = read_pcm(proc.stdout)
+        conn.sendall(packet(OPEN, 1, FORMAT.pack(44100, 2, 16, 1, 0)))
+        print(f"AXR OPEN {peer} 44100 S16LE stereo", flush=True)
+        seq = 2
+        while True:
+            conn.sendall(packet(PCM, seq, data))
+            count += 1
+            seq = (seq + 1) & 0xffffffff
+            data = read_pcm(proc.stdout)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+        print(f"AXR CLOSE {peer} blocks={count}", flush=True)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--bind", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=48722)
+    ap.add_argument("--allow", required=True, action="append",
+                    help="permitted client IPv4; repeat for multiple addresses")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--tone", action="store_true")
+    source.add_argument("--url", help="operator-selected HTTP(S) radio stream")
+    args = ap.parse_args()
+    allowed = {str(ipaddress.IPv4Address(ip)) for ip in args.allow}
+    if args.url and not args.url.lower().startswith(("http://", "https://")):
+        ap.error("use an HTTP(S) stream URL")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((args.bind, args.port))
+        listener.listen(1)
+        print(f"AXR A1 {args.bind}:{args.port}; allow={sorted(allowed)}", flush=True)
+        while True:
+            conn, (peer, _) = listener.accept()
+            with conn:
+                if peer not in allowed:
+                    print(f"AXR DENY {peer}", flush=True)
+                    continue
+                try:
+                    serve_client(conn, peer, args)
+                except (OSError, EOFError, ValueError) as exc:
+                    print(f"AXR END {peer}: {exc}", flush=True)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
