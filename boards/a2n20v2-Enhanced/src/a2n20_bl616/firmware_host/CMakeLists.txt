@@ -160,6 +160,7 @@ target_sources(app PRIVATE
     fpgaupdate.c
     telnetd.c
     a2xbus_client.c
+    a2xbus_radio.c
     sscbridge.c
     ftpd.c
     lwip_alloc_guard.c
@@ -217,6 +218,23 @@ if(NOT A2XBUS_SERVER_PORT MATCHES "^[1-9][0-9]*$" OR A2XBUS_SERVER_PORT GREATER 
 endif()
 target_compile_definitions(app PRIVATE A2XBUS_SERVER_IP="${A2XBUS_SERVER_IP}" A2XBUS_SERVER_PORT=${A2XBUS_SERVER_PORT})
 message(STATUS "M9 A2XBus endpoint ${A2XBUS_SERVER_IP}:${A2XBUS_SERVER_PORT} (manual probe only)")
+# Radio endpoint can differ from the diagnostic daemon. No boot-time traffic.
+set(A2XBUS_RADIO_IP "${A2XBUS_SERVER_IP}" CACHE STRING "Radio gateway IPv4")
+set(A2XBUS_RADIO_PORT "48722" CACHE STRING "Radio gateway TCP port")
+if(DEFINED ENV{A2XBUS_RADIO_IP})
+    set(A2XBUS_RADIO_IP "$ENV{A2XBUS_RADIO_IP}")
+endif()
+if(DEFINED ENV{A2XBUS_RADIO_PORT})
+    set(A2XBUS_RADIO_PORT "$ENV{A2XBUS_RADIO_PORT}")
+endif()
+if(NOT A2XBUS_RADIO_IP MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "Radio endpoint must be dotted IPv4")
+endif()
+if(NOT A2XBUS_RADIO_PORT MATCHES "^[1-9][0-9]*$" OR A2XBUS_RADIO_PORT GREATER 65535)
+    message(FATAL_ERROR "Radio TCP port must be 1..65535")
+endif()
+target_compile_definitions(app PRIVATE A2XBUS_RADIO_IP="${A2XBUS_RADIO_IP}" A2XBUS_RADIO_PORT=${A2XBUS_RADIO_PORT})
+message(STATUS "M9 radio endpoint ${A2XBUS_RADIO_IP}:${A2XBUS_RADIO_PORT} (manual only)")
 sdk_set_main_file(main.c)
 
 project(a2n20_bl616_host)
