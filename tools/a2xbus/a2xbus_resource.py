@@ -67,10 +67,11 @@ class ResourceClient:
     def describe(self):
         return descriptor(self.rpc(DESCRIBE))
     def search(self, query="", offset=0, view="catalog"):
-        q=query.encode("ascii")
+        live={"radio-browser":"@B:","internet-radio":"@I:"}.get(view)
+        q=((live or "")+query).encode("ascii")
         if len(q)>64 or not 0<=offset<=65535:
             raise ValueError("query/offset out of bounds")
-        if view!="catalog":
+        if view!="catalog" and not live:
             if view not in ("favorites","history"):raise ValueError("invalid view")
             ids=self.profiles.get(self.profile_key,view)
             rows=[]
@@ -78,7 +79,11 @@ class ResourceClient:
             rows=[s for s in rows if query.casefold() in (s["name"]+" "+s["genre"]).casefold()]
             return dict(offset=offset,total=len(rows),stations=rows[offset:offset+8])
         data=self.rpc(SEARCH,struct.pack("!H",offset)+q)
-        return self.parse_page(data,offset)
+        page=self.parse_page(data,offset)
+        if live and not page["stations"] and page["total"] in (65534,65535):
+            page["state"]="pending" if page["total"]==65535 else "failed"
+            page["total"]=0
+        return page
     @staticmethod
     def parse_page(data,offset):
         start,total,count=SEARCH_HEADER.unpack_from(data)
@@ -135,7 +140,7 @@ def main():
     sub=p.add_subparsers(dest="cmd",required=True)
     d=sub.add_parser("discover");d.add_argument("--address",default="255.255.255.255")
     sub.add_parser("describe")
-    q=sub.add_parser("search");q.add_argument("query",nargs="?",default="");q.add_argument("--offset",type=int,default=0);q.add_argument("--view",choices=("catalog","favorites","history"),default="catalog")
+    q=sub.add_parser("search");q.add_argument("query",nargs="?",default="");q.add_argument("--offset",type=int,default=0);q.add_argument("--view",choices=("catalog","radio-browser","internet-radio","favorites","history"),default="catalog")
     f=sub.add_parser("favorite");f.add_argument("id",type=int);f.add_argument("--remove",action="store_true")
     t=sub.add_parser("select");t.add_argument("id",type=int)
     sub.add_parser("status")
