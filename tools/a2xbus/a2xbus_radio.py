@@ -54,7 +54,7 @@ def command(args):
     return base + ["-vn", "-sn", "-dn", "-ac", "2", "-ar", "44100",
                    "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
 
-def serve_client(conn, peer, args):
+def serve_client(conn, peer, args, on_open=None):
     conn.settimeout(5)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
@@ -68,6 +68,7 @@ def serve_client(conn, peer, args):
         data = read_pcm(proc.stdout)
         conn.sendall(packet(OPEN, 1, FORMAT.pack(44100, 2, 16, 1, 0)))
         print(f"AXR OPEN {peer} 44100 S16LE stereo", flush=True)
+        if on_open: on_open()
         seq = 2
         while True:
             conn.sendall(packet(PCM, seq, data))
