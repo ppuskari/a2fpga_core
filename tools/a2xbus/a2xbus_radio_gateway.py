@@ -7,8 +7,7 @@ Selection applies at the next PCM OPEN, never silently interrupts audio.
 import argparse
 import ipaddress
 import json
-import os
-import tempfile
+import secrets
 import time
 import socket
 import socketserver
@@ -26,8 +25,9 @@ CAPS, SEARCH, SELECT, STATUS = 0x20, 0x21, 0x22, 0x23
 DESCRIBE, SEARCH_SMALL = 0x24, 0x25
 FAVORITES_SMALL, HISTORY_SMALL, FAVORITE_SET = 0x26, 0x27, 0x28
 FAVORITES, HISTORY = 0x29, 0x2a
-FEATURES = 0x1f
-FAVORITE_LIMIT, HISTORY_LIMIT = 128, 32
+LOOKUP, ROUTE_SET, ROUTE_POLL = 0x2b, 0x31, 0x32
+FEATURES = 0x27 # catalog/select/status + stateless lookup
+ROUTE_FEATURE = 0x40
 SMALL_PAGE = 3
 RESOURCE = struct.Struct('!BBBBHH32s')  # version, type, features, small page, PCM/control ports, name
 RESPONSE, ERROR = 1, 2
@@ -73,7 +73,7 @@ def load_catalog(path):
     return out
 
 class State:
-    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, state_path=None):
+    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=()):
         if default not in catalog:
             raise ValueError("default ID not present in catalog")
         self.catalog, self.default, self.gain = catalog, default, gain
@@ -81,74 +81,50 @@ class State:
         self.pcm_port, self.control_port = pcm_port, control_port
         self.lock = threading.Lock()
         self.selected, self.active = {}, {}
-        self.state_path = Path(state_path) if state_path else None
-        self.profiles = {}
-        if self.state_path and self.state_path.exists():
-            raw = json.loads(self.state_path.read_text(encoding='utf-8'))
-            if raw.get('version') != 1 or not isinstance(raw.get('peers'), dict):
-                raise ValueError('invalid profile store')
-            for peer, profile in raw['peers'].items():
-                ipaddress.IPv4Address(peer)
-                self.profiles[peer] = {k:list(dict.fromkeys(i for i in profile[k] if type(i)==int and i in catalog))[:limit]
-                    for k,limit in (('favorites',FAVORITE_LIMIT),('history',HISTORY_LIMIT))}
+        self.routes=set(routes) # explicit (controller IP, sink IP)
+        self.pending={}
         self.changed = threading.Condition(self.lock)
-
-    def save_profile(self, peer, profile):
-        # Caller holds lock. Atomic replacement; failed writes do not alter memory.
-        updated = dict(self.profiles)
-        updated[peer] = profile
-        if self.state_path:
-            target = self.state_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(prefix=target.name+'.', dir=target.parent)
-            try:
-                with os.fdopen(fd,'w',encoding='utf-8') as f:
-                    json.dump(dict(version=1,peers=updated), f, sort_keys=True)
-                    f.flush(); os.fsync(f.fileno())
-                os.replace(tmp,target)
-            finally:
-                if os.path.exists(tmp): os.unlink(tmp)
-        self.profiles = updated
-
-    def note_play(self, peer, sid):
-        with self.lock:
-            old=self.profiles.get(peer,dict(favorites=[],history=[]))
-            profile=dict(favorites=old['favorites'],history=([sid]+[i for i in old['history'] if i!=sid])[:HISTORY_LIMIT])
-            try: self.save_profile(peer,profile)
-            except OSError as exc: print(f'AXR HISTORY SAVE FAILED: {exc}',flush=True)
 
     def control(self, peer, op, data):
         if op == CAPS and not data:
             # protocol major/minor, page size, capability bits, printable gateway name
             return bytes((1, 1, PAGE, 7)) + display(self.name, 32)
         if op == DESCRIBE and not data:
-            return RESOURCE.pack(1, 1, FEATURES, SMALL_PAGE, self.pcm_port, self.control_port, display(self.name, 32))
-        if op in (SEARCH, SEARCH_SMALL, FAVORITES_SMALL, HISTORY_SMALL, FAVORITES, HISTORY) and 2 <= len(data) <= 66:
+            return RESOURCE.pack(1, 1, FEATURES | (ROUTE_FEATURE if any(c==peer for c,_ in self.routes) else 0), SMALL_PAGE, self.pcm_port, self.control_port, display(self.name, 32))
+        if op in (SEARCH, SEARCH_SMALL) and 2 <= len(data) <= 66:
             offset = int.from_bytes(data[:2], "big")
             query = data[2:].decode("ascii").strip().casefold()
+            matches=[s for s in self.catalog.values() if query in (s['name']+' '+s['genre']+' '+s.get('search','')).casefold()]
+            size = PAGE if op == SEARCH else SMALL_PAGE
+            page=matches[offset:offset+size]
+            return SEARCH_HEADER.pack(offset,len(matches),len(page))+b"".join(
+                RECORD.pack(s["id"],s["bitrate"],display(s["name"],40),display(s["genre"],20)) for s in page)
+        if op == LOOKUP and len(data) in (4,8,12,16,20,24,28,32):
+            ids=struct.unpack("!"+"I"*(len(data)//4),data)
+            # Preserve order and cardinality even if the catalog removed a saved ID.
+            records=[self.catalog.get(i,dict(id=i,bitrate=0,name="[Station unavailable]",genre="")) for i in ids]
+            return SEARCH_HEADER.pack(0,len(ids),len(ids))+b"".join(
+                RECORD.pack(s["id"],s["bitrate"],display(s["name"],40),display(s["genre"],20)) for s in records)
+        if op == ROUTE_SET and len(data)==9:
+            sink=socket.inet_ntoa(data[:4])
+            action,sid=struct.unpack("!BI",data[4:])
+            if (peer,sink) not in self.routes:raise ValueError("route not authorized")
+            if action not in (1,2) or (action==1 and sid not in self.catalog) or (action==2 and sid):raise ValueError("invalid route")
             with self.lock:
-                profile=self.profiles.get(peer,dict(favorites=[],history=[]))
-                if op in (FAVORITES_SMALL,FAVORITES): ids=list(profile['favorites'])
-                elif op in (HISTORY_SMALL,HISTORY): ids=list(profile['history'])
-                else: ids=list(self.catalog)
-            matches=[self.catalog[i] for i in ids if query in (self.catalog[i]['name']+' '+self.catalog[i]['genre']+' '+self.catalog[i].get('search','')).casefold()]
-            size = PAGE if op in (SEARCH,FAVORITES,HISTORY) else SMALL_PAGE
-            page = matches[offset:offset + size]
-            return SEARCH_HEADER.pack(offset, len(matches), len(page)) + b"".join(
-                RECORD.pack(s["id"], s["bitrate"], display(s["name"], 40),
-                            display(s["genre"], 20)) for s in page)
-        if op == FAVORITE_SET and len(data)==5:
-            sid, enabled=struct.unpack('!IB',data)
-            if sid not in self.catalog or enabled not in (0,1): raise ValueError('invalid favorite')
+                ident=secrets.randbits(32) or 1
+                self.pending[sink]=(ident,action,sid,time.monotonic()+15)
+            return struct.pack("!I",ident)
+        if op == ROUTE_POLL and len(data)==4:
+            if not any(s==peer for _,s in self.routes):raise ValueError("sink not authorized")
+            ack=struct.unpack("!I",data)[0]
             with self.lock:
-                old=self.profiles.get(peer,dict(favorites=[],history=[]))
-                favorites=list(old['favorites'])
-                if enabled and sid not in favorites:
-                    if len(favorites)>=FAVORITE_LIMIT: raise ValueError('favorites full')
-                    favorites.append(sid)
-                if not enabled and sid in favorites: favorites.remove(sid)
-                self.save_profile(peer,dict(favorites=favorites,history=old['history']))
-            return data
+                entry=self.pending.get(peer)
+                if entry and (entry[0]==ack or entry[3]<time.monotonic()):
+                    self.pending.pop(peer,None);entry=None
+                if not entry:return bytes(9)
+                ident,action,sid,_=entry
+                if action==1:self.selected[peer]=sid
+                return struct.pack("!IBI",ident,action,sid)
         if op == SELECT and len(data) == 4:
             sid = int.from_bytes(data, "big")
             if sid not in self.catalog:
@@ -215,7 +191,7 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                     reserved=True
                 args=SimpleNamespace(tone=False,url=state.catalog[sid]['url'],gain=state.gain)
                 print(f"AXR SELECT {peer} ID={sid} {state.catalog[sid]['name']}",flush=True)
-                pcm.serve_client(conn,peer,args,on_open=lambda:state.note_play(peer,sid))
+                pcm.serve_client(conn,peer,args)
         except (OSError,EOFError,ValueError) as exc:
             print(f'AXR END {peer}: {exc}',flush=True)
         finally:
@@ -238,7 +214,8 @@ def main():
     p.add_argument("--allow", action="append", required=True)
     p.add_argument("--catalog", required=True)
     p.add_argument("--default", type=int, required=True)
-    p.add_argument("--state", default="radio_profiles.json")
+    p.add_argument("--route", action="append", default=[], metavar="CONTROLLER_IP:SINK_IP", help="explicitly permit a controller to queue play/stop for a sink")
+    p.add_argument("--state", help=argparse.SUPPRESS) # deprecated, intentionally ignored
     p.add_argument("--max-streams", type=int, default=2, choices=range(1,9))
     p.add_argument("--gain", type=float, default=0.8)
     p.add_argument("--name", default="A2XBUS-01")
@@ -249,7 +226,14 @@ def main():
     if not 0 <= a.gain <= 1 or a.port == a.control_port:
         p.error("gain must be 0..1 and ports must differ")
     allowed = {str(ipaddress.IPv4Address(ip)) for ip in a.allow}
-    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, a.state)
+    routes=[]
+    for pair in a.route:
+        try: controller,sink=(str(ipaddress.IPv4Address(x)) for x in pair.split(':'))
+        except ValueError:p.error('route must be CONTROLLER_IP:SINK_IP')
+        if controller not in allowed or sink not in allowed:p.error('both route endpoints must be allowlisted')
+        routes.append((controller,sink))
+    if a.state:print('AXR --state ignored: A3 profiles are client-owned',flush=True)
+    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes)
     with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.discovery_bind or a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
         discovery.allowed, discovery.state = allowed, state
