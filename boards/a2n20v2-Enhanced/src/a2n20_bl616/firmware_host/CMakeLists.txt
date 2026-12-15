@@ -235,6 +235,16 @@ if(NOT A2XBUS_RADIO_PORT MATCHES "^[1-9][0-9]*$" OR A2XBUS_RADIO_PORT GREATER 65
 endif()
 target_compile_definitions(app PRIVATE A2XBUS_RADIO_IP="${A2XBUS_RADIO_IP}" A2XBUS_RADIO_PORT=${A2XBUS_RADIO_PORT})
 message(STATUS "M9 radio endpoint ${A2XBUS_RADIO_IP}:${A2XBUS_RADIO_PORT} (manual only)")
+# Remote route polling is off by default; fixed trusted gateway only.
+set(A2XBUS_REMOTE_ROUTE 0)
+if("$ENV{A2XBUS_REMOTE_ROUTE}" STREQUAL "1")
+    if(A2XBUS_RADIO_IP STREQUAL "0.0.0.0")
+        message(FATAL_ERROR "Remote route requires explicit fixed gateway IP")
+    endif()
+    set(A2XBUS_REMOTE_ROUTE 1)
+endif()
+target_compile_definitions(app PRIVATE A2XBUS_REMOTE_ROUTE=${A2XBUS_REMOTE_ROUTE})
+message(STATUS "A3 remote route polling: ${A2XBUS_REMOTE_ROUTE}")
 sdk_set_main_file(main.c)
 
 project(a2n20_bl616_host)
