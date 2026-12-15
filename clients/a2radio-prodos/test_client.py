@@ -11,15 +11,16 @@ CAPS=ABI['MEDIA_CMD_M2_CAPS']
 ARM=ABI['MEDIA_CMD_M2_ARM']
 assert CAPS==0x20 and ARM==0x21
 class Memory:
-    def __init__(self, keys, slot):
+    def __init__(self, keys, slot, files):
         self.base=0xc080+16*slot
+        self.files=files;self.opened=None
         self.armed=False
         self.ram=bytearray(65536)
         self.ram[0xbf98]=0x80
         self.keys=deque(keys.encode("ascii"))
         self.seq=0;self.rc=0;self.inp=bytearray();self.reply=deque()
         self.commands=[];self.requests=[];self.selected=1;self.active=0
-        self.favorites=[];self.history=[];self.pending=None;self.busy=0
+        self.pending=None;self.busy=0
     def __getitem__(self,a):
         if a==0xc000:return self.keys[0]|128 if self.keys else 0
         if a==0xc010:
@@ -46,53 +47,88 @@ class Memory:
                 if not self.armed or not self.inp:self.rc=0xe4;return
                 self.armed=False
                 op=self.inp[0];p=bytes(self.inp[1:]);self.requests.append((op,p));self.busy=2
-                if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,31,3,48722,48723,b"GATEWAY".ljust(32))
-                elif op in (0x25,0x26,0x27):
-                    all_ids={0x25:list(range(1,5)),0x26:self.favorites,0x27:self.history}[op]
-                    off=int.from_bytes(p[:2],"big");ids=all_ids[off:off+3]
-                    self.pending=struct.pack("!HHB",off,len(all_ids),len(ids))+b"".join(
+                if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,39,3,48722,48723,b"GATEWAY".ljust(32))
+                elif op in (0x25,0x2b):
+                    if op==0x25:
+                        off=int.from_bytes(p[:2],"big");all_ids=list(range(1,5));ids=all_ids[off:off+3];total=len(all_ids)
+                    else:
+                        off=0;ids=list(struct.unpack("!"+"I"*(len(p)//4),p));total=len(ids)
+                    self.pending=struct.pack("!HHB",off,total,len(ids))+b"".join(
                         struct.pack("!IH40s20s",i,128,f"STATION {i}".encode().ljust(40),b"JAZZ".ljust(20)) for i in ids)
                 elif op==0x22:self.selected=int.from_bytes(p,"big");self.pending=p
                 elif op==0x23:self.pending=struct.pack("!II",self.selected,self.active)
-                elif op==0x28:
-                    sid,enabled=struct.unpack("!IB",p)
-                    if enabled and sid not in self.favorites:self.favorites.append(sid)
-                    if not enabled and sid in self.favorites:self.favorites.remove(sid)
-                    self.pending=p
                 else:raise AssertionError(op)
             elif v==0x52:
                 if self.busy:self.busy-=1;self.rc=0xf0
                 else:self.reply=deque(bytes([len(self.pending)])+self.pending)
             elif v==0x53:
                 self.active=self.selected
-                self.history=[self.selected]+[i for i in self.history if i!=self.selected]
+                pass
             elif v==0x54:self.active=0
             else:raise AssertionError(v)
             return
         self.ram[a]=v
-def run(binary,slot):
-    mem=Memory(str(slot)+"G1IFKSJAZZ\rCA1VD1VHQ",slot)
+    def mli(self,m):
+        ret=m.stPopWord()
+        op=self.ram[ret+1]
+        pb=int.from_bytes(self.ram[ret+2:ret+4],"little")
+        m.pc=(ret+4)&65535
+        if op==0x65:return False
+        def word(p):return int.from_bytes(self.ram[p:p+2],"little")
+        def result(rc):
+            m.a=rc;m.p=(m.p|1) if rc else (m.p&~1)
+        if op in (0xc0,0xc8):
+            p=word(pb+1);name=bytes(self.ram[p+1:p+1+self.ram[p]]).decode()
+            assert name=="A2RADIO.PREF"
+            if op==0xc0:
+                if name in self.files:result(0x47)
+                else:self.files[name]=b"";result(0)
+            elif name not in self.files:result(0x46)
+            else:
+                assert word(pb+3)%256==0
+                self.opened=name;self.ram[pb+5]=1;result(0)
+        elif op in (0xca,0xcb):
+            assert self.opened and self.ram[pb+1]==1
+            dest,n=word(pb+2),word(pb+4)
+            if op==0xca:
+                data=self.files[self.opened][:n];self.ram[dest:dest+len(data)]=data
+                self.ram[pb+6:pb+8]=len(data).to_bytes(2,"little")
+                result(0 if len(data)==n else 0x4c)
+            else:
+                self.files[self.opened]=bytes(self.ram[dest:dest+n])
+                self.ram[pb+6:pb+8]=n.to_bytes(2,"little");result(0)
+        elif op==0xcc:self.opened=None;result(0)
+        else:raise AssertionError(hex(op))
+        return True
+def run(binary,slot,keys,files):
+    mem=Memory(str(slot)+keys,slot,files)
     mem.ram[0x2000:0x2000+len(binary)]=binary
     m=MPU(memory=mem,pc=0x2000);screen=[]
-    for _ in range(1000000):
-        if m.pc==0xbf00:break
-        if m.pc in (0xfded,0xc300):
+    for _ in range(2000000):
+        if m.pc==0xbf00:
+            if not mem.mli(m):break
+        elif m.pc in (0xfded,0xc300):
             if m.pc==0xfded:screen.append(chr(m.a&127))
             m.pc=(m.stPopWord()+1)&65535
         else:m.step()
     else:raise AssertionError("application never quit")
     assert not mem.keys,mem.keys
     assert ARM in mem.commands and CAPS not in mem.commands,mem.commands
-    assert (0x22,b"\0\0\0\4") in mem.requests,mem.requests
-    assert (0x25,b"\0\0JAZZ") in mem.requests,mem.requests
-    assert 0x53 in mem.commands and 0x54 in mem.commands
-    assert (0x28,b"\0\0\0\1\1") in mem.requests
-    assert (0x28,b"\0\0\0\1\0") in mem.requests
-    assert (0x26,b"\0\0") in mem.requests and (0x27,b"\0\0") in mem.requests
-    assert mem.favorites==[] and mem.history==[4]
-    s="".join(screen)
-    assert "STATION 4" in s and "SELECTED ID: 00000004 ACTIVE ID: 00000004" in s,s
-    print("PASS NMOS 6502 mailbox: discovery, page navigation, selection, status, search, favorites, history, busy polling, stop, quit")
+    assert all(op not in (0x26,0x27,0x28) for op,_ in mem.requests)
+    return mem,"".join(screen)
 if __name__=="__main__":
     binary=Path(sys.argv[1]).read_bytes()
-    for slot in (2,3):run(binary,slot)
+    for slot in (2,3):
+        files={}
+        mem,s=run(binary,slot,"G1IFKSJAZZ\rCA1VA1HQ",files)
+        assert (0x22,b"\0\0\0\4") in mem.requests,mem.requests
+        assert (0x25,b"\0\0JAZZ") in mem.requests
+        assert 0x53 in mem.commands and 0x54 in mem.commands
+        assert "STATION 4" in s and "SELECTED ID: 00000004 ACTIVE ID: 00000004" in s,s
+        data=files["A2RADIO.PREF"]
+        assert len(data)==134 and data[:4]==b"AR3\1" and data[36:38]==b"\1\1",data
+        assert data[38:42]==b"\0\0\0\1" and data[86:90]==b"\0\0\0\4",data
+        mem,s=run(binary,slot,"VD1VHQ",files)
+        assert (0x2b,b"\0\0\0\1") in mem.requests and (0x2b,b"\0\0\0\4") in mem.requests
+        assert files["A2RADIO.PREF"][36:38]==b"\0\1"
+        print(f"PASS NMOS slot {slot}: real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop")
