@@ -1,0 +1,29 @@
+name: M10 A2RADIO A1
+on:
+  push:
+    branches: ['petar/m10-a2radio-a1']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y cc65 ffmpeg
+      - run: |
+          cd tools/a2xbus
+          python3 -m unittest -v test_radio_control
+          python3 -m unittest -v test_resource
+      - run: |
+          mkdir -p build/a2radio
+          ca65 -g clients/a2radio-prodos/a2radio.s -o build/a2radio/a2radio.o
+          ld65 -C clients/a2radio-prodos/prodos.cfg -m build/a2radio/A2RADIO.map build/a2radio/a2radio.o -o build/a2radio/A2RADIO.SYSTEM
+          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A1.po
+          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A1.po
+      - uses: actions/upload-artifact@v4
+        with:
+          name: M10-A2RADIO-A1
+          path: |
+            build/a2radio/A2RADIO.SYSTEM
+            build/a2radio/A2RADIO.map
+            build/a2radio/M10-A2RADIO-A1.po
+          if-no-files-found: error
