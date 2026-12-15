@@ -25,7 +25,7 @@ jobs:
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
-          cp tools/a2xbus/{a2xbus_radio.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,radio_catalog.json} build/a2radio/desktop/
+          cp tools/a2xbus/{a2xbus_radio.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,radio_catalog.json} build/a2radio/desktop/
           cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2RADIO-A3-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
