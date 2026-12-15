@@ -1,4 +1,4 @@
-; A2RADIO A1R1, NMOS 6502, ProDOS SYS at $2000.
+; A2RADIO A2, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
 .macpack longbranch
@@ -83,6 +83,8 @@ start:
     lda reply+3
     cmp #3
     jne offline
+    lda reply+2
+    sta features
     PRINT gateway
     ldx #8
 :   lda reply,x
@@ -106,7 +108,7 @@ resetpage:
 browse:
     lda #0
     sta count
-    lda #$25
+    lda view
     sta op
     lda offset+1
     sta req
@@ -184,6 +186,8 @@ render:
     iny
     jmp render
 failed:
+    lda #0
+    sta count
     PRINT err
 menu:
     PRINT menumsg
@@ -203,6 +207,22 @@ choose:
     lda #0
     sta querylen
     jmp resetpage
+:   cmp #'V'
+    bne :+
+    lda #$26
+    jmp profileview
+:   cmp #'H'
+    bne :+
+    lda #$27
+    jmp profileview
+:   cmp #'A'
+    bne :+
+    lda #1
+    jmp favorite
+:   cmp #'D'
+    bne :+
+    lda #0
+    jmp favorite
 :   cmp #'F'
     bne :+
     jmp previous
@@ -263,6 +283,64 @@ choose:
 selbad:
     PRINT err
     jmp browse
+profileview:
+    pha
+    lda features
+    and #$18
+    cmp #$18
+    beq :+
+    pla
+    jmp unsupported
+:   pla
+setview:
+    sta view
+    lda #0
+    sta querylen
+    jmp resetpage
+favorite:
+    sta favval
+    lda features
+    and #8
+    jeq unsupported
+    lda count
+    jeq choose
+    PRINT favprompt
+    jsr key
+    sec
+    sbc #'1'
+    cmp count
+    jcs menu
+    tay
+    ldx starts,y
+    ldy #0
+:   lda reply,x
+    sta req,y
+    inx
+    iny
+    cpy #4
+    bne :-
+    lda favval
+    sta req+4
+    lda #5
+    sta req_len
+    lda #$28
+    sta op
+    jsr rpc
+    jcs selbad
+    lda reply_len
+    cmp #5
+    jne selbad
+    ldx #4
+:   lda reply,x
+    cmp req,x
+    jne selbad
+    dex
+    bpl :-
+    PRINT saved
+    jmp resetpage
+unsupported:
+    PRINT oldgateway
+    jmp menu
 previous:
     lda offset
     ora offset+1
@@ -296,6 +374,8 @@ advance:
     stx offset
     jmp browse
 search:
+    lda #$25
+    sta view
     PRINT searchmsg
     lda #0
     sta querylen
@@ -535,12 +615,15 @@ qp: .byte 4,0
     .word 0
     .byte 0
     .word 0
-slotmsg: .byte 13,"A2RADIO A1R1 - MAILBOX SLOT (1-7)? ",0
+slotmsg: .byte 13,"A2RADIO A2 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A1R1 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A2 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
-menumsg: .byte "1-3 PLAY  S SEARCH  C CATALOG  F PREV  G NEXT  I INFO  K STOP  Q QUIT",13,0
+menumsg: .byte "1-3 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
+favprompt: .byte "FAVORITE STATION (1-3, ESC CANCEL)? ",0
+saved: .byte "FAVORITES UPDATED.",13,0
+oldgateway: .byte "GATEWAY DOES NOT SUPPORT PROFILES.",13,0
 searchmsg: .byte "SEARCH: ",0
 err: .byte 13,"RESOURCE ERROR / BUSY / NO GATEWAY.",13,0
 queued: .byte "PLAY REQUESTED. I = GATEWAY STATUS.",13,0
@@ -549,6 +632,9 @@ selmsg: .byte "SELECTED ID: ",0
 activemsg: .byte " ACTIVE ID: ",0
 starts: .byte 5,71,137
 lengths: .byte 5,71,137,203
+view: .byte $25
+features: .byte 0
+favval: .byte 0
 count: .byte 0
 offset: .word 0
 total: .word 0
