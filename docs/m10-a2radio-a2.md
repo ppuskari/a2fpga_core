@@ -1,0 +1,19 @@
+# M10 A2RADIO A2 — discovery, profiles and desktop
+Parent: hardware-tested A1R1 ca840ce67d5367c12043d78a793774cabdc9eb7a. No HDL changes; keep timing-closed Beta1 FPGA and previous A1R1 MCU/disk for rollback. A2 MCU build is required for auto mode and compact profile RPCs.
+## Resource ABI
+A1R1 wire formats remain unchanged. DESCRIBE feature bits 3=favorites and 4=history. Legacy CAPS stays unchanged for A1 compatibility. New ops:
+- 26 compact favorites, 27 compact history, 29 full favorites, 2A full history: same request/response as SEARCH_SMALL/SEARCH.
+- 28 FAVORITE_SET: station ID BE32 + enabled byte (0 or 1); success echoes five bytes. Idempotent. 128 favorites and 32 unique recent stations, per source IPv4. Profile state defaults to radio_profiles.json, atomically replaced on changes; history recorded after valid PCM OPEN acknowledgement, not after mere selection. No global user identity or login.
+- Catalog has nine documented SomaFM stations with stable IDs; gateway can use a larger reviewed catalog, including country/language/tag search fields. Import Radio Browser snapshot with import_radio_browser.py --limit 1000 --out radio_catalog.REVIEW.json; optional --name, --tag, --country or --input for offline import. Review URLs before activating. Directory is public/untrusted; block private/internal-address egress and run decoder with least privilege. Never enable a raw URL RPC. No runtime external directory requests on the MCU.
+- Gateway --max-streams 1..8 defaults to 2. Each peer has one active PCM session, bounded pending workers; old streams must close before a new stream from same peer. Separate endpoints may play simultaneously, but sessions share gateway CPU/network. No authenticated remote control or arbitrary sink routing yet.
+## MCU
+M4.ps1 Build with A2XBUS_RADIO_IP=192.168.7.74 for first regression. For automatic discovery use 0.0.0.0; first resource RPC sends one local broadcast UDP DESCRIBE to 48723, validates reply, caches first valid IPv4 and PCM port until reboot. Fixed IP takes precedence; no LAN broadcast across routers, no auto rediscovery after IP changes, no automatic multi-gateway selection or persisted override. In auto mode launch A2RADIO before console r. AXCTL logs submit, success, failure state/errno and discovered address. No new MCU task or FPGA logic.
+## Apple II
+A2RADIO A2: select mailbox slot (2 in current lab), V favorites, H history, A then station number add favorite, D then station number remove favorite, C catalog, S search catalog, F/G page, 1–3 play, I status, K stop, Q quit without stopping. Old gateway feature gating retains catalog/play. CI starts from unchanged Beta1 8MiB image and adds new SYS. Emulator models busy polls, actual ARM opcode, favorites/history.
+## Debian
+Use new directory, retain old A1R1 service and profile backup. Gateway command:
+python3 a2xbus_radio_gateway.py --bind 192.168.7.74 --allow 192.168.7.72 --allow 192.168.7.74 --allow 192.168.5.235 --catalog radio_catalog.json --default 1 --discovery-bind 0.0.0.0 --state radio_profiles.json --max-streams 2 --gain 0.8
+## Desktop
+Extract desktop ZIP; scripts use Python 3. GUI: python3 a2radio_desktop.py --host 192.168.7.74 (Windows py -3). Requires Tk; local sound optionally pip install sounddevice, Linux PortAudio library. Discovery and catalog/control work without audio library. Play here selects station for desktop IP and consumes gateway PCM. No remote control of other IPs, no simultaneous sessions behind one NAT identity. GUI is a prototype; audio device selection and recovery not implemented. Test OS-specific dependencies locally.
+## Validation
+CI covers old gateway protocol, UDP loopback, profile persistence, PCM framing, directory import, native NMOS slots 2/3 and candidate disk creation. Actual BL616 build, broadcast, GUI, live stream concurrency, FTP/NTP coexistence and soak require lab validation. Keep A1R1 frozen.
