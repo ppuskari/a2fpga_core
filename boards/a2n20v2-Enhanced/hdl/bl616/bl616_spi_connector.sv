@@ -875,40 +875,33 @@ module bl616_spi_connector #(
                 !((instrument_bank_r == 2'd1 && mem_wr_addr[22:17] == 6'h04) ||
                   (instrument_bank_r == 2'd2 && mem_wr_addr[22:17] == 6'h05))) begin
                 acc_idle_r <= 8'd0;
+                // Update payload lanes independently of the word-address
+                // comparison. Stale disabled bytes are don't-care; every
+                // FIFO consumer honors the corresponding byte enables.
+                case (mem_wr_addr[1:0])
+                    2'd0: acc_word_r[7:0]   <= mem_wr_data;
+                    2'd1: acc_word_r[15:8]  <= mem_wr_data;
+                    2'd2: acc_word_r[23:16] <= mem_wr_data;
+                    2'd3: acc_word_r[31:24] <= mem_wr_data;
+                endcase
+                acc_waddr_r <= mem_wr_addr[23:2];
+                acc_valid_r <= 1'b1;
                 if (acc_valid_r && (mem_wr_addr[23:2] != acc_waddr_r)) begin
-                    // Different word: evict current accumulator to FIFO, start new
+                    // Different word: evict old payload and its mask.
                     wf_addr_m[wf_wptr_r[WF_AW-1:0]] <= acc_waddr_r;
                     wf_data_m[wf_wptr_r[WF_AW-1:0]] <= acc_word_r;
                     wf_be_m  [wf_wptr_r[WF_AW-1:0]] <= acc_be_r;
-                    wf_wptr_r   <= wf_wptr_r + 1'b1;
-                    acc_waddr_r <= mem_wr_addr[23:2];
-                    acc_word_r  <= 32'd0;
-                    case (mem_wr_addr[1:0])
-                        2'd0: begin acc_word_r[7:0]   <= mem_wr_data; acc_be_r <= 4'b0001; end
-                        2'd1: begin acc_word_r[15:8]  <= mem_wr_data; acc_be_r <= 4'b0010; end
-                        2'd2: begin acc_word_r[23:16] <= mem_wr_data; acc_be_r <= 4'b0100; end
-                        2'd3: begin acc_word_r[31:24] <= mem_wr_data; acc_be_r <= 4'b1000; end
-                    endcase
-                    acc_valid_r <= 1'b1;
+                    wf_wptr_r <= wf_wptr_r + 1'b1;
+                    acc_be_r <= 4'b0001 << mem_wr_addr[1:0];
                 end else begin
-                    // Same word (or first byte): merge into accumulator
-                    acc_waddr_r <= mem_wr_addr[23:2];
-                    case (mem_wr_addr[1:0])
-                        2'd0: begin acc_word_r[7:0]   <= mem_wr_data; acc_be_r[0] <= 1'b1; end
-                        2'd1: begin acc_word_r[15:8]  <= mem_wr_data; acc_be_r[1] <= 1'b1; end
-                        2'd2: begin acc_word_r[23:16] <= mem_wr_data; acc_be_r[2] <= 1'b1; end
-                        2'd3: begin acc_word_r[31:24] <= mem_wr_data; acc_be_r[3] <= 1'b1; end
-                    endcase
-                    acc_valid_r <= 1'b1;
+                    acc_be_r <= acc_be_r | (4'b0001 << mem_wr_addr[1:0]);
                     if (mem_wr_addr[1:0] == 2'd3) begin
-                        // Word complete: push merged word to FIFO
                         wf_addr_m[wf_wptr_r[WF_AW-1:0]] <= mem_wr_addr[23:2];
                         wf_data_m[wf_wptr_r[WF_AW-1:0]] <= {mem_wr_data, acc_word_r[23:0]};
                         wf_be_m  [wf_wptr_r[WF_AW-1:0]] <= acc_be_r | 4'b1000;
-                        wf_wptr_r   <= wf_wptr_r + 1'b1;
+                        wf_wptr_r <= wf_wptr_r + 1'b1;
                         acc_valid_r <= 1'b0;
-                        acc_be_r    <= 4'b0000;
-                        acc_word_r  <= 32'd0;
+                        acc_be_r <= 4'b0000;
                     end
                 end
                 // Invalidate read cache on write to a cached word
@@ -926,7 +919,7 @@ module bl616_spi_connector #(
                 wf_wptr_r   <= wf_wptr_r + 1'b1;
                 acc_valid_r <= 1'b0;
                 acc_be_r    <= 4'b0000;
-                acc_word_r  <= 32'd0;
+                // Disabled lanes need not be cleared on flush.
             end else if (acc_valid_r) begin
                 acc_idle_r <= acc_idle_r + 8'd1;
             end
