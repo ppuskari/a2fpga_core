@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - petar/media-m2-bidir-fat-picker-20261122
+      - petar/m7-ntp-eight-stream-a3
     paths:
       - "boards/a2n20v2-Enhanced/hdl/*.mem"
       - "boards/a2n20v2-Enhanced/hdl/mb_doc_bridge.sv"
@@ -72,3 +73,14 @@ jobs:
           test "$(wc -l < boards/a2n20v2-Enhanced/hdl/piano_multisustain.mem)" -eq 1408
           git diff --exit-code -- boards/a2n20v2-Enhanced/hdl/ssi263_voice.mem
           echo "PASS: authentic SynthLAB sustains downloaded, checksum-verified, and build-ready"
+      - name: Fresh sibling worktree reuses real ROM offline
+        run: |
+          p="$RUNNER_TEMP/rom worktree"
+          git worktree add --detach "$p" HEAD
+          test ! -e "$p/boards/a2n20v2-Enhanced/hdl/piano_multisustain.mem"
+          python3 "$p/tools/prepare_enhanced_assets.py" --offline
+          python3 "$p/tools/prepare_enhanced_assets.py" --check
+          cmp boards/a2n20v2-Enhanced/hdl/piano_multisustain.mem "$p/boards/a2n20v2-Enhanced/hdl/piano_multisustain.mem"
+          python3 "$p/tools/generate_m3_gowin_tcl.py" --project "$p/boards/a2n20v2-Enhanced/a2n20v2_enhanced_fb.gprj" --out "$RUNNER_TEMP/a3.tcl" --flow all
+          git worktree remove --force "$p"
+          echo "PASS: clean worktree offline hydration and framebuffer Gowin script"
