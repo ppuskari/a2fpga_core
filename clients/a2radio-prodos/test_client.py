@@ -2,10 +2,18 @@
 from collections import deque
 from pathlib import Path
 import struct
+import re
 import sys
 from py65.devices.mpu6502 import MPU
+HEADER=Path(__file__).resolve().parents[2] / 'boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/media_mailbox.h'
+ABI={name:int(value,16) for name,value in re.findall(r'^#define\s+(MEDIA_CMD_\w+)\s+0x([0-9a-fA-F]+)u',HEADER.read_text(),re.M)}
+CAPS=ABI['MEDIA_CMD_M2_CAPS']
+ARM=ABI['MEDIA_CMD_M2_ARM']
+assert CAPS==0x20 and ARM==0x21
 class Memory:
-    def __init__(self, keys):
+    def __init__(self, keys, slot):
+        self.base=0xc080+16*slot
+        self.armed=False
         self.ram=bytearray(65536)
         self.ram[0xbf98]=0x80
         self.keys=deque(keys.encode("ascii"))
@@ -16,8 +24,8 @@ class Memory:
         if a==0xc010:
             if self.keys:self.keys.popleft()
             return 0
-        if 0xc0b0<=a<=0xc0bf:
-            n=a-0xc0b0
+        if self.base<=a<=self.base+15:
+            n=a-self.base
             if n==3:return 3|(128 if self.reply else 0)
             if n==5:return self.reply.popleft() if self.reply else 0
             if n in (10,11):return self.seq
@@ -25,12 +33,17 @@ class Memory:
             return {0:77,1:66,2:1,15:165}.get(n,0)
         return self.ram[a]
     def __setitem__(self,a,v):
-        if a==0xc0b5:self.inp.append(v);return
-        if a==0xc0b4:
+        if a==self.base+5:
+            if self.armed:self.inp.append(v)
+            return
+        if a==self.base+4:
             self.seq=(self.seq+1)&255;self.rc=0;self.commands.append(v)
             if v==0x50:self.rc=0x5b
-            elif v==0x20:self.inp.clear();self.reply.clear()
+            elif v==CAPS:self.rc=2
+            elif v==ARM:self.inp.clear();self.reply.clear();self.armed=True
             elif v==0x51:
+                if not self.armed or not self.inp:self.rc=0xe4;return
+                self.armed=False
                 op=self.inp[0];p=bytes(self.inp[1:]);self.requests.append((op,p))
                 if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,7,3,48722,48723,b"GATEWAY".ljust(32))
                 elif op==0x25:
@@ -46,8 +59,8 @@ class Memory:
             else:raise AssertionError(v)
             return
         self.ram[a]=v
-def run(binary):
-    mem=Memory("3G1IFKSJAZZ\rCQ")
+def run(binary,slot):
+    mem=Memory(str(slot)+"G1IFKSJAZZ\rCQ",slot)
     mem.ram[0x2000:0x2000+len(binary)]=binary
     m=MPU(memory=mem,pc=0x2000);screen=[]
     for _ in range(1000000):
@@ -58,10 +71,13 @@ def run(binary):
         else:m.step()
     else:raise AssertionError("application never quit")
     assert not mem.keys,mem.keys
+    assert ARM in mem.commands and CAPS not in mem.commands,mem.commands
     assert (0x22,b"\0\0\0\4") in mem.requests,mem.requests
     assert (0x25,b"\0\0JAZZ") in mem.requests,mem.requests
     assert 0x53 in mem.commands and 0x54 in mem.commands
     s="".join(screen)
     assert "STATION 4" in s and "SELECTED ID: 00000004 ACTIVE ID: 00000004" in s,s
     print("PASS NMOS 6502 mailbox: discovery, page navigation, selection, status, search, stop, quit")
-if __name__=="__main__":run(Path(sys.argv[1]).read_bytes())
+if __name__=="__main__":
+    binary=Path(sys.argv[1]).read_bytes()
+    for slot in (2,3):run(binary,slot)
