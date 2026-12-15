@@ -1,4 +1,4 @@
-; A2RADIO A2, NMOS 6502, ProDOS SYS at $2000.
+; A2RADIO A3, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
 .macpack longbranch
@@ -93,6 +93,12 @@ start:
     cpx #40
     bne :-
     jsr nl
+    ldx #31
+:   lda reply+8,x
+    sta identity,x
+    dex
+    bpl :-
+    jsr profile_load
     jmp resetpage
 nomail:
     PRINT missing
@@ -109,6 +115,8 @@ browse:
     lda #0
     sta count
     lda view
+    cmp #$25
+    jne browse_local
     sta op
     lda offset+1
     sta req
@@ -128,7 +136,9 @@ browse:
     jsr rpc
     bcc :+
     jmp failed
-:   lda reply_len
+:
+parse_page:
+    lda reply_len
     cmp #5
     bcs :+
     jmp failed
@@ -204,9 +214,8 @@ choose:
     jmp search
 :   cmp #'C'
     bne :+
-    lda #0
-    sta querylen
-    jmp resetpage
+    lda #$25
+    jmp setview
 :   cmp #'V'
     bne :+
     lda #$26
@@ -279,6 +288,7 @@ choose:
     cmp #0
     jne selbad
     PRINT queued
+    jsr note_history
     jmp browse
 selbad:
     PRINT err
@@ -286,9 +296,8 @@ selbad:
 profileview:
     pha
     lda features
-    and #$18
-    cmp #$18
-    beq :+
+    and #$20
+    bne :+
     pla
     jmp unsupported
 :   pla
@@ -299,9 +308,6 @@ setview:
     jmp resetpage
 favorite:
     sta favval
-    lda features
-    and #8
-    jeq unsupported
     lda count
     jeq choose
     PRINT favprompt
@@ -319,28 +325,332 @@ favorite:
     iny
     cpy #4
     bne :-
+    lda #0
+    jsr select_list
+    jsr find_id
     lda favval
-    sta req+4
-    lda #5
-    sta req_len
-    lda #$28
-    sta op
-    jsr rpc
-    jcs selbad
-    lda reply_len
-    cmp #5
-    jne selbad
-    ldx #4
-:   lda reply,x
-    cmp req,x
-    jne selbad
-    dex
-    bpl :-
+    beq fav_delete
+    bcc fav_done
+    lda listcount
+    cmp #12
+    jcs fav_full
+    ldx listend
+    ldy #0
+:   lda req,y
+    sta profile_ids,x
+    inx
+    iny
+    cpy #4
+    bne :-
+    inc listcount
+    jmp fav_changed
+fav_delete:
+    bcs fav_done
+    jsr delete_id
+fav_changed:
+    jsr store_count
+    jsr profile_save
+fav_done:
     PRINT saved
     jmp resetpage
+fav_full:
+    PRINT fullmsg
+    jmp menu
 unsupported:
     PRINT oldgateway
     jmp menu
+
+; Local lists hold up to 12 IDs each. Gateway LOOKUP resolves names only.
+select_list:
+    sta listwhich
+    tax
+    lda profile_counts,x
+    sta listcount
+    lda listbases,x
+    sta listbase
+    jsr calc_end
+    rts
+calc_end:
+    lda listcount
+    asl
+    asl
+    clc
+    adc listbase
+    sta listend
+    rts
+store_count:
+    ldx listwhich
+    lda listcount
+    sta profile_counts,x
+    rts
+find_id:
+    ldx listbase
+find_next:
+    cpx listend
+    beq find_missing
+    lda profile_ids,x
+    cmp req
+    bne find_skip
+    lda profile_ids+1,x
+    cmp req+1
+    bne find_skip
+    lda profile_ids+2,x
+    cmp req+2
+    bne find_skip
+    lda profile_ids+3,x
+    cmp req+3
+    bne find_skip
+    clc
+    rts
+find_skip:
+    inx
+    inx
+    inx
+    inx
+    bne find_next
+find_missing:
+    sec
+    rts
+delete_id:
+    ; X points to matching ID. Shift only bytes within this list.
+    stx listpos
+    txa
+    clc
+    adc #4
+    tay
+:   cpy listend
+    beq :+
+    lda profile_ids,y
+    sta profile_ids,x
+    iny
+    inx
+    bne :-
+:   dec listcount
+    jsr calc_end
+    rts
+note_history:
+    ; History records an accepted local play request, not verified sound.
+    lda #1
+    jsr select_list
+    jsr find_id
+    bcs :+
+    jsr delete_id
+:   lda listcount
+    cmp #12
+    bcc :+
+    dec listcount
+    jsr calc_end
+:   ldx listend
+history_shift:
+    cpx listbase
+    beq history_insert
+    dex
+    lda profile_ids,x
+    sta profile_ids+4,x
+    jmp history_shift
+history_insert:
+    ldx listbase
+    ldy #0
+:   lda req,y
+    sta profile_ids,x
+    inx
+    iny
+    cpy #4
+    bne :-
+    inc listcount
+    jsr store_count
+    jsr profile_save
+    rts
+
+browse_local:
+    lda view
+    sec
+    sbc #$26
+    jsr select_list
+    lda offset+1
+    jne failed
+    lda offset
+    cmp listcount
+    jcs empty_local
+    lda listcount
+    sec
+    sbc offset
+    cmp #4
+    bcc :+
+    lda #3
+:   sta local_count
+    asl
+    asl
+    sta req_len
+    lda offset
+    asl
+    asl
+    clc
+    adc listbase
+    tax
+    ldy #0
+:   lda profile_ids,x
+    sta req,y
+    inx
+    iny
+    cpy req_len
+    bne :-
+    lda #$2b
+    sta op
+    jsr rpc
+    jcs failed
+    lda reply+4
+    cmp local_count
+    jne failed
+    tax
+    lda lengths,x
+    cmp reply_len
+    jne failed
+    ; Validate all returned IDs before allowing selection.
+    ldx #0
+    ldy #0
+lookup_check:
+    cpx local_count
+    beq local_header
+    stx listpos
+    lda starts,x
+    tax
+:   lda reply,x
+    cmp req,y
+    jne failed
+    inx
+    iny
+    tya
+    and #3
+    bne :-
+    ldx listpos
+    inx
+    bne lookup_check
+empty_local:
+    lda #5
+    sta reply_len
+    lda #0
+    sta reply+4
+local_header:
+    lda #0
+    sta reply
+    sta reply+2
+    lda offset
+    sta reply+1
+    lda listcount
+    sta reply+3
+    jmp parse_page
+
+; Relative file in current ProDOS prefix. Never overwrite an invalid
+; or differently named gateway's existing profile. Read-only uses RAM.
+profile_load:
+    jsr MLI
+    .byte $c8
+    .word open_pb
+    bcc profile_read
+    cmp #$46
+    jeq new_profile
+    jmp profile_invalid
+profile_read:
+    lda open_ref
+    sta read_ref
+    sta close_ref
+    jsr MLI
+    .byte $ca
+    .word read_pb
+    php
+    jsr MLI
+    .byte $cc
+    .word close_pb
+    plp
+    jcs profile_invalid
+    lda read_actual
+    cmp #<PROFILE_SIZE
+    jne profile_invalid
+    lda read_actual+1
+    cmp #>PROFILE_SIZE
+    bne profile_invalid
+    ldx #3
+:   lda profile,x
+    cmp profile_magic,x
+    bne profile_invalid
+    dex
+    bpl :-
+    ldx #31
+:   lda profile_gateway,x
+    cmp identity,x
+    bne profile_invalid
+    dex
+    bpl :-
+    lda profile_counts
+    cmp #13
+    bcs profile_invalid
+    lda profile_counts+1
+    cmp #13
+    bcs profile_invalid
+    lda #1
+    sta profile_exists
+    rts
+profile_invalid:
+    lda #0
+    sta profile_writable
+    PRINT prefsbad
+new_profile:
+    ldx #3
+:   lda profile_magic,x
+    sta profile,x
+    dex
+    bpl :-
+    ldx #31
+:   lda identity,x
+    sta profile_gateway,x
+    dex
+    bpl :-
+    lda #0
+    sta profile_counts
+    sta profile_counts+1
+    rts
+profile_save:
+    lda profile_writable
+    jeq prefs_unsaved
+    lda profile_exists
+    bne save_open
+    jsr MLI
+    .byte $c0
+    .word create_pb
+    jcs prefs_unsaved
+    lda #1
+    sta profile_exists
+save_open:
+    jsr MLI
+    .byte $c8
+    .word open_pb
+    bcs prefs_unsaved
+    lda open_ref
+    sta write_ref
+    sta close_ref
+    jsr MLI
+    .byte $cb
+    .word write_pb
+    php
+    jsr MLI
+    .byte $cc
+    .word close_pb
+    bcs close_error
+    plp
+    bcs prefs_unsaved
+    lda write_actual
+    cmp #<PROFILE_SIZE
+    jne prefs_unsaved
+    lda write_actual+1
+    cmp #>PROFILE_SIZE
+    bne prefs_unsaved
+    rts
+close_error:
+    plp
+prefs_unsaved:
+    PRINT prefswarn
+    rts
 previous:
     lda offset
     ora offset+1
@@ -615,15 +925,18 @@ qp: .byte 4,0
     .word 0
     .byte 0
     .word 0
-slotmsg: .byte 13,"A2RADIO A2 - MAILBOX SLOT (1-7)? ",0
+slotmsg: .byte 13,"A2RADIO A3 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A2 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A3 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
 menumsg: .byte "1-3 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
 favprompt: .byte "FAVORITE STATION (1-3, ESC CANCEL)? ",0
-saved: .byte "FAVORITES UPDATED.",13,0
-oldgateway: .byte "GATEWAY DOES NOT SUPPORT PROFILES.",13,0
+saved: .byte "LOCAL FAVORITES UPDATED.",13,0
+fullmsg: .byte "12 FAVORITES MAXIMUM.",13,0
+prefsbad: .byte "PROFILE UNAVAILABLE OR DIFFERENT GATEWAY; RAM ONLY.",13,0
+prefswarn: .byte "LOCAL PROFILE NOT SAVED; RAM ONLY.",13,0
+oldgateway: .byte "GATEWAY DOES NOT SUPPORT STATION LOOKUP.",13,0
 searchmsg: .byte "SEARCH: ",0
 err: .byte 13,"RESOURCE ERROR / BUSY / NO GATEWAY.",13,0
 queued: .byte "PLAY REQUESTED. I = GATEWAY STATUS.",13,0
@@ -650,3 +963,43 @@ polls: .word 0
 waitlo: .byte 0
 waithi: .byte 0
 chars: .byte 0
+
+listbases: .byte 0,48
+listwhich: .byte 0
+listcount: .byte 0
+listbase: .byte 0
+listend: .byte 0
+listpos: .byte 0
+local_count: .byte 0
+identity: .res 32,0
+profile_writable: .byte 1
+profile_exists: .byte 0
+profile_magic: .byte "AR3",1
+profile:
+    .byte "AR3",1
+profile_gateway: .res 32,0
+profile_counts: .byte 0,0
+profile_ids: .res 96,0
+PROFILE_SIZE=*-profile
+profile_path: .byte 12,"A2RADIO.PREF"
+create_pb: .byte 7
+    .word profile_path
+    .byte $c3,$06
+    .word 0
+    .byte 1
+    .word 0,0
+open_pb: .byte 3
+    .word profile_path,io_buffer
+open_ref: .byte 0
+read_pb: .byte 4
+read_ref: .byte 0
+    .word profile,PROFILE_SIZE
+read_actual: .word 0
+write_pb: .byte 4
+write_ref: .byte 0
+    .word profile,PROFILE_SIZE
+write_actual: .word 0
+close_pb: .byte 1
+close_ref: .byte 0
+.align $100
+io_buffer: .res 1024,0
