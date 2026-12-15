@@ -47,9 +47,12 @@ static bool again(int e) {
 void axradio_request(bool start) {
     __atomic_store_n(&request,start?1u:2u,__ATOMIC_RELEASE);
 }
+void axradio_request_restart(void) {
+    __atomic_store_n(&request,3u,__ATOMIC_RELEASE);
+}
 bool axradio_active(void) {
     return __atomic_load_n(&active,__ATOMIC_ACQUIRE)!=0u ||
-           __atomic_load_n(&request,__ATOMIC_ACQUIRE)==1u;
+           (__atomic_load_n(&request,__ATOMIC_ACQUIRE)&1u)!=0u;
 }
 static void ctrl(uint32_t addr,uint8_t val) {
     fpga_spi_xfer_write(PCM_SPACE,addr,&val,1u);
@@ -116,6 +119,7 @@ static int rx(uint8_t *p,unsigned n) {
 }
 void axradio_poll(bool mod_busy,uint8_t *scratch) {
     unsigned cmd=__atomic_exchange_n(&request,0u,__ATOMIC_ACQ_REL);
+    if(cmd==3u){if(state!=IDLE)finish("RESELECT",0);cmd=1u;}
     if(cmd==2u && state!=IDLE){finish("STOP",0);return;}
     if(mod_busy) {
         if(state!=IDLE)finish("LOCAL MOD",0);
