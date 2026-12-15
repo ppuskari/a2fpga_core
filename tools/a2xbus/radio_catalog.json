@@ -5,5 +5,61 @@
     "genre": "Ambient",
     "bitrate": 128,
     "url": "https://ice5.somafm.com/groovesalad-128-mp3"
+  },
+  {
+    "id": 2,
+    "name": "SomaFM Space Station Soma",
+    "genre": "Electronic, Space",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/spacestation-128-mp3"
+  },
+  {
+    "id": 3,
+    "name": "SomaFM Underground 80s",
+    "genre": "New Wave, 80s",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/u80s-128-mp3"
+  },
+  {
+    "id": 4,
+    "name": "SomaFM Illinois Street Lounge",
+    "genre": "Lounge, Jazz",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/illstreet-128-mp3"
+  },
+  {
+    "id": 5,
+    "name": "SomaFM Fluid",
+    "genre": "Electronic",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/fluid-128-mp3"
+  },
+  {
+    "id": 6,
+    "name": "SomaFM Mission Control",
+    "genre": "Ambient, Space",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/missioncontrol-128-mp3"
+  },
+  {
+    "id": 7,
+    "name": "SomaFM Digitalis",
+    "genre": "Electronic, Indie",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/digitalis-128-mp3"
+  },
+  {
+    "id": 8,
+    "name": "SomaFM Vaporwaves",
+    "genre": "Vaporwave",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/vaporwaves-128-mp3"
+  },
+  {
+    "id": 9,
+    "name": "SomaFM Black Rock FM",
+    "genre": "Eclectic",
+    "bitrate": 128,
+    "url": "https://ice5.somafm.com/brfm-128-mp3"
   }
 ]
