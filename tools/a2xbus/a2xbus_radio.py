@@ -49,6 +49,7 @@ def command(args):
         base += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                  "-af", "volume=0.2"]
     else:
+        if getattr(args,"live",False):base += ["-protocol_whitelist","http,https,tcp,tls,crypto"]
         base += ["-rw_timeout", "5000000", "-i", args.url,
                  "-af", f"volume={args.gain:.6f}"]
     return base + ["-vn", "-sn", "-dn", "-ac", "2", "-ar", "44100",
@@ -60,6 +61,7 @@ def serve_client(conn, peer, args, on_open=None):
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
     if recv_exact(conn, HEADER.size) != packet(OPEN, 1, flags=0):
         raise ValueError("invalid RADIO_OPEN")
+    if getattr(args,'live',False):args.url=args.resolve()
     proc = subprocess.Popen(command(args), stdout=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, bufsize=0)
     count = 0
