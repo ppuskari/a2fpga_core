@@ -100,9 +100,28 @@ class RadioBrowserProvider:
                 if s.stationuuid and s.best_url:results.setdefault(s.stationuuid,s)
         return sorted(results.values(),key=lambda s:(s.clickcount,s.votes),reverse=True)[:limit]
 
+class SafeInternetRadioClient(InternetRadioClient):
+    # Reuse the original parser and pagination, but fetch through guarded
+    # HTTP(S) transport with normal certificate verification.
+    def _request_html(self,url):
+        now=time.monotonic()
+        cached=self._page_cache.get(url)
+        if cached and now-cached[0]<=self.page_cache_seconds:return cached[1]
+        delay=self.minimum_request_interval-(now-self._last_request_at)
+        if delay>0:time.sleep(delay)
+        with open_public(url,self.timeout,"text/html,application/xhtml+xml") as resp:
+            raw=resp.read(2000001)
+            charset=resp.headers.get_content_charset() or "utf-8"
+        if len(raw)>2000000:raise ValueError("directory page too large")
+        self._last_request_at=time.monotonic()
+        html=raw.decode(charset,errors="replace")
+        if len(self._page_cache)>=16:self._page_cache.pop(next(iter(self._page_cache)))
+        self._page_cache[url]=(self._last_request_at,html)
+        return html
+
 class InternetRadioProvider:
     def __init__(self):
-        self.client=InternetRadioClient(user_agent=USER_AGENT,timeout=8,minimum_request_interval=1.0)
+        self.client=SafeInternetRadioClient(user_agent=USER_AGENT,timeout=8,minimum_request_interval=1.0)
         self.lock=threading.Lock()
     def search(self,query,limit=LIMIT):
         # One request sequence at a time, including the prior IIgs rate limit.
@@ -132,7 +151,7 @@ class LiveDirectory:
     def get(self,sid):
         with self.lock:return self.registry.get(sid)
     def page(self,provider,query,offset,size):
-        if provider not in self.providers:raise ValueError("live provider not enabled")
+        if provider not in self.providers:return FAILED,[]
         key=(provider,query.strip().casefold())
         now=time.monotonic()
         with self.lock:
