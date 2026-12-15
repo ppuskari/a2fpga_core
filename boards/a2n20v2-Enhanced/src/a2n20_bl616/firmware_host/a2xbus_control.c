@@ -2,6 +2,7 @@
  * No new task, SPI lock, dynamic application allocation, or PCM ownership.
  * Only compact catalog operations fit the 256-byte FPGA reply FIFO. */
 #include "a2xbus_control.h"
+#include "a2xbus_radio.h"
 #include "a2xbus_wire.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
@@ -18,6 +19,9 @@
 #ifndef A2XBUS_CONTROL_PORT
 #define A2XBUS_CONTROL_PORT 48723
 #endif
+#ifndef A2XBUS_REMOTE_ROUTE
+#define A2XBUS_REMOTE_ROUTE 0
+#endif
 #define CAP 224u
 enum { IDLE, DISC_SEND, DISC_RECV, CONNECTING, TX, RXH, RXB, DONE, FAIL };
 static unsigned state,pos,size,op;
@@ -25,6 +29,10 @@ static uint32_t seq,start,discovered_ip;
 static uint32_t discovered_pcm;
 static uint8_t discovery[60];
 static int fd=-1;
+static bool background;
+#if A2XBUS_REMOTE_ROUTE
+static uint32_t route_ack,route_tick;
+#endif
 static uint8_t h[AXB_HEADER],buf[CAP];
 static uint32_t ms(void){return (uint32_t)bflb_mtimer_get_time_ms();}
 static bool again(int e){return e==err_to_errno(ERR_WOULDBLOCK) ||
@@ -32,7 +40,7 @@ static bool again(int e){return e==err_to_errno(ERR_WOULDBLOCK) ||
 static void finish(unsigned s){if(s==FAIL)osd_log("AXCTL FAIL OP=%02X ST=%u ERR=%d",op,state,errno);if(fd>=0){lwip_close(fd);fd=-1;}state=s;}
 uint32_t axctl_discovered_ip(void){return __atomic_load_n(&discovered_ip,__ATOMIC_ACQUIRE);}
 uint16_t axctl_discovered_pcm(void){return (uint16_t)__atomic_load_n(&discovered_pcm,__ATOMIC_ACQUIRE);}
-void axctl_cancel(void){finish(IDLE);}
+void axctl_cancel(void){finish(IDLE);background=false;}
 static bool nonblock(int type){
     fd=lwip_socket(AF_INET,type,0);
     if(fd<0){finish(FAIL);return false;}
@@ -48,15 +56,15 @@ static void connect_to(uint32_t ip){
     if(rc<0 && !again(errno)){finish(FAIL);return;}
     state=rc==0?TX:CONNECTING;
 }
-bool axctl_submit(uint8_t opcode,const uint8_t *p,unsigned n){
+static bool submit(uint8_t opcode,const uint8_t *p,unsigned n){
     if(state!=IDLE && state!=DONE && state!=FAIL)return false;
-    if(!((opcode==0x24u && n==0)||((opcode==0x25u||opcode==0x26u||opcode==0x27u) && n>=2 && n<=66)||(opcode==0x28u && n==5)||
+    if(!((opcode==0x24u && n==0)||((opcode==0x25u||opcode==0x26u||opcode==0x27u) && n>=2 && n<=66)||(opcode==0x28u && n==5)||(opcode==0x2bu && n>=4 && n<=12 && !(n&3u))||(opcode==0x32u && n==4)||
          (opcode==0x22u && n==4)||(opcode==0x23u && n==0)))return false;
     struct in_addr a;
     if(n)memcpy(buf,p,n);
     size=n;op=opcode;pos=0;start=ms();++seq;if(!seq)++seq;
     axb_header(h,opcode,seq,buf,n);
-    osd_log("AXCTL SUBMIT OP=%02X N=%u",op,size);
+    if(!background)osd_log("AXCTL SUBMIT OP=%02X N=%u",op,size);
     if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a)){finish(FAIL);return true;}
     if(a.s_addr){connect_to(a.s_addr);return true;}
     uint32_t known=axctl_discovered_ip();
@@ -67,7 +75,12 @@ bool axctl_submit(uint8_t opcode,const uint8_t *p,unsigned n){
     axb_header(discovery,0x24,0,NULL,0);
     state=DISC_SEND;return true;
 }
-void axctl_poll(void){
+bool axctl_submit(uint8_t opcode,const uint8_t *p,unsigned n){
+    if(opcode==0x32u)return false; /* internal only */
+    if(background)axctl_cancel(); /* local Apple commands have priority */
+    return submit(opcode,p,n);
+}
+static void poll_io(void){
     if(state==IDLE||state==DONE||state==FAIL)return;
     if((uint32_t)(ms()-start)>=5000u){finish(FAIL);return;}
     int r;
@@ -131,12 +144,41 @@ void axctl_poll(void){
         if(r<=0){finish(FAIL);return;}
         pos+=(unsigned)r;if(pos<size)return;
         if(axb_crc(buf,size)!=axb_get32(h+16)){finish(FAIL);return;}
-        osd_log("AXCTL OK OP=%02X N=%u",op,size);finish(DONE);return;
+        if(!background)osd_log("AXCTL OK OP=%02X N=%u",op,size);finish(DONE);return;
     default:finish(FAIL);return;
     }
 }
+/* Route polling is explicitly compiled in, only against a fixed gateway.
+ * Same media-task owner and static RPC buffers. Local commands preempt polls.
+ * ACK means a request was forwarded to the audio owner, not audible output. */
+void axctl_poll(void){
+    poll_io();
+#if A2XBUS_REMOTE_ROUTE
+    if(background && (state==DONE || state==FAIL)){
+        if(state==DONE && size==9){
+            uint32_t id=axb_get32(buf);
+            uint8_t action=buf[4];
+            if(id && id!=route_ack && (action==1 || action==2)){
+                route_ack=id;
+                if(action==1)axradio_request_restart();else axradio_request(false);
+                osd_log("AXROUTE ACK=%08lX ACTION=%u",(unsigned long)id,(unsigned)action);
+            }
+        }
+        axctl_cancel();route_tick=ms();
+    }
+    if(state==IDLE && netif_default && (uint32_t)(ms()-route_tick)>=2000u){
+        struct in_addr a;
+        route_tick=ms();
+        if(!inet_aton(A2XBUS_RADIO_IP,&a)||!a.s_addr)return;
+        uint8_t ack[4]={(uint8_t)(route_ack>>24),(uint8_t)(route_ack>>16),(uint8_t)(route_ack>>8),(uint8_t)route_ack};
+        background=true;
+        if(!submit(0x32,ack,4))background=false;
+    }
+#endif
+}
 /* 0 idle/error, 1 busy, 2 successful. Caller copies data before release. */
 unsigned axctl_result(const uint8_t **p,unsigned *n){
+    if(background)return 0;
     if(state==DONE){*p=buf;*n=size;return 2;}
     return state==IDLE||state==FAIL?0:1;
 }
