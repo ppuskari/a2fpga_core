@@ -26,6 +26,8 @@
 #include "disk.h"
 #include <ctype.h>
 #include "media_mailbox.h"
+#include "a2xbus_control.h"
+#include "a2xbus_radio.h"
 #include "mod_filename.h"
 #ifdef A2_SMM_ENABLED
 #include "smm_ntp_stage.h"
@@ -1246,6 +1248,29 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         return MEDIA_RESULT_OK;
     }
 #endif
+    case MEDIA_CMD_AX_CAPS:return s_m2_hw?0x5bu:MEDIA_RESULT_M2_OLD_FPGA;
+    case MEDIA_CMD_AX_SUBMIT:{
+        bool ok=s_m2_armed && !s_m2_req_overflow && s_m2_req_len>0u;
+        s_m2_armed=false;
+        if(!s_m2_hw || !ok)return MEDIA_RESULT_LENGTH;
+        return axctl_submit(s_m2_req[0],s_m2_req+1,s_m2_req_len-1)?MEDIA_RESULT_OK:MEDIA_RESULT_SMM_BUSY;
+    }
+    case MEDIA_CMD_AX_POLL:{
+        const uint8_t *p=NULL;unsigned n=0;
+        unsigned rc=axctl_result(&p,&n);
+        if(rc==1)return MEDIA_RESULT_SMM_BUSY;
+        m2_reply_reset();
+        if(rc!=2){axctl_cancel();return MEDIA_RESULT_M2_FS;}
+        m2_reply_byte((uint8_t)n);
+        for(unsigned i=0;i<n;i++)m2_reply_byte(p[i]);
+        axctl_cancel();return MEDIA_RESULT_OK;
+    }
+    case MEDIA_CMD_AX_PLAY:
+        axradio_request_restart();return MEDIA_RESULT_OK;
+    case MEDIA_CMD_AX_STOP:
+        axradio_request(false);return MEDIA_RESULT_OK;
+    case MEDIA_CMD_AX_LOCAL:
+        m2_reply_reset();m2_reply_byte(1);m2_reply_byte(axradio_active()?1u:0u);return MEDIA_RESULT_OK;
     case MEDIA_CMD_PING:
         return MEDIA_RESULT_PONG;
     case MEDIA_CMD_M2_CAPS:
@@ -1478,7 +1503,7 @@ static void mb_spi_request(bool online)
     if(!mhz)return;
     const mod_pcm_status_t mod=mod_audio_status();
     if(!online || s_test_active || s_m2_armed || s_m2_scan_active ||
-       s_m2_fs_stage!=M2_FS_NONE || s_info.queued ||
+       s_m2_fs_stage!=M2_FS_NONE || axradio_active() || s_info.queued ||
        (s_info.flags&MB_F_CMD_PENDING) || mod==MOD_PCM_PLAYING ||
        mod==MOD_PCM_LOADING || mod==MOD_PCM_SELECTED
 #ifdef A2_SMM_ENABLED
@@ -1553,6 +1578,7 @@ void media_mailbox_task(void *arg)
 #endif
         /* Acknowledge new Apple commands promptly; perform only a bounded
          * amount of SD directory work between SPI7 service passes. */
+        if(online)axctl_poll();else axctl_cancel();
         m2_scan_step();
         mb_spi_request(online);
         if(online && !s_prev_online) {
