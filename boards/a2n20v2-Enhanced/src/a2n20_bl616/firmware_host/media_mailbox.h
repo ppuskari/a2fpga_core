@@ -83,6 +83,14 @@
 #define MEDIA_CMD_NTP_DIAG_HOST   0x4Au /* args LE: stage, instrument, last command, status */
 #define MEDIA_CMD_NTP_DIAG_HW     0x4Bu /* args LE: host flags, expected seq, observed ACK, GLU status */
 #define MEDIA_CMD_NTP_DIRECT_READ 0x3Fu /* args=file offset, reply len <=128 then bytes */
+/* Generic resource control: ARM + [AXB opcode, payload]; submit, poll.
+ * Completed poll replies [length, payload] <=224 bytes. */
+#define MEDIA_CMD_AX_CAPS 0x50u
+#define MEDIA_CMD_AX_SUBMIT 0x51u
+#define MEDIA_CMD_AX_POLL 0x52u
+#define MEDIA_CMD_AX_PLAY 0x53u
+#define MEDIA_CMD_AX_STOP 0x54u
+#define MEDIA_CMD_AX_LOCAL 0x55u
 #define MEDIA_RESULT_SMM_DONE   0x54u
 #define MEDIA_RESULT_SMM_BUSY   0xF0u
 #define MEDIA_RESULT_SMM_NOMEM  0xF1u
