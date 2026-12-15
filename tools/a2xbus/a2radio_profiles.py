@@ -1,5 +1,6 @@
 """Client-owned A2RADIO profiles. No gateway persistence or profile RPC."""
-import json, os, tempfile
+import json, os, tempfile, threading
+_LOCK=threading.RLock()
 from pathlib import Path
 
 def default_path():
@@ -22,6 +23,9 @@ class Profiles:
     def get(self,key,view):
         return list(self.load()["gateways"].get(key,{}).get(view,[]))
     def change(self,key,sid,view,enabled=True):
+        with _LOCK:
+            self._change(key,sid,view,enabled)
+    def _change(self,key,sid,view,enabled):
         if not 1<=sid<=0xffffffff or view not in ("favorites","history"):raise ValueError("invalid local profile change")
         data=self.load()
         profile=data["gateways"].setdefault(key,{"favorites":[],"history":[]})
