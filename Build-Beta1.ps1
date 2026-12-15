@@ -49,6 +49,6 @@ if((Split-Path -Leaf $DiskImage) -ne 'M7-A6R4-R5.po'){Rename-Item -LiteralPath (
 Copy-Item -LiteralPath (Join-Path $root 'deployment\BETA1.md') -Destination $OutputDir
 Copy-Item -LiteralPath (Join-Path $root 'tools\a2xbus') -Destination $OutputDir -Recurse
 @{sourceCommit=$commit;branch=$branch;gatewayIP=$GatewayIP;diskSha256=$diskHash;builtAt=(Get-Date).ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'beta1-build.json') -Encoding UTF8
-Get-ChildItem -LiteralPath $OutputDir -File -Recurse | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.FullName.Substring((Get-Item -LiteralPath $OutputDir).FullName.Length+1) } | Set-Content -LiteralPath (Join-Path $OutputDir 'SHA256SUMS.txt') -Encoding ASCII
+Get-ChildItem -LiteralPath $OutputDir -File -Recurse | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.FullName.Substring((Get-Item -LiteralPath $OutputDir).FullName.Length+1) } | Set-Content -LiteralPath (Join-Path $OutputDir 'SHA256SUMS.txt') -Encoding ASCII
 Write-Host "Deployment files: $OutputDir"
 Write-Host 'Review Gowin timing and MCU manifest before programming; no programming performed.'
