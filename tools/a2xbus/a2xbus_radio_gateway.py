@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A2XBus Radio A1.1: gateway-owned catalog and per-endpoint selection.
-Only the operator's trusted JSON catalog supplies decoder URLs.
+Static catalog plus explicitly enabled live directories. No client-supplied URL RPC.
 Control port 48723 is separate from unchanged AXB PCM port 48722.
 Selection applies at the next PCM OPEN, never silently interrupts audio.
 """
@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import a2xbus_radio as pcm
+from live_directory import LiveDirectory, RadioBrowserProvider, InternetRadioProvider, resolve_stream
 
 CAPS, SEARCH, SELECT, STATUS = 0x20, 0x21, 0x22, 0x23
 DESCRIBE, SEARCH_SMALL = 0x24, 0x25
@@ -28,6 +29,7 @@ FAVORITES, HISTORY = 0x29, 0x2a
 LOOKUP, ROUTE_SET, ROUTE_POLL = 0x2b, 0x31, 0x32
 FEATURES = 0x27 # catalog/select/status + stateless lookup
 ROUTE_FEATURE = 0x40
+LIVE_FEATURE = 0x80
 SMALL_PAGE = 3
 RESOURCE = struct.Struct('!BBBBHH32s')  # version, type, features, small page, PCM/control ports, name
 RESPONSE, ERROR = 1, 2
@@ -73,7 +75,7 @@ def load_catalog(path):
     return out
 
 class State:
-    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=()):
+    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=(), providers=None):
         if default not in catalog:
             raise ValueError("default ID not present in catalog")
         self.catalog, self.default, self.gain = catalog, default, gain
@@ -84,32 +86,39 @@ class State:
         self.routes=set(routes) # explicit (controller IP, sink IP)
         self.pending={}
         self.changed = threading.Condition(self.lock)
+        self.live=LiveDirectory(providers or {},catalog)
+
+    def station(self,sid):
+        return self.catalog.get(sid) or self.live.get(sid)
 
     def control(self, peer, op, data):
         if op == CAPS and not data:
             # protocol major/minor, page size, capability bits, printable gateway name
             return bytes((1, 1, PAGE, 7)) + display(self.name, 32)
         if op == DESCRIBE and not data:
-            return RESOURCE.pack(1, 1, FEATURES | (ROUTE_FEATURE if any(c==peer for c,_ in self.routes) else 0), SMALL_PAGE, self.pcm_port, self.control_port, display(self.name, 32))
+            return RESOURCE.pack(1, 1, FEATURES | (LIVE_FEATURE if self.live.providers else 0) | (ROUTE_FEATURE if any(c==peer for c,_ in self.routes) else 0), SMALL_PAGE, self.pcm_port, self.control_port, display(self.name, 32))
         if op in (SEARCH, SEARCH_SMALL) and 2 <= len(data) <= 66:
             offset = int.from_bytes(data[:2], "big")
             query = data[2:].decode("ascii").strip().casefold()
-            matches=[s for s in self.catalog.values() if query in (s['name']+' '+s['genre']+' '+s.get('search','')).casefold()]
             size = PAGE if op == SEARCH else SMALL_PAGE
-            page=matches[offset:offset+size]
-            return SEARCH_HEADER.pack(offset,len(matches),len(page))+b"".join(
+            if len(query)>=3 and query[0]=="@" and query[2]==":":
+                total,page=self.live.page(query[1].upper(),query[3:],offset,size)
+            else:
+                matches=[s for s in self.catalog.values() if query in (s['name']+' '+s['genre']+' '+s.get('search','')).casefold()]
+                total,page=len(matches),matches[offset:offset+size]
+            return SEARCH_HEADER.pack(offset,total,len(page))+b"".join(
                 RECORD.pack(s["id"],s["bitrate"],display(s["name"],40),display(s["genre"],20)) for s in page)
         if op == LOOKUP and len(data) in (4,8,12,16,20,24,28,32):
             ids=struct.unpack("!"+"I"*(len(data)//4),data)
             # Preserve order and cardinality even if the catalog removed a saved ID.
-            records=[self.catalog.get(i,dict(id=i,bitrate=0,name="[Station unavailable]",genre="")) for i in ids]
+            records=[self.station(i) or dict(id=i,bitrate=0,name="[Station unavailable]",genre="") for i in ids]
             return SEARCH_HEADER.pack(0,len(ids),len(ids))+b"".join(
                 RECORD.pack(s["id"],s["bitrate"],display(s["name"],40),display(s["genre"],20)) for s in records)
         if op == ROUTE_SET and len(data)==9:
             sink=socket.inet_ntoa(data[:4])
             action,sid=struct.unpack("!BI",data[4:])
             if (peer,sink) not in self.routes:raise ValueError("route not authorized")
-            if action not in (1,2) or (action==1 and sid not in self.catalog) or (action==2 and sid):raise ValueError("invalid route")
+            if action not in (1,2) or (action==1 and self.station(sid) is None) or (action==2 and sid):raise ValueError("invalid route")
             with self.lock:
                 ident=secrets.randbits(32) or 1
                 self.pending[sink]=(ident,action,sid,time.monotonic()+15)
@@ -127,7 +136,7 @@ class State:
                 return struct.pack("!IBI",ident,action,sid)
         if op == SELECT and len(data) == 4:
             sid = int.from_bytes(data, "big")
-            if sid not in self.catalog:
+            if self.station(sid) is None:
                 raise ValueError("unknown station")
             with self.lock:
                 self.selected[peer] = sid
@@ -189,8 +198,11 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                     sid=state.selected.get(peer,state.default)
                     state.active[peer]=sid
                     reserved=True
-                args=SimpleNamespace(tone=False,url=state.catalog[sid]['url'],gain=state.gain)
-                print(f"AXR SELECT {peer} ID={sid} {state.catalog[sid]['name']}",flush=True)
+                station=state.station(sid)
+                if station is None:raise ValueError('station unavailable')
+                args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False))
+                if args.live:args.resolve=lambda:resolve_stream(station)
+                print(f"AXR SELECT {peer} ID={sid} {station['name']}",flush=True)
                 pcm.serve_client(conn,peer,args)
         except (OSError,EOFError,ValueError) as exc:
             print(f'AXR END {peer}: {exc}',flush=True)
@@ -215,6 +227,8 @@ def main():
     p.add_argument("--catalog", required=True)
     p.add_argument("--default", type=int, required=True)
     p.add_argument("--route", action="append", default=[], metavar="CONTROLLER_IP:SINK_IP", help="explicitly permit a controller to queue play/stop for a sink")
+    p.add_argument("--live-directory",action="append",choices=("radio-browser","internet-radio"),default=[])
+    p.add_argument("--isolated-egress",action="store_true",help="confirm decoder/directory traffic cannot reach private/internal networks")
     p.add_argument("--state", help=argparse.SUPPRESS) # deprecated, intentionally ignored
     p.add_argument("--max-streams", type=int, default=2, choices=range(1,9))
     p.add_argument("--gain", type=float, default=0.8)
@@ -233,7 +247,11 @@ def main():
         if controller not in allowed or sink not in allowed:p.error('both route endpoints must be allowlisted')
         routes.append((controller,sink))
     if a.state:print('AXR --state ignored: A3 profiles are client-owned',flush=True)
-    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes)
+    if a.live_directory and not a.isolated_egress:p.error('live directories require --isolated-egress and actual network-level egress isolation')
+    providers={}
+    if 'radio-browser' in a.live_directory:providers['B']=RadioBrowserProvider()
+    if 'internet-radio' in a.live_directory:providers['I']=InternetRadioProvider()
+    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes, providers)
     with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.discovery_bind or a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
         discovery.allowed, discovery.state = allowed, state
