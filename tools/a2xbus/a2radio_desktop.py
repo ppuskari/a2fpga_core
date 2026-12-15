@@ -14,7 +14,7 @@ class App:
         self.destination=tk.StringVar(value='local')
         self.view=tk.StringVar(value="catalog")
         self.status=tk.StringVar(value="Discover or enter a gateway address")
-        self.offset=0;self.total=0;self.rows=[];self.endpoints={}
+        self.offset=0;self.total=0;self.rows=[];self.endpoints={};self.page_generation=0
         self.client=None;self.pcm_port=48722;self.busy=False
         self.pool=ThreadPoolExecutor(max_workers=1)
         self.events=queue.Queue();self.stop_event=None;self.player=None
@@ -25,7 +25,7 @@ class App:
         ttk.Button(top,text="Discover",command=self.find).pack(side="left")
         ttk.Button(top,text="Connect",command=self.connect).pack(side="left")
         bar=ttk.Frame(root,padding=(8,0,8,8));bar.pack(fill="x")
-        ttk.Combobox(bar,textvariable=self.view,values=("catalog","favorites","history"),state="readonly",width=12).pack(side="left")
+        ttk.Combobox(bar,textvariable=self.view,values=("catalog","radio-browser","internet-radio","favorites","history"),state="readonly",width=16).pack(side="left")
         field=ttk.Entry(bar,textvariable=self.query);field.pack(side="left",fill="x",expand=True,padx=4)
         field.bind("<Return>",lambda _:self.page(0))
         ttk.Button(bar,text="Search",command=lambda:self.page(0)).pack(side="left")
@@ -76,13 +76,22 @@ class App:
             self.page(0)
         self.job(c.describe,done)
     def page(self,offset):
-        if not self.client:return
+        if not self.client or self.busy:return
         c=self.client;q=self.query.get();v=self.view.get()
+        self.page_generation+=1;generation=self.page_generation
         def done(p):
             self.offset=p["offset"];self.total=p["total"];self.rows=p["stations"]
             self.table.delete(*self.table.get_children())
             for s in self.rows:self.table.insert("", "end",iid=str(s["id"]),values=(s["name"],s["genre"],s["bitrate"]))
-            self.status.set(f"{v}: {len(self.rows)} stations at offset {self.offset}, {self.total} total")
+            if p.get("state")=="pending":
+                self.status.set(f"{v}: fetching live stations…")
+                def refresh():
+                    if generation==self.page_generation and self.client is c and self.query.get()==q and self.view.get()==v:
+                        if self.busy:self.root.after(1200,refresh)
+                        else:self.page(offset)
+                self.root.after(1200,refresh)
+            elif p.get("state")=="failed":self.status.set(f"{v}: directory failed; check gateway AXDIR log, retry after cache expires")
+            else:self.status.set(f"{v}: {len(self.rows)} stations at offset {self.offset}, {self.total} total")
         self.job(lambda:c.search(q,offset,v),done)
     def sid(self):
         sel=self.table.selection()
