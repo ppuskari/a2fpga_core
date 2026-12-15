@@ -6,6 +6,7 @@ import a2xbus_radio as pcm
 from a2xbus_resource import ResourceClient
 from a2radio_profiles import Profiles
 from import_radio_browser import merge_candidates
+from import_internet_radio import parse_playlist, merge
 
 def catalog():
     return {i:dict(id=i,name=f"Jazz {i}",genre="Jazz",bitrate=128,url=f"https://example.invalid/{i}") for i in range(1,10)}
@@ -73,6 +74,20 @@ class A2Tests(unittest.TestCase):
             try:self.assertEqual(next(gen),b"\x12\x34"*512)
             finally:gen.close()
         finally:t.join()
+    def test_internet_radio_import(self):
+        entries=parse_playlist('#EXTM3U\n#EXTINF:-1,Test Jazz\nhttps://radio.example.org/live\n','', 'Jazz')
+        entries+=parse_playlist('[playlist]\nFile1=https://radio.example.org/live\nTitle1=Duplicate\nFile2=https://other.example.org/live\nTitle2=Second\n')
+        entries += [dict(url=u) for u in ('http://radio.example.org/live','https://127.0.0.1/live','https://192.168.7.1/live','https://localhost/live','file:///etc/passwd','https://radio.example.org/listen.pls')]
+        rows,added,skipped=merge(catalog(),entries)
+        self.assertEqual((added,skipped),(2,7))
+        self.assertEqual(rows[-2]['name'],'Test Jazz')
+        self.assertEqual(rows[-1]['name'],'Second')
+        self.assertEqual(rows[-1]['id']>>30,1)
+        again,n,_=merge({e['id']:e for e in rows},entries)
+        self.assertEqual(n,0);self.assertEqual(again,rows)
+        self.assertEqual(merge(catalog(),entries)[0],rows)
+        self.assertIn('internet-radio.com',rows[-1]['search'])
+        self.assertEqual(merge(catalog(),[dict(url='http://radio.example.org/live')],True)[1],1)
     def test_catalog(self):
         p=Path(__file__).with_name("radio_catalog.json")
         self.assertEqual(len(g.load_catalog(p)),9)
