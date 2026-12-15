@@ -6,7 +6,7 @@ from urllib.parse import parse_qs,urlsplit
 from unittest.mock import patch
 import a2xbus_radio_gateway as gw
 from a2xbus_resource import ResourceClient
-from live_directory import LiveDirectory,RadioBrowserProvider,RadioStation,PENDING,FAILED,public_url
+from live_directory import LiveDirectory,RadioBrowserProvider,RadioStation,PENDING,FAILED,public_url,SafeInternetRadioClient,modern_directory
 from internet_radio_adapter import InternetRadioClient
 
 def station(i):
@@ -37,6 +37,48 @@ class DirectoryTests(unittest.TestCase):
             rows=c.search(name="classic rock",limit=20)
             self.assertEqual(len(rows),20)
             self.assertEqual(parse_qs(urlsplit(urls[-1]).query)["radio"],["classic rock"])
+    def test_redesigned_direct_stream_and_htmx(self):
+        root="https://www.internet-radio.com/stations/classic%20rock/"
+        html="""<table><tr><td><button
+        data-stream-url="https://us3.internet-radio.com/proxy/crplanet?mp=/stream;"
+        data-title="Classic Rock Planet Studio B"
+        data-station-page="crplanet" aria-label="Play Classic Rock Planet Studio B">Play</button></td>
+        <td><strong>Classic Rock Planet Studio B</strong> Genres: Classic Rock</td>
+        <td>22 listeners 128 kbps</td></tr>
+        <tr id="load-more-row"><td><button data-hx-get="?page=2&amp;genre=classic%20rock"
+        data-hx-target="#load-more-row">Load more stations</button></td></tr></table>"""
+        rows,next_url,_=modern_directory(html,root)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0].best_url,"https://us3.internet-radio.com/proxy/crplanet?mp=/stream;")
+        self.assertEqual(rows[0].name,"Classic Rock Planet Studio B")
+        self.assertEqual(rows[0].bitrate,128)
+        self.assertEqual(rows[0].clickcount,22)
+        self.assertEqual(rows[0].tags,"Classic Rock")
+        self.assertEqual(next_url,root+"?page=2&genre=classic%20rock")
+        c=SafeInternetRadioClient()
+        second='<tr><td><button data-stream-url="http://listen.classicrock109.com:10042/stream;" data-title="Classic Rock 109"></button></td><td>128 kbps</td></tr>'
+        with patch.object(c,"_fetch_page",side_effect=[(html,root),(second,next_url)]) as f:
+            rows=c.search(name="classic rock",limit=500)
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[1].best_url,"http://listen.classicrock109.com:10042/stream;")
+            f.assert_called_with(next_url,True,root)
+        with self.assertRaises(ValueError):
+            modern_directory(html.replace("?page=2&amp;genre=classic%20rock","https://evil.example/"),root)
+    def test_modern_500(self):
+        c=SafeInternetRadioClient()
+        root="https://www.internet-radio.com/stations/all/"
+        calls=[]
+        def fetch(url,htmx=False,current_url=None):
+            calls.append((url,htmx,current_url))
+            n=int(parse_qs(urlsplit(url).query).get("page",["1"])[0])
+            rows="".join(f'<tr><td><button data-stream-url="https://radio.example.org/{i}" data-title="Station {i}"></button></td></tr>' for i in range((n-1)*25+1,n*25+1))
+            rows+=f'<tr id="load-more-row"><td><button data-hx-get="?page={n+1}" data-hx-target="#load-more-row">More</button></td></tr>'
+            return rows,root if n==1 else url
+        with patch.object(c,"_fetch_page",side_effect=fetch):
+            rows=c.search(name="",limit=500)
+        self.assertEqual(len(rows),500)
+        self.assertEqual(len(calls),20)
+        self.assertEqual(calls[1],(root+"?page=2",True,root))
     def test_live_gateway(self):
         fake=Fake()
         base={1:dict(id=1,name="Curated",genre="",url="https://example.org/curated",bitrate=128)}
