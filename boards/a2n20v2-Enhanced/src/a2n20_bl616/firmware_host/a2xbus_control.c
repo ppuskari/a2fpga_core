@@ -22,7 +22,7 @@
 enum { IDLE, DISC_SEND, DISC_RECV, CONNECTING, TX, RXH, RXB, DONE, FAIL };
 static unsigned state,pos,size,op;
 static uint32_t seq,start,discovered_ip;
-static uint16_t discovered_pcm;
+static uint32_t discovered_pcm;
 static uint8_t discovery[60];
 static int fd=-1;
 static uint8_t h[AXB_HEADER],buf[CAP];
@@ -31,7 +31,7 @@ static bool again(int e){return e==err_to_errno(ERR_WOULDBLOCK) ||
     e==err_to_errno(ERR_INPROGRESS) || e==err_to_errno(ERR_ALREADY) || e==EINTR;}
 static void finish(unsigned s){if(s==FAIL)osd_log("AXCTL FAIL OP=%02X ST=%u ERR=%d",op,state,errno);if(fd>=0){lwip_close(fd);fd=-1;}state=s;}
 uint32_t axctl_discovered_ip(void){return __atomic_load_n(&discovered_ip,__ATOMIC_ACQUIRE);}
-uint16_t axctl_discovered_pcm(void){return __atomic_load_n(&discovered_pcm,__ATOMIC_ACQUIRE);}
+uint16_t axctl_discovered_pcm(void){return (uint16_t)__atomic_load_n(&discovered_pcm,__ATOMIC_ACQUIRE);}
 void axctl_cancel(void){finish(IDLE);}
 static bool nonblock(int type){
     fd=lwip_socket(AF_INET,type,0);
