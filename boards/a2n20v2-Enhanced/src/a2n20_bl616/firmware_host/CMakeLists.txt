@@ -160,7 +160,7 @@ target_sources(app PRIVATE
     fpgaupdate.c
     telnetd.c
     a2xbus_client.c
-    a2xbus_radio.c
+    a2xbus_radio.c a2xbus_control.c
     sscbridge.c
     ftpd.c
     lwip_alloc_guard.c
