@@ -1,4 +1,4 @@
-; A2RADIO A1, NMOS 6502, ProDOS SYS at $2000.
+; A2RADIO A1R1, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
 .macpack longbranch
@@ -7,6 +7,7 @@ COUT=$FDED
 MLI=$BF00
 KBD=$C000
 STROBE=$C010
+MB_ARM=$21 ; MEDIA_CMD_M2_ARM (not CAPS $20)
 .macro PRINT label
     lda #<label
     ldx #>label
@@ -362,7 +363,7 @@ infobad:
     jmp browse
 ; RPC uses ARM and bounded submit/poll. Never claim success before reply.
 rpc:
-    lda #$20
+    lda #MB_ARM
     jsr cmd
     jcs rpcbad
     cmp #0
@@ -534,9 +535,9 @@ qp: .byte 4,0
     .word 0
     .byte 0
     .word 0
-slotmsg: .byte 13,"A2RADIO A1 - MAILBOX SLOT (1-7)? ",0
+slotmsg: .byte 13,"A2RADIO A1R1 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A1 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A1R1 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
 menumsg: .byte "1-3 PLAY  S SEARCH  C CATALOG  F PREV  G NEXT  I INFO  K STOP  Q QUIT",13,0
