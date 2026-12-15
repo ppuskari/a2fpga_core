@@ -1,6 +1,7 @@
 ; A2RADIO A1, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
+.macpack longbranch
 .segment "CODE"
 COUT=$FDED
 MLI=$BF00
@@ -16,9 +17,9 @@ entry:
     PRINT slotmsg
     jsr key
     cmp #'1'
-    bcc quitjump
+    jcc quitjump
     cmp #'8'
-    bcs quitjump
+    jcs quitjump
     sec
     sbc #'0'
     asl
@@ -31,27 +32,27 @@ entry:
     ldx #0
     jsr rd
     cmp #'M'
-    bne nomail
+    jne nomail
     ldx #1
     jsr rd
     cmp #'B'
-    bne nomail
+    jne nomail
     ldx #2
     jsr rd
     cmp #1
-    bne nomail
+    jne nomail
     ldx #15
     jsr rd
     cmp #$a5
-    bne nomail
+    jne nomail
     lda #$50
     jsr cmd
-    bcs nomail
+    jcs nomail
     cmp #$5b
-    bne nomail
+    jne nomail
     ; Same explicit Videx/native 80-column path as NTPDIAG.SYSTEM.
     lda $bf98
-    bpl videx
+    jpl videx
     sta $c00a
     jsr $c300
     lda #$92
@@ -68,19 +69,19 @@ start:
     lda #0
     sta req_len
     jsr rpc
-    bcs offline
+    jcs offline
     lda reply_len
     cmp #40
-    bne offline
+    jne offline
     lda reply
     cmp #1
-    bne offline
+    jne offline
     lda reply+1
     cmp #1
-    bne offline
+    jne offline
     lda reply+3
     cmp #3
-    bne offline
+    jne offline
     PRINT gateway
     ldx #8
 :   lda reply,x
@@ -130,17 +131,17 @@ browse:
     jmp failed
 :   lda reply
     cmp offset+1
-    bne failed
+    jne failed
     lda reply+1
     cmp offset
-    bne failed
+    jne failed
     lda reply+4
     cmp #4
-    bcs failed
+    jcs failed
     tax
     lda lengths,x
     cmp reply_len
-    bne failed
+    jne failed
     stx count
     lda reply+2
     sta total+1
@@ -150,7 +151,7 @@ browse:
     ldy #0
 render:
     cpy count
-    beq menu
+    jeq menu
     tya
     clc
     adc #'1'
@@ -211,22 +212,22 @@ choose:
     bne :+
     lda #$54
     jsr cmd
-    bcs failed
+    jcs failed
     cmp #0
-    bne failed
+    jne failed
     PRINT stopping
     jmp menu
 :   cmp #'I'
     bne :+
     jmp info
 :   cmp #'1'
-    bcc choose
+    jcc choose
     cmp #'4'
-    bcs choose
+    jcs choose
     sec
     sbc #'1'
     cmp count
-    bcs choose
+    jcs choose
     tay
     ldx starts,y
     ldy #0
@@ -241,21 +242,21 @@ choose:
     lda #4
     sta req_len
     jsr rpc
-    bcs selbad
+    jcs selbad
     lda reply_len
     cmp #4
-    bne selbad
+    jne selbad
     ldx #3
 :   lda reply,x
     cmp req,x
-    bne selbad
+    jne selbad
     dex
     bpl :-
     lda #$53
     jsr cmd
-    bcs selbad
+    jcs selbad
     cmp #0
-    bne selbad
+    jne selbad
     PRINT queued
     jmp browse
 selbad:
@@ -264,7 +265,7 @@ selbad:
 previous:
     lda offset
     ora offset+1
-    beq choose
+    jeq choose
     sec
     lda offset
     sbc #3
@@ -276,19 +277,19 @@ previous:
 nextpage:
     lda count
     cmp #3
-    bne choose
+    jne choose
     clc
     lda offset
     adc #3
     tax
     lda offset+1
     adc #0
-    bcs choose
+    jcs choose
     cmp total+1
-    bcc advance
-    bne choose
+    jcc advance
+    jne choose
     cpx total
-    bcs choose
+    jcs choose
 advance:
     sta offset+1
     stx offset
@@ -311,7 +312,7 @@ type:
 :   cmp #8
     bne :+
     ldx querylen
-    beq type
+    jeq type
     dec querylen
     jsr out
     lda #' '
@@ -320,12 +321,12 @@ type:
     jsr out
     jmp type
 :   cmp #32
-    bcc type
+    jcc type
     cmp #127
-    bcs type
+    jcs type
     ldx querylen
     cpx #64
-    bcs type
+    jcs type
     sta query,x
     inc querylen
     jsr out
@@ -336,10 +337,10 @@ info:
     lda #0
     sta req_len
     jsr rpc
-    bcs infobad
+    jcs infobad
     lda reply_len
     cmp #8
-    bne infobad
+    jne infobad
     PRINT selmsg
     ldx #0
 :   lda reply,x
@@ -348,6 +349,7 @@ info:
     cpx #4
     bne :-
     PRINT activemsg
+    ldx #4
 :   lda reply,x
     jsr hex
     inx
@@ -362,9 +364,9 @@ infobad:
 rpc:
     lda #$20
     jsr cmd
-    bcs rpcbad
+    jcs rpcbad
     cmp #0
-    bne rpcbad
+    jne rpcbad
     ldx #5
     lda op
     jsr wr
@@ -377,9 +379,9 @@ rpc:
     bne :-
 :   lda #$51
     jsr cmd
-    bcs rpcbad
+    jcs rpcbad
     cmp #0
-    bne rpcbad
+    jne rpcbad
     lda #0
     sta polls
     lda #4
@@ -387,32 +389,32 @@ rpc:
 poll:
     lda #$52
     jsr cmd
-    bcs rpcbad
+    jcs rpcbad
     cmp #$f0
-    bne got
+    jne got
     dec polls
-    bne poll
+    jne poll
     dec polls+1
-    bne poll
+    jne poll
 rpcbad:
     sec
     rts
 got:
     cmp #0
-    bne rpcbad
+    jne rpcbad
     ldx #3
     jsr rd
-    bpl rpcbad
+    jpl rpcbad
     ldx #5
     jsr rd
     cmp #225
-    bcs rpcbad
+    jcs rpcbad
     sta reply_len
-    beq rpcbad
+    jeq rpcbad
     ldy #0
 :   ldx #3
     jsr rd
-    bpl rpcbad
+    jpl rpcbad
     ldx #5
     jsr rd
     sta reply,y
@@ -437,11 +439,11 @@ cmd:
     ldx #4
     jsr wr
     jsr idle
-    bcs rpcbad
+    jcs rpcbad
     ldx #11
     jsr rd
     cmp seq
-    bne rpcbad
+    jne rpcbad
     ldx #12
     jsr rd
     clc
@@ -468,7 +470,7 @@ wr: sta $c0b0,x
     rts
 key:
     lda KBD
-    bpl key
+    jpl key
     bit STROBE
     and #$7f
     cmp #'a'
@@ -504,7 +506,7 @@ pchar:
     beq :+
     jsr out
     inc pchar+1
-    bne pchar
+    jne pchar
     inc pchar+2
     jmp pchar
 :   rts
