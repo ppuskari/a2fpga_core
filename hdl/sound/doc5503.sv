@@ -734,21 +734,21 @@ reg [7:0] debug_vol_write_data_r;
     wire curr_osc_odd_w = curr_osc_r[0];
     wire curr_osc_even_w = ~curr_osc_odd_w;
     wire [4:0] partner_osc_w = curr_osc_r ^ 5'b1;
-    // Private long-sample cursor; only odd members of native pairs 0..3.
+    // Private long-sample cursor; only odd members of native pairs 0..7.
     // It shares the real DOC fetch/mixer/frequency path, not a PCM engine.
     wire stream_desc_active_w, stream_desc_end_w;
     wire [22:0] stream_desc_addr_w;
     reg stream_advance_r;
-    reg [1:0] stream_advance_track_r;
+    reg [2:0] stream_advance_track_r;
     reg [7:0] stream_advance_step_r;
     wire stream_current_w = ENABLE_NATIVE_STREAM && native_stream_enable_i &&
-        curr_osc_r < 5'd8 && curr_osc_odd_w && stream_desc_active_w &&
+        curr_osc_r < 5'd16 && curr_osc_odd_w && stream_desc_active_w &&
         curr_control_r[2:0] == 3'b000 && curr_rts_r == 8'h09;
     generate if (ENABLE_NATIVE_STREAM) begin : gen_native_stream
         native_doc_stream_cursor cursor(
             .clk(clk_i),.rst_n(reset_n_i),.enable(native_stream_enable_i),.lease_size(native_stream_size_i),
             .wr(native_stream_wr_i),.reg_addr(native_stream_reg_i),.data(native_stream_data_i),
-            .status(native_stream_status_o),.query_track(curr_osc_r[2:1]),
+            .status(native_stream_status_o),.query_track(curr_osc_r[3:1]),
             .active(stream_desc_active_w),.at_end(stream_desc_end_w),.addr(stream_desc_addr_w),
             .advance(stream_advance_r),.advance_track(stream_advance_track_r),
             .step(stream_advance_step_r));
@@ -1355,7 +1355,7 @@ end
             native_stream_wave_o <= 1'b0;
             native_stream_addr_o <= 23'h0;
             stream_advance_r <= 1'b0;
-            stream_advance_track_r <= 2'b0;
+            stream_advance_track_r <= 3'b0;
             stream_advance_step_r <= 8'h0;
             wave_rd_o <= '0;
             loaded_wds_pending_r <= '0;
@@ -2420,7 +2420,7 @@ task automatic osc_acc();
         // phase. The difference in integer phase, modulo 256, is the
         // number of source bytes advanced by this oscillator scan.
         stream_advance_r <= 1'b1;
-        stream_advance_track_r <= curr_osc_r[2:1];
+        stream_advance_track_r <= curr_osc_r[3:1];
         stream_advance_step_r <= temp_acc[16:9] - curr_acc_r[16:9];
         overflow = 1'b0;
     end
@@ -2829,28 +2829,30 @@ module native_doc_stream_cursor (
     input wire [22:0] lease_size,
     input wire [7:0] reg_addr,data,
     output wire [7:0] status,
-    input wire [1:0] query_track,
+    input wire [2:0] query_track,
     output wire active,at_end,
     output wire [22:0] addr,
     input wire advance,
-    input wire [1:0] advance_track,
+    input wire [2:0] advance_track,
     input wire [7:0] step
 );
-    // One shared programming latch, four committed descriptors.
+    // One shared programming latch, eight committed descriptors.
     // The 6502 ABI writes E7/F1=0, all nine bytes, then F1=1/3.
     // Only flags are reset; unarmed descriptor data is never consumed.
-    reg [1:0] selected;
+    reg [2:0] selected;
     reg [22:0] cfg_pos,cfg_limit,cfg_repeat;
     reg [8:0] cfg_written;
-    reg [22:0] pos[0:3];
+    reg [22:0] pos[0:7];
     // Static metadata has a single synchronous read and independent write.
     // No reset on memory or read data: unarmed entries are inaccessible.
-    reg [45:0] stream_meta[0:3] /* synthesis syn_ramstyle="block_ram" */;
+    reg [45:0] stream_meta[0:7] /* synthesis syn_ramstyle="block_ram" */;
     reg [45:0] adv_meta;
-    reg [1:0] pending_track;
+    reg [2:0] pending_track;
     reg [7:0] pending_step;
+    reg [22:0] pending_pos;
+    reg pending_looped;
     reg pending_advance;
-    reg [3:0] armed,looped,fault,ended;
+    reg [7:0] armed,looped,fault,ended;
     wire [23:0] cfg_span={1'b0,cfg_limit}-{1'b0,cfg_repeat};
     wire config_valid = (&cfg_written) && cfg_pos<cfg_limit &&
         cfg_limit<=lease_size && (!data[1] ||
@@ -2878,17 +2880,23 @@ module native_doc_stream_cursor (
             if(accept_advance) begin
                 pending_track<=advance_track;
                 pending_step<=step;
+                // Capture the selected position alongside synchronous metadata.
+                // Forward an in-flight move on consecutive same-track requests.
+                // No extra cursor latency and no loss of adjacent steps.
+                pending_pos <= (advance_ok && pending_track==advance_track) ?
+                    adv_result : pos[advance_track];
+                pending_looped <= looped[advance_track];
             end
         end
     end
-    wire [22:0] adv_pos=pos[pending_track];
+    wire [22:0] adv_pos=pending_pos;
     wire [22:0] adv_limit=adv_meta[45:23];
     wire [23:0] next_pos={1'b0,adv_pos}+{16'b0,pending_step};
     wire crosses=next_pos>={1'b0,adv_limit};
     wire [22:0] wrap_pos=next_pos[22:0]-adv_meta[22:0];
     // Select the final next address once, not once per descriptor bank.
     wire adv_fault=pending_step>8;
-    wire adv_stop=crosses && !looped[pending_track];
+    wire adv_stop=crosses && !pending_looped;
     wire [22:0] adv_result=(adv_fault || adv_stop)?adv_limit:
         crosses?wrap_pos:next_pos[22:0];
     wire advance_ok=pending_advance && armed[pending_track] && !fault[pending_track] && !ended[pending_track];
@@ -2902,7 +2910,7 @@ module native_doc_stream_cursor (
             selected<=0;cfg_written<=0;
         end else if(wr) begin
             if(reg_addr==8'he7) begin
-                selected<=data[1:0];cfg_written<=0;
+                selected<=data[2:0];cfg_written<=0;
             end else if(disarm || commit) cfg_written<=0;
             else if(!armed[selected]) begin
                 case(reg_addr)
@@ -2921,8 +2929,8 @@ module native_doc_stream_cursor (
         end
     end
     genvar k;
-    generate for(k=0;k<4;k=k+1) begin: descriptor
-        localparam [1:0] TRACK=k;
+    generate for(k=0;k<8;k=k+1) begin: descriptor
+        localparam [2:0] TRACK=k;
         wire install=commit && selected==TRACK;
         wire clear=disarm && selected==TRACK;
         wire move=advance_ok && pending_track==TRACK;
