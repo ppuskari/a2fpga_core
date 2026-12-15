@@ -9,7 +9,8 @@ import struct
 import time
 import zlib
 from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT
-from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, FAVORITES, HISTORY, FAVORITE_SET
+from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET
+from a2radio_profiles import Profiles
 
 def unpack_frame(h, data, op, seq):
     magic, ver, actual, flags, ident, n, crc = HEADER.unpack(h)
@@ -50,8 +51,10 @@ def discover(address="255.255.255.255", port=48723, timeout=1.0):
     return list(found.values())
 
 class ResourceClient:
-    def __init__(self, host, port=48723, timeout=3):
+    def __init__(self, host, port=48723, timeout=3, profiles=None):
         self.host, self.port, self.timeout=host, port, timeout
+        self.profiles=profiles or Profiles()
+        self.profile_key=f'{host}:{port}'
     def rpc(self, op, payload=b""):
         with socket.create_connection((self.host,self.port),self.timeout) as s:
             s.settimeout(self.timeout)
@@ -67,8 +70,17 @@ class ResourceClient:
         q=query.encode("ascii")
         if len(q)>64 or not 0<=offset<=65535:
             raise ValueError("query/offset out of bounds")
-        op={"catalog":SEARCH,"favorites":FAVORITES,"history":HISTORY}[view]
-        data=self.rpc(op,struct.pack("!H",offset)+q)
+        if view!="catalog":
+            if view not in ("favorites","history"):raise ValueError("invalid view")
+            ids=self.profiles.get(self.profile_key,view)
+            rows=[]
+            for i in range(0,len(ids),8):rows.extend(self.lookup(ids[i:i+8]))
+            rows=[s for s in rows if query.casefold() in (s["name"]+" "+s["genre"]).casefold()]
+            return dict(offset=offset,total=len(rows),stations=rows[offset:offset+8])
+        data=self.rpc(SEARCH,struct.pack("!H",offset)+q)
+        return self.parse_page(data,offset)
+    @staticmethod
+    def parse_page(data,offset):
         start,total,count=SEARCH_HEADER.unpack_from(data)
         if start!=offset or count>8 or len(data)!=5+count*RECORD.size:
             raise ValueError("invalid search page")
@@ -82,10 +94,18 @@ class ResourceClient:
         if got!=sid:
             raise ValueError("station selection mismatch")
         return got
+    def lookup(self,ids):
+        if not 1<=len(ids)<=8:raise ValueError("lookup page size")
+        rows=self.parse_page(self.rpc(LOOKUP,struct.pack("!"+"I"*len(ids),*ids)),0)["stations"]
+        if [s["id"] for s in rows]!=list(ids):raise ValueError("lookup ID mismatch")
+        return rows
     def favorite(self,sid,enabled=True):
-        payload=struct.pack("!IB",sid,int(bool(enabled)))
-        if self.rpc(FAVORITE_SET,payload)!=payload:
-            raise ValueError("favorite acknowledgement mismatch")
+        self.profiles.change(self.profile_key,sid,"favorites",enabled)
+    def note_play(self,sid):
+        self.profiles.change(self.profile_key,sid,"history")
+    def route(self,sink,sid=0,stop=False):
+        if stop:sid=0
+        return struct.unpack("!I",self.rpc(ROUTE_SET,socket.inet_aton(sink)+struct.pack("!BI",2 if stop else 1,sid)))[0]
     def pcm_blocks(self,port=48722,stop=None):
         """Validated little-endian 44100 Hz stereo PCM for the local sink."""
         with socket.create_connection((self.host,port),self.timeout) as s:
@@ -119,6 +139,7 @@ def main():
     f=sub.add_parser("favorite");f.add_argument("id",type=int);f.add_argument("--remove",action="store_true")
     t=sub.add_parser("select");t.add_argument("id",type=int)
     sub.add_parser("status")
+    t=sub.add_parser("route");t.add_argument("sink");t.add_argument("id",type=int,nargs="?",default=0);t.add_argument("--stop",action="store_true")
     a=p.parse_args()
     c=ResourceClient(a.host,a.port)
     if a.cmd=="discover": result=discover(a.address,a.port)
@@ -126,6 +147,7 @@ def main():
     elif a.cmd=="search": result=c.search(a.query,a.offset,a.view)
     elif a.cmd=="select": result=c.select(a.id)
     elif a.cmd=="favorite": c.favorite(a.id,not a.remove);result={"id":a.id,"favorite":not a.remove}
+    elif a.cmd=="route": result={"queued":c.route(a.sink,a.id,a.stop),"sink":a.sink}
     else: result=c.status()
     print(json.dumps(result,indent=2))
 if __name__=="__main__":
