@@ -6,13 +6,14 @@ outbound directory/decoder traffic is restricted from private/internal networks.
 """
 import ipaddress
 import json
+import re
 import socket
 import threading
 import time
 import zlib
-from urllib.parse import urlencode, urlsplit, urljoin
+from urllib.parse import urlencode, urlsplit, urljoin, urlunsplit, parse_qsl
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
-from internet_radio_adapter import InternetRadioClient, RadioStation, RadioBrowserError, _looks_like_playlist, _first_playlist_entry
+from internet_radio_adapter import InternetRadioClient, RadioStation, RadioBrowserError, _looks_like_playlist, _first_playlist_entry, _TreeParser, _station_id, _extract_genres, _extract_station_metrics, _infer_codec
 
 LIMIT=500
 PENDING=65535
@@ -52,10 +53,10 @@ class PublicRedirect(HTTPRedirectHandler):
         check_dns(newurl)
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def open_public(url,timeout,accept):
+def open_public(url,timeout,accept,headers=None):
     check_dns(url)
     opener=build_opener(ProxyHandler({}),PublicRedirect())
-    return opener.open(Request(url,headers={"User-Agent":USER_AGENT,"Accept":accept}),timeout=timeout)
+    return opener.open(Request(url,headers={"User-Agent":USER_AGENT,"Accept":accept,**(headers or {})}),timeout=timeout)
 
 def resolve_stream(row):
     url=check_dns(row["url"])
@@ -100,24 +101,128 @@ class RadioBrowserProvider:
                 if s.stationuuid and s.best_url:results.setdefault(s.stationuuid,s)
         return sorted(results.values(),key=lambda s:(s.clickcount,s.votes),reverse=True)[:limit]
 
+def directory_url(url):
+    """Only follow same-site HTTPS directory continuation links, not streams."""
+    p=urlsplit(url)
+    if p.scheme!="https" or p.hostname not in ("www.internet-radio.com","internet-radio.com") or p.port not in (None,443) or p.username or p.password or p.fragment:
+        raise ValueError("untrusted Internet-Radio pagination URL")
+    return url
+
+def modern_directory(html,page_url):
+    parser=_TreeParser()
+    parser.feed(html);parser.close()
+    rows=[];seen=set();next_url=None;next_target=None
+    for node in parser.root.iter_nodes():
+        attrs=node.attrs
+        url=attrs.get("data-stream-url","").strip()
+        if url:
+            try:url=public_url(urljoin(page_url,url))
+            except ValueError:continue
+            # The semicolon is part of Shoutcast URLs and proxy mount queries.
+            # Preserve it exactly, rather than stripping it as punctuation.
+            if url in seen:continue
+            name=attrs.get("data-title","").strip()
+            if not name:
+                name=re.sub(r"^Play\s+","",attrs.get("aria-label","").strip(),flags=re.I)
+            if not name:continue
+            block=node
+            while block.parent is not None and block.tag!="tr":block=block.parent
+            if block.tag!="tr":block=node
+            tags=_extract_genres(block.text())
+            listeners,rate=_extract_station_metrics(block)
+            for k in ("data-bitrate","data-kbps"):
+                raw=attrs.get(k,"")
+                if raw.isdigit():rate=int(raw);break
+            rows.append(RadioStation(stationuuid=_station_id(url),name=name,url=url,url_resolved="",tags=tags,bitrate=rate,clickcount=listeners,codec=_infer_codec(block.text(),url),lastcheckok=True))
+            seen.add(url)
+        # HTMX accepts hx-* and data-hx-* equivalently. Only the site's
+        # advertised load-more GET is used; never manufacture an API endpoint.
+        hx=lambda k:attrs.get("hx-"+k) or attrs.get("data-hx-"+k) or ""
+        target=hx("target")
+        if not target:
+            parent=node.parent
+            while parent is not None and parent.tag!="document":
+                target=parent.attrs.get("hx-target") or parent.attrs.get("data-hx-target") or ""
+                if target:break
+                parent=parent.parent
+        in_more=False
+        parent=node
+        while parent is not None:
+            if parent.attrs.get("id")=="load-more-row":in_more=True;break
+            parent=parent.parent
+        get=hx("get")
+        if get and (target=="#load-more-row" or in_more):
+            candidate=directory_url(urljoin(page_url,get))
+            vals=hx("vals")
+            if vals:
+                # Only literal GET parameters, no JS evaluation.
+                extra=json.loads(vals)
+                if not isinstance(extra,dict) or any(not isinstance(v,(str,int,float,bool)) for v in extra.values()):
+                    raise ValueError("unsupported HTMX pagination parameters")
+                parts=urlsplit(candidate);params=dict(parse_qsl(parts.query,keep_blank_values=True));params.update(extra)
+                candidate=urlunsplit(parts._replace(query=urlencode(params)))
+            next_url=candidate;next_target="load-more-row"
+    return rows,next_url,next_target
+
 class SafeInternetRadioClient(InternetRadioClient):
-    # Reuse the original parser and pagination, but fetch through guarded
-    # HTTP(S) transport with normal certificate verification.
-    def _request_html(self,url):
+    def _fetch_page(self,url,htmx=False,current_url=None):
+        directory_url(url)
         now=time.monotonic()
-        cached=self._page_cache.get(url)
+        key=(url,htmx,current_url)
+        cached=self._page_cache.get(key)
         if cached and now-cached[0]<=self.page_cache_seconds:return cached[1]
         delay=self.minimum_request_interval-(now-self._last_request_at)
         if delay>0:time.sleep(delay)
-        with open_public(url,self.timeout,"text/html,application/xhtml+xml") as resp:
+        headers={"HX-Request":"true","HX-Target":"load-more-row","HX-Current-URL":current_url} if htmx else {}
+        with open_public(url,self.timeout,"text/html,application/xhtml+xml",headers) as resp:
+            final=directory_url(resp.geturl())
             raw=resp.read(2000001)
             charset=resp.headers.get_content_charset() or "utf-8"
         if len(raw)>2000000:raise ValueError("directory page too large")
         self._last_request_at=time.monotonic()
-        html=raw.decode(charset,errors="replace")
+        result=(raw.decode(charset,errors="replace"),final)
         if len(self._page_cache)>=16:self._page_cache.pop(next(iter(self._page_cache)))
-        self._page_cache[url]=(self._last_request_at,html)
-        return html
+        self._page_cache[key]=(self._last_request_at,result)
+        return result
+    def _request_html(self,url):
+        return self._fetch_page(url)[0]
+    def parse_directory_page(self,html_text,*,page_url=None):
+        rows,_,_=modern_directory(html_text,page_url or self.directory_root)
+        return rows or super().parse_directory_page(html_text,page_url=page_url)
+    def search(self,*,name="",tag="",countrycode="",limit=50,order="listeners",reverse=True):
+        query=" ".join(x.strip() for x in (name,tag) if x.strip())
+        limit=max(1,min(500,int(limit)))
+        first=self._search_url(query or "all",1)
+        html,final=self._fetch_page(first)
+        rows,next_url,_=modern_directory(html,final)
+        if not rows:
+            old=super().parse_directory_page(html,page_url=final)
+            if old:return super().search(name=name,tag=tag,limit=limit)
+            # Empty browse may now be served by the homepage instead of
+            # the old all search. Do not invent an undocumented API.
+            if not query:
+                html,final=self._fetch_page(self.directory_root+"/")
+                rows,next_url,_=modern_directory(html,final)
+            if not rows:
+                if re.search(r"\b(?:no (?:matching )?(?:radio )?stations(?: found)?|0 live)\b",html,re.I):
+                    return []
+                raise RadioBrowserError("Internet-Radio HTML: no recognized station rows (layout or empty-search route changed)")
+        out=[];seen=set();visited=set();page=1;initial=final
+        while True:
+            added=0
+            for station in rows:
+                if station.stationuuid in seen:continue
+                seen.add(station.stationuuid);out.append(station);added+=1
+                if len(out)>=limit:break
+            print(f"AXDIR internet-radio PAGE={page} ROWS={len(rows)} TOTAL={len(out)} MORE={int(bool(next_url))}",flush=True)
+            if len(out)>=limit or not next_url or not added or page>=25:break
+            if next_url in visited:raise RadioBrowserError("Internet-Radio repeated continuation URL")
+            visited.add(next_url)
+            html,final=self._fetch_page(next_url,True,initial)
+            rows,next_url,_=modern_directory(html,final)
+            page+=1
+            if not rows and next_url:raise RadioBrowserError("Internet-Radio continuation has no recognized station rows")
+        return out[:limit]
 
 class InternetRadioProvider:
     def __init__(self):
