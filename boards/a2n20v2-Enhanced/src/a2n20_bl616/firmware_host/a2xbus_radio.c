@@ -3,6 +3,7 @@
  * operations. Never run network receive in the local MOD playback path.
  * Each tick has bounded work; TCP receive-window provides backpressure. */
 #include "a2xbus_radio.h"
+#include "a2xbus_control.h"
 #include "a2xbus_wire.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
@@ -87,13 +88,17 @@ static void open_radio(void) {
     struct sockaddr_in a;
     memset(&a,0,sizeof a);
     a.sin_family=AF_INET;a.sin_port=htons(A2XBUS_RADIO_PORT);
-    if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a.sin_addr) || !a.sin_addr.s_addr) {
+    if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a.sin_addr)) {
+        osd_log("AXR NO NET OR ENDPOINT");return;
+    }
+    if(!a.sin_addr.s_addr){a.sin_addr.s_addr=axctl_discovered_ip();a.sin_port=htons(axctl_discovered_pcm());}
+    if(!a.sin_addr.s_addr) {
         osd_log("AXR NO NET OR ENDPOINT");return;
     }
     __atomic_store_n(&active,1u,__ATOMIC_RELEASE);
     alloc_base=lwip_alloc_failure_count();blocks=rebuffer=0;low=PCM_FRAMES;
     seq=2;claimed=enabled=false;next(CONNECTING);
-    osd_log("AXR A1 %s:%u",A2XBUS_RADIO_IP,(unsigned)A2XBUS_RADIO_PORT);
+    osd_log("AXR A1 %s:%u",inet_ntoa(a.sin_addr),(unsigned)ntohs(a.sin_port));
     fd=lwip_socket(AF_INET,SOCK_STREAM,0);
     if(fd<0){finish("SOCKET",errno);return;}
     unsigned long one=1;
