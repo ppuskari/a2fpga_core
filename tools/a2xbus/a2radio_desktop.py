@@ -11,6 +11,7 @@ class App:
         root.geometry("820x510")
         self.host=tk.StringVar(value=host)
         self.query=tk.StringVar()
+        self.destination=tk.StringVar(value='local')
         self.view=tk.StringVar(value="catalog")
         self.status=tk.StringVar(value="Discover or enter a gateway address")
         self.offset=0;self.total=0;self.rows=[];self.endpoints={}
@@ -28,13 +29,16 @@ class App:
         field=ttk.Entry(bar,textvariable=self.query);field.pack(side="left",fill="x",expand=True,padx=4)
         field.bind("<Return>",lambda _:self.page(0))
         ttk.Button(bar,text="Search",command=lambda:self.page(0)).pack(side="left")
+        dest=ttk.Frame(root,padding=(8,0,8,8));dest.pack(fill="x")
+        ttk.Label(dest,text="Destination (local or authorized sink IPv4)").pack(side="left")
+        ttk.Entry(dest,textvariable=self.destination,width=24).pack(side="left",padx=5)
         self.table=ttk.Treeview(root,columns=("name","genre","rate"),show="headings",selectmode="browse")
         for key,title,w in (("name","Station",370),("genre","Genre",250),("rate","kbps",70)):
             self.table.heading(key,text=title);self.table.column(key,width=w)
         self.table.pack(fill="both",expand=True,padx=8)
         self.table.bind("<Double-1>",lambda _:self.play())
         buttons=ttk.Frame(root,padding=8);buttons.pack(fill="x")
-        for title,fn in (("Previous",lambda:self.page(max(0,self.offset-8))),("Next",lambda:self.page(self.offset+8) if self.offset+8<self.total else None),("Add favorite",lambda:self.favorite(True)),("Remove favorite",lambda:self.favorite(False)),("Play here",self.play),("Stop",self.stop),("Status",self.info)):
+        for title,fn in (("Previous",lambda:self.page(max(0,self.offset-8))),("Next",lambda:self.page(self.offset+8) if self.offset+8<self.total else None),("Add favorite",lambda:self.favorite(True)),("Remove favorite",lambda:self.favorite(False)),("Play",self.play),("Stop",self.stop),("Status",self.info)):
             ttk.Button(buttons,text=title,command=fn).pack(side="left",padx=2)
         ttk.Label(root,textvariable=self.status,wraplength=780,padding=8).pack(fill="x")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(50,self.drain)
@@ -92,6 +96,10 @@ class App:
     def play(self):
         sid=self.sid();c=self.client;port=self.pcm_port
         if not sid or not c:return
+        destination=self.destination.get().strip()
+        if destination!='local':
+            self.job(lambda:c.route(destination,sid),lambda ident:self.status.set(f'Remote request {ident:08X} queued for {destination}; not playback confirmation'))
+            return
         if self.player and self.player.is_alive():
             self.status.set("Stop current playback and wait for it to close");return
         stop=threading.Event();self.stop_event=stop
@@ -109,13 +117,20 @@ class App:
                             out.write(b)
                             if not started:
                                 self.events.put(("audio",f"Playing station {sid} locally"));started=True
+                                try:c.note_play(sid)
+                                except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
                 self.events.put(("audio","Playback stopped"))
             except Exception as exc:self.events.put(("audio",f"Audio: {exc} (install sounddevice for local playback)"))
         self.player=threading.Thread(target=run,daemon=True);self.player.start()
     def stop(self):
-        if self.stop_event:self.stop_event.set();self.status.set("Stopping…")
+        destination=self.destination.get().strip()
+        if destination!="local" and self.client:
+            c=self.client
+            self.job(lambda:c.route(destination,stop=True),lambda ident:self.status.set(f"Remote stop queued: {ident:08X}"))
+        elif self.stop_event:self.stop_event.set();self.status.set("Stopping…")
     def close(self):
-        self.stop();self.pool.shutdown(wait=False,cancel_futures=True);self.root.destroy()
+        if self.stop_event:self.stop_event.set()
+        self.pool.shutdown(wait=False,cancel_futures=True);self.root.destroy()
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--host",default="")
     a=p.parse_args();root=tk.Tk();App(root,a.host);root.mainloop()
