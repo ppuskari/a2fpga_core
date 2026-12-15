@@ -20,7 +20,7 @@ class Memory:
         self.keys=deque(keys.encode("ascii"))
         self.seq=0;self.rc=0;self.inp=bytearray();self.reply=deque()
         self.commands=[];self.requests=[];self.selected=1;self.active=0
-        self.pending=None;self.busy=0
+        self.pending=None;self.busy=0;self.live_queries=set()
     def __getitem__(self,a):
         if a==0xc000:return self.keys[0]|128 if self.keys else 0
         if a==0xc010:
@@ -47,10 +47,12 @@ class Memory:
                 if not self.armed or not self.inp:self.rc=0xe4;return
                 self.armed=False
                 op=self.inp[0];p=bytes(self.inp[1:]);self.requests.append((op,p));self.busy=2
-                if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,39,3,48722,48723,b"GATEWAY".ljust(32))
+                if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,167,3,48722,48723,b"GATEWAY".ljust(32))
                 elif op in (0x25,0x2b):
                     if op==0x25:
                         off=int.from_bytes(p[:2],"big");all_ids=list(range(1,5));ids=all_ids[off:off+3];total=len(all_ids)
+                        if p[2:].startswith((b"@B:",b"@I:")) and p[2:] not in self.live_queries:
+                            self.live_queries.add(p[2:]);self.pending=struct.pack("!HHB",off,65535,0);return
                     else:
                         off=0;ids=list(struct.unpack("!"+"I"*(len(p)//4),p));total=len(ids)
                     self.pending=struct.pack("!HHB",off,total,len(ids))+b"".join(
@@ -131,4 +133,10 @@ if __name__=="__main__":
         mem,s=run(binary,slot,"VD1VHQ",files)
         assert (0x2b,b"\0\0\0\1") in mem.requests and (0x2b,b"\0\0\0\4") in mem.requests
         assert files["A2RADIO.PREF"][36:38]==b"\0\1"
+        mem,s=run(binary,slot,"BUESJAZZ\rU1CQ",{})
+        assert (0x25,b"\0\0@B:") in mem.requests
+        assert (0x25,b"\0\0@I:") in mem.requests
+        assert (0x25,b"\0\0@I:JAZZ") in mem.requests
+        assert "LIVE DIRECTORY FETCHING" in s and "STATION 1" in s
+        assert (0x22,b"\0\0\0\1") in mem.requests
         print(f"PASS NMOS slot {slot}: real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop")
