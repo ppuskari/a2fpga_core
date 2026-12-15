@@ -281,7 +281,7 @@ assign debug_sound_control_o =
          a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
          a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
          a2bus_if.addr[3:0] == 4'h9 ? (debug_128k_status_o |
-            (slot_direct_w ? {1'b0,native_stream_enable_r,1'b1,1'b0,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
+            (slot_direct_w ? {1'b1,native_stream_enable_r,1'b1,1'b0,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
          slot_direct_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
