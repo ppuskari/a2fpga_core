@@ -20,6 +20,9 @@ from urllib.parse import urlsplit
 import a2xbus_radio as pcm
 
 CAPS, SEARCH, SELECT, STATUS = 0x20, 0x21, 0x22, 0x23
+DESCRIBE, SEARCH_SMALL = 0x24, 0x25
+SMALL_PAGE = 3
+RESOURCE = struct.Struct('!BBBBHH32s')  # version, type, features, small page, PCM/control ports, name
 RESPONSE, ERROR = 1, 2
 MAX_PAYLOAD, PAGE = 1024, 8
 RECORD = struct.Struct("!I H 40s 20s")
@@ -63,11 +66,12 @@ def load_catalog(path):
     return out
 
 class State:
-    def __init__(self, catalog, default, gain, name):
+    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723):
         if default not in catalog:
             raise ValueError("default ID not present in catalog")
         self.catalog, self.default, self.gain = catalog, default, gain
         self.name = name
+        self.pcm_port, self.control_port = pcm_port, control_port
         self.lock = threading.Lock()
         self.selected, self.active = {}, {}
 
@@ -75,12 +79,15 @@ class State:
         if op == CAPS and not data:
             # protocol major/minor, page size, capability bits, printable gateway name
             return bytes((1, 1, PAGE, 7)) + display(self.name, 32)
-        if op == SEARCH and 2 <= len(data) <= 66:
+        if op == DESCRIBE and not data:
+            return RESOURCE.pack(1, 1, 7, SMALL_PAGE, self.pcm_port, self.control_port, display(self.name, 32))
+        if op in (SEARCH, SEARCH_SMALL) and 2 <= len(data) <= 66:
             offset = int.from_bytes(data[:2], "big")
             query = data[2:].decode("ascii").strip().casefold()
             matches = [s for s in self.catalog.values()
                        if query in (s["name"] + " " + s["genre"]).casefold()]
-            page = matches[offset:offset + PAGE]
+            size = PAGE if op == SEARCH else SMALL_PAGE
+            page = matches[offset:offset + size]
             return SEARCH_HEADER.pack(offset, len(matches), len(page)) + b"".join(
                 RECORD.pack(s["id"], s["bitrate"], display(s["name"], 40),
                             display(s["genre"], 20)) for s in page)
@@ -114,6 +121,19 @@ class ControlHandler(socketserver.BaseRequestHandler):
             self.request.sendall(pcm.packet(op, seq, response, flags))
         except (OSError, ValueError, EOFError):
             return
+
+class DiscoveryHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, sock = self.request
+        if self.client_address[0] not in self.server.allowed or len(data) != pcm.HEADER.size:
+            return
+        magic, ver, op, flags, seq, n, crc = pcm.HEADER.unpack(data)
+        if (magic, ver, op, flags, n, crc) != (b'AXB1', 1, DESCRIBE, 0, 0, 0):
+            return
+        sock.sendto(pcm.packet(op, seq, self.server.state.control(self.client_address[0], op, b''), RESPONSE), self.client_address)
+
+class DiscoveryServer(socketserver.UDPServer):
+    allow_reuse_address = True
 
 class ControlServer(socketserver.TCPServer):
     allow_reuse_address = True
@@ -153,21 +173,26 @@ def main():
     if not 0 <= a.gain <= 1 or a.port == a.control_port:
         p.error("gain must be 0..1 and ports must differ")
     allowed = {str(ipaddress.IPv4Address(ip)) for ip in a.allow}
-    state = State(load_catalog(a.catalog), a.default, a.gain, a.name)
-    with ControlServer((a.bind, a.control_port), ControlHandler) as control:
+    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port)
+    with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
+        discovery.allowed, discovery.state = allowed, state
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((a.bind, a.port))
             listener.listen(1)
             worker = threading.Thread(target=control.serve_forever, daemon=True)
             worker.start()
+            dw = threading.Thread(target=discovery.serve_forever, daemon=True)
+            dw.start()
             print(f"AXR A1.1 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             try:
                 serve_pcm(listener, state, allowed)
             finally:
                 control.shutdown()
+                discovery.shutdown()
                 worker.join()
+                dw.join()
 
 if __name__ == "__main__":
     try:
