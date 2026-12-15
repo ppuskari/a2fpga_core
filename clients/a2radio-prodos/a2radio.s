@@ -1,4 +1,4 @@
-; A2RADIO A3, NMOS 6502, ProDOS SYS at $2000.
+; A2RADIO A4, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
 .macpack longbranch
@@ -122,21 +122,49 @@ browse:
     sta req
     lda offset
     sta req+1
+    ldy #2
+    lda provider
+    beq copyquery
+    lda #'@'
+    sta req+2
+    lda provider
+    sta req+3
+    lda #':'
+    sta req+4
+    ldy #5
+copyquery:
     ldx #0
 :   cpx querylen
     beq :+
+    cpy #66
+    beq :+
     lda query,x
-    sta req+2,x
+    sta req,y
     inx
+    iny
     bne :-
-:   txa
-    clc
-    adc #2
-    sta req_len
+:   sty req_len
     jsr rpc
     bcc :+
     jmp failed
-:
+:   lda provider
+    beq parse_page
+    lda reply_len
+    cmp #5
+    bne parse_page
+    lda reply+2
+    cmp #$ff
+    bne parse_page
+    lda reply+3
+    cmp #$ff
+    beq dirpending
+    cmp #$fe
+    bne parse_page
+    PRINT dirfailed
+    jmp menu
+dirpending:
+    PRINT dirwaiting
+    jmp menu
 parse_page:
     lda reply_len
     cmp #5
@@ -214,8 +242,21 @@ choose:
     jmp search
 :   cmp #'C'
     bne :+
+    lda #0
+    sta provider
     lda #$25
     jmp setview
+:   cmp #'B'
+    bne :+
+    lda #'B'
+    jmp liveview
+:   cmp #'E'
+    bne :+
+    lda #'I'
+    jmp liveview
+:   cmp #'U'
+    bne :+
+    jmp browse
 :   cmp #'V'
     bne :+
     lda #$26
@@ -293,6 +334,17 @@ choose:
 selbad:
     PRINT err
     jmp browse
+liveview:
+    pha
+    lda features
+    bmi :+
+    pla
+    PRINT nodirectory
+    jmp menu
+:   pla
+    sta provider
+    lda #$25
+    jmp setview
 profileview:
     pha
     lda features
@@ -716,7 +768,7 @@ type:
     cmp #127
     jcs type
     ldx querylen
-    cpx #64
+    cpx #61
     jcs type
     sta query,x
     inc querylen
@@ -925,12 +977,15 @@ qp: .byte 4,0
     .word 0
     .byte 0
     .word 0
-slotmsg: .byte 13,"A2RADIO A3 - MAILBOX SLOT (1-7)? ",0
+slotmsg: .byte 13,"A2RADIO A4 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A3 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A4 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
-menumsg: .byte "1-3 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
+menumsg: .byte "1-3 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"B RADIO BROWSER E INTERNET-RADIO U REFRESH",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
+dirwaiting: .byte "LIVE DIRECTORY FETCHING. U REFRESH.",13,0
+dirfailed: .byte "LIVE DIRECTORY FAILED. TRY AGAIN AFTER CACHE EXPIRES.",13,0
+nodirectory: .byte "LIVE DIRECTORY NOT ENABLED.",13,0
 favprompt: .byte "FAVORITE STATION (1-3, ESC CANCEL)? ",0
 saved: .byte "LOCAL FAVORITES UPDATED.",13,0
 fullmsg: .byte "12 FAVORITES MAXIMUM.",13,0
@@ -945,6 +1000,7 @@ selmsg: .byte "SELECTED ID: ",0
 activemsg: .byte " ACTIVE ID: ",0
 starts: .byte 5,71,137
 lengths: .byte 5,71,137,203
+provider: .byte 0
 view: .byte $25
 features: .byte 0
 favval: .byte 0
