@@ -169,12 +169,13 @@ def main():
     p.add_argument("--name", default="A2XBUS-01")
     p.add_argument("--port", type=int, default=48722)
     p.add_argument("--control-port", type=int, default=48723)
+    p.add_argument("--discovery-bind", help="UDP bind (0.0.0.0 enables LAN broadcast); defaults to --bind")
     a = p.parse_args()
     if not 0 <= a.gain <= 1 or a.port == a.control_port:
         p.error("gain must be 0..1 and ports must differ")
     allowed = {str(ipaddress.IPv4Address(ip)) for ip in a.allow}
     state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port)
-    with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.bind, a.control_port), DiscoveryHandler) as discovery:
+    with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.discovery_bind or a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
         discovery.allowed, discovery.state = allowed, state
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
