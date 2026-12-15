@@ -8,6 +8,7 @@
 #include "lwip/err.h"
 #include "lwip/netif.h"
 #include "bflb_mtimer.h"
+#include "osd_console.h"
 #include <errno.h>
 #include <string.h>
 
@@ -18,39 +19,85 @@
 #define A2XBUS_CONTROL_PORT 48723
 #endif
 #define CAP 224u
-enum { IDLE, CONNECTING, TX, RXH, RXB, DONE, FAIL };
+enum { IDLE, DISC_SEND, DISC_RECV, CONNECTING, TX, RXH, RXB, DONE, FAIL };
 static unsigned state,pos,size,op;
-static uint32_t seq,start;
+static uint32_t seq,start,discovered_ip;
+static uint16_t discovered_pcm;
+static uint8_t discovery[60];
 static int fd=-1;
 static uint8_t h[AXB_HEADER],buf[CAP];
 static uint32_t ms(void){return (uint32_t)bflb_mtimer_get_time_ms();}
 static bool again(int e){return e==err_to_errno(ERR_WOULDBLOCK) ||
     e==err_to_errno(ERR_INPROGRESS) || e==err_to_errno(ERR_ALREADY) || e==EINTR;}
-static void finish(unsigned s){if(fd>=0){lwip_close(fd);fd=-1;}state=s;}
+static void finish(unsigned s){if(s==FAIL)osd_log("AXCTL FAIL OP=%02X ST=%u ERR=%d",op,state,errno);if(fd>=0){lwip_close(fd);fd=-1;}state=s;}
+uint32_t axctl_discovered_ip(void){return __atomic_load_n(&discovered_ip,__ATOMIC_ACQUIRE);}
+uint16_t axctl_discovered_pcm(void){return __atomic_load_n(&discovered_pcm,__ATOMIC_ACQUIRE);}
 void axctl_cancel(void){finish(IDLE);}
+static bool nonblock(int type){
+    fd=lwip_socket(AF_INET,type,0);
+    if(fd<0){finish(FAIL);return false;}
+    unsigned long one=1;
+    if(lwip_ioctl(fd,FIONBIO,&one)<0){finish(FAIL);return false;}
+    return true;
+}
+static void connect_to(uint32_t ip){
+    struct sockaddr_in a;
+    memset(&a,0,sizeof a);a.sin_family=AF_INET;a.sin_port=htons(A2XBUS_CONTROL_PORT);a.sin_addr.s_addr=ip;
+    if(!nonblock(SOCK_STREAM))return;
+    int rc=lwip_connect(fd,(struct sockaddr*)&a,sizeof a);
+    if(rc<0 && !again(errno)){finish(FAIL);return;}
+    state=rc==0?TX:CONNECTING;
+}
 bool axctl_submit(uint8_t opcode,const uint8_t *p,unsigned n){
     if(state!=IDLE && state!=DONE && state!=FAIL)return false;
-    if(!((opcode==0x24u && n==0)||(opcode==0x25u && n>=2 && n<=66)||
+    if(!((opcode==0x24u && n==0)||((opcode==0x25u||opcode==0x26u||opcode==0x27u) && n>=2 && n<=66)||(opcode==0x28u && n==5)||
          (opcode==0x22u && n==4)||(opcode==0x23u && n==0)))return false;
-    struct sockaddr_in a;
-    memset(&a,0,sizeof a);a.sin_family=AF_INET;a.sin_port=htons(A2XBUS_CONTROL_PORT);
-    if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a.sin_addr) || !a.sin_addr.s_addr){state=FAIL;return true;}
+    struct in_addr a;
     if(n)memcpy(buf,p,n);
     size=n;op=opcode;pos=0;start=ms();++seq;if(!seq)++seq;
     axb_header(h,opcode,seq,buf,n);
-    fd=lwip_socket(AF_INET,SOCK_STREAM,0);
-    if(fd<0){finish(FAIL);return true;}
-    unsigned long one=1;
-    if(lwip_ioctl(fd,FIONBIO,&one)<0){finish(FAIL);return true;}
-    int rc=lwip_connect(fd,(struct sockaddr*)&a,sizeof a);
-    if(rc<0 && !again(errno)){finish(FAIL);return true;}
-    state=rc==0?TX:CONNECTING;return true;
+    osd_log("AXCTL SUBMIT OP=%02X N=%u",op,size);
+    if(!netif_default || !inet_aton(A2XBUS_RADIO_IP,&a)){finish(FAIL);return true;}
+    if(a.s_addr){connect_to(a.s_addr);return true;}
+    uint32_t known=axctl_discovered_ip();
+    if(known){connect_to(known);return true;}
+    if(!nonblock(SOCK_DGRAM))return true;
+    int yes=1;
+    if(lwip_setsockopt(fd,SOL_SOCKET,SO_BROADCAST,&yes,sizeof yes)<0){finish(FAIL);return true;}
+    axb_header(discovery,0x24,0,NULL,0);
+    state=DISC_SEND;return true;
 }
 void axctl_poll(void){
     if(state==IDLE||state==DONE||state==FAIL)return;
-    if((uint32_t)(ms()-start)>=3000u){finish(FAIL);return;}
+    if((uint32_t)(ms()-start)>=5000u){finish(FAIL);return;}
     int r;
     switch(state){
+    case DISC_SEND:{
+        struct sockaddr_in dest;
+        memset(&dest,0,sizeof dest);dest.sin_family=AF_INET;dest.sin_port=htons(A2XBUS_CONTROL_PORT);
+        dest.sin_addr.s_addr=0xffffffffu;
+        r=lwip_sendto(fd,discovery,AXB_HEADER,0,(struct sockaddr*)&dest,sizeof dest);
+        if(r<0&&again(errno))return;
+        if(r!=AXB_HEADER){finish(FAIL);return;}
+        state=DISC_RECV;return;
+    }
+    case DISC_RECV:{
+        struct sockaddr_in peer;socklen_t len=sizeof peer;
+        r=lwip_recvfrom(fd,discovery,sizeof discovery,0,(struct sockaddr*)&peer,&len);
+        if(r<0&&again(errno))return;
+        if(r<0){finish(FAIL);return;}
+        const uint8_t *d=discovery+AXB_HEADER;
+        if(r!=60||peer.sin_port!=htons(A2XBUS_CONTROL_PORT)||!peer.sin_addr.s_addr||
+           memcmp(discovery,"AXB1",4)||discovery[4]!=1||discovery[5]!=0x24||
+           discovery[6]||discovery[7]!=1||axb_get32(discovery+8)!=0||
+           axb_get32(discovery+12)!=40||axb_crc(d,40)!=axb_get32(discovery+16)||
+           d[0]!=1||d[1]!=1||d[3]!=3||((unsigned)d[6]<<8|d[7])!=A2XBUS_CONTROL_PORT||
+           !(d[4]||d[5]))return;
+        __atomic_store_n(&discovered_pcm,(uint16_t)((unsigned)d[4]<<8|d[5]),__ATOMIC_RELEASE);
+        __atomic_store_n(&discovered_ip,peer.sin_addr.s_addr,__ATOMIC_RELEASE);
+        osd_log("AXCTL DISCOVERED %s",inet_ntoa(peer.sin_addr));
+        lwip_close(fd);fd=-1;connect_to(peer.sin_addr.s_addr);return;
+    }
     case CONNECTING:{
         fd_set w,e;FD_ZERO(&w);FD_ZERO(&e);FD_SET(fd,&w);FD_SET(fd,&e);
         struct timeval tv={0,0};
@@ -83,7 +130,8 @@ void axctl_poll(void){
         if(r<0&&again(errno))return;
         if(r<=0){finish(FAIL);return;}
         pos+=(unsigned)r;if(pos<size)return;
-        finish(axb_crc(buf,size)==axb_get32(h+16)?DONE:FAIL);return;
+        if(axb_crc(buf,size)!=axb_get32(h+16)){finish(FAIL);return;}
+        osd_log("AXCTL OK OP=%02X N=%u",op,size);finish(DONE);return;
     default:finish(FAIL);return;
     }
 }
