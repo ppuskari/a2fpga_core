@@ -9,7 +9,7 @@ import struct
 import time
 import zlib
 from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT
-from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET
+from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET, NOW_PLAYING
 from a2radio_profiles import Profiles
 
 def unpack_frame(h, data, op, seq):
@@ -176,6 +176,11 @@ class ResourceClient:
                 if HEADER.unpack(h)[5]!=1024:raise ValueError("bad PCM length")
                 yield unpack_frame(h,recv_exact(s,1024),PCM,seq)
                 seq=(seq+1)&0xffffffff
+    def now_playing(self,sink=None):
+        data=self.rpc(NOW_PLAYING,socket.inet_aton(sink) if sink else b'')
+        if len(data)<5:raise ValueError('invalid metadata reply')
+        sid,enabled=struct.unpack_from('!IB',data)
+        return dict(id=sid,enabled=bool(enabled),title=data[5:].decode('utf-8','replace'))
     def status(self):
         selected,active=struct.unpack("!II",self.rpc(STATUS))
         return dict(selected=selected,active=active)
