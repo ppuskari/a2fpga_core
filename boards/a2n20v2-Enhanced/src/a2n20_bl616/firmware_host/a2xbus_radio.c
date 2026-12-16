@@ -67,6 +67,8 @@ static void diag_timing(const char *kind){
     osd_log("AXP RTT=%lu MAX=%lu STEP=%lu MAX=%lu us",
         (unsigned long)d.last_rtt_us,(unsigned long)d.max_rtt_us,
         (unsigned long)d.last_step_us,(unsigned long)d.max_step_us);
+    osd_log("AXP MODE=%s RETRY=%lu BAD=%lu TIMEOUT=%lu",d.transport==2?"UDP":"TCP",
+        (unsigned long)d.udp_retry,(unsigned long)d.udp_bad,(unsigned long)d.udp_timeout);
     last_diag_poll=d.polls;last_diag_done=d.done;
 }
 static bool claimed, enabled;
@@ -134,7 +136,7 @@ static void open_radio(void) {
     __atomic_store_n(&active,1u,__ATOMIC_RELEASE);
     alloc_base=lwip_alloc_failure_count();blocks=rebuffer=0;low=PCM_FRAMES;
     seq=2;claimed=enabled=false;diag_reset();next(CONNECTING);
-    osd_log("AXR A1 A5R1 DIAG %s:%u",inet_ntoa(a.sin_addr),(unsigned)ntohs(a.sin_port));
+    osd_log("AXR A1 A5R2 DIAG %s:%u",inet_ntoa(a.sin_addr),(unsigned)ntohs(a.sin_port));
     fd=lwip_socket(AF_INET,SOCK_STREAM,0);
     if(fd<0){finish("SOCKET",errno);return;}
     unsigned long one=1;
