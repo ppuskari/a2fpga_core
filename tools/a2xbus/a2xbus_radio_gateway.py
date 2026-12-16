@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import a2xbus_radio as pcm
+import a2xbus_capture as capture
 from live_directory import LiveDirectory, RadioBrowserProvider, InternetRadioProvider, resolve_stream
 
 CAPS, SEARCH, SELECT, STATUS = 0x20, 0x21, 0x22, 0x23
@@ -86,6 +87,7 @@ class State:
         self.selected, self.active = {}, {}
         self.routes=set(routes) # explicit (controller IP, sink IP)
         self.pending={}
+        self.sources={}  # transient capture sessions indexed by authorized sink
         self.metadata=metadata;self.titles={}
 
         self.changed = threading.Condition(self.lock)
@@ -218,9 +220,14 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                         if remaining<=0: return
                         state.changed.wait(remaining)
                     sid=state.selected.get(peer,state.default)
+                    source=state.sources.get(peer)
+                    if source and source.sid!=sid:source=None
                     state.active[peer]=sid
                     state.titles.pop(peer,None)
                     reserved=True
+                if source:
+                    capture.serve_sink(conn,peer,source)
+                    return
                 station=state.station(sid)
                 if station is None:raise ValueError('station unavailable')
                 args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False))
@@ -255,6 +262,8 @@ def main():
     p.add_argument("--live-directory",action="append",choices=("radio-browser","internet-radio"),default=[])
     p.add_argument("--isolated-egress",action="store_true",help="confirm decoder/directory traffic cannot reach private/internal networks")
     p.add_argument("--state", help=argparse.SUPPRESS) # deprecated, intentionally ignored
+    p.add_argument("--capture",action="store_true",help="enable authorized live PCM upload listener")
+    p.add_argument("--capture-port",type=int,default=capture.CAPTURE_PORT)
     p.add_argument("--metadata",action="store_true",help="capture ICY StreamTitle from decoder verbose output")
     p.add_argument("--max-streams", type=int, default=2, choices=range(1,9))
     p.add_argument("--gain", type=float, default=0.8)
@@ -263,6 +272,7 @@ def main():
     p.add_argument("--control-port", type=int, default=48723)
     p.add_argument("--discovery-bind", help="UDP bind (0.0.0.0 enables LAN broadcast); defaults to --bind")
     a = p.parse_args()
+    if a.capture and (not 1<=a.capture_port<=65535 or a.capture_port in (a.port,a.control_port)):p.error('capture port must be distinct')
     if not 0 <= a.gain <= 1 or a.port == a.control_port:
         p.error("gain must be 0..1 and ports must differ")
     allowed = {str(ipaddress.IPv4Address(ip)) for ip in a.allow}
@@ -290,9 +300,17 @@ def main():
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
             print(f"AXR A5 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            capture_listener=None
             try:
+                if a.capture:
+                    capture_listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+                    capture_listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                    capture_listener.bind((a.bind,a.capture_port));capture_listener.listen(4)
+                    threading.Thread(target=capture.serve_ingest,args=(capture_listener,state,allowed),daemon=True).start()
+                    print(f'AXCAP LISTEN={a.capture_port}',flush=True)
                 serve_pcm(listener, state, allowed, a.max_streams)
             finally:
+                if capture_listener:capture_listener.close()
                 control.shutdown()
                 discovery.shutdown()
                 worker.join()
