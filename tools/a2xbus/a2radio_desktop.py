@@ -5,6 +5,7 @@ from tkinter import ttk
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from a2xbus_resource import ResourceClient, discover
+from a2xbus_capture import devices, upload
 VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
 
 class App:
@@ -20,6 +21,7 @@ class App:
         self.pool=ThreadPoolExecutor(max_workers=1);self.search_pool=ThreadPoolExecutor(max_workers=1)
         self.events=queue.Queue();self.stop_event=None;self.player=None;self.playing_id=None;self.next_id=None
         self.active_destination=None;self.closing=False
+        self.capture_thread=None;self.capture_stop=None;self.capture_devices={};self.capture_device=tk.StringVar()
         top=ttk.Frame(root,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
         self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
@@ -38,6 +40,12 @@ class App:
         dest=ttk.Frame(root,padding=(8,0,8,8));dest.pack(fill="x")
         ttk.Label(dest,text="Destination (local or authorized sink IPv4)").pack(side="left")
         ttk.Entry(dest,textvariable=self.destination,width=24).pack(side="left",padx=5)
+        capture=ttk.Frame(root,padding=(8,0,8,8));capture.pack(fill="x")
+        ttk.Label(capture,text="Live audio source").pack(side="left")
+        self.capture_list=ttk.Combobox(capture,textvariable=self.capture_device,state="readonly",width=54)
+        self.capture_list.pack(side="left",fill="x",expand=True,padx=5)
+        ttk.Button(capture,text="Scan inputs",command=self.scan_inputs).pack(side="left")
+        ttk.Button(capture,text="Stream to destination",command=self.start_capture).pack(side="left",padx=4)
         body=ttk.Frame(root);body.pack(fill="both",expand=True,padx=8)
         self.table=ttk.Treeview(body,columns=("name","genre","bitrate","view"),show="headings",selectmode="browse")
         for key,title,w in (("name","Station",400),("genre","Genre",280),("bitrate","kbps",75),("view","Directory",150)):
@@ -81,6 +89,8 @@ class App:
                     self.player=None;self.playing_id=None;self.active_destination=None;self.track.set("")
                     if self.next_id is not None:
                         sid=self.next_id;self.next_id=None;self.start_local(sid)
+                elif e[0]=="capture-ended":
+                    self.capture_thread=None;self.capture_stop=None;self.active_destination=None;self.track.set("")
                 elif e[0]=="track":self.track.set(e[1])
         except queue.Empty:pass
         self.root.after(50,self.drain)
@@ -160,6 +170,8 @@ class App:
         if not 0<=i<len(ids):return
         self.table.selection_set(str(ids[i]));self.table.see(str(ids[i]));self.play()
     def play(self):
+        if self.capture_thread:
+            self.status.set("Stop live audio capture before tuning radio");return
         sid=self.sid();c=self.client
         if sid is None or not c:return
         destination=self.destination.get().strip();self.save_settings()
@@ -207,6 +219,31 @@ class App:
             except Exception as exc:self.events.put(("audio",f"Playback: {exc}"))
             finally:self.events.put(("ended",))
         self.player=threading.Thread(target=run,daemon=True);self.player.start()
+    def scan_inputs(self):
+        def done(rows):
+            self.capture_devices={f"{name} [{kind}, {rate} Hz]":kind for kind,name,rate in rows}
+            self.capture_list["values"]=list(self.capture_devices)
+            if rows:self.capture_device.set(next(iter(self.capture_devices)))
+            self.status.set(f"{len(rows)} capture inputs; select HDMI, S/PDIF or WASAPI loopback")
+        self.job(devices,done)
+    def start_capture(self):
+        if self.capture_thread or self.player or self.active_destination:
+            self.status.set("Stop the current playback before starting capture");return
+        if not self.client:return
+        device=self.capture_devices.get(self.capture_device.get())
+        sink=self.destination.get().strip()
+        if not device or not sink or sink=="local":
+            self.status.set("Select a capture input and authorized A2FPGA destination IPv4");return
+        c=self.client;stop=threading.Event();self.capture_stop=stop
+        self.active_destination=sink;self.playing_id=None;self.track.set("")
+        self.save_settings();self.audio.set("Connecting audio capture…")
+        def run():
+            try:
+                upload(c.host,sink,device,stop,notify=lambda text:self.events.put(("audio",text)))
+                self.events.put(("audio","Capture stopped"))
+            except Exception as exc:self.events.put(("audio",f"Capture: {exc}"))
+            finally:self.events.put(("capture-ended",))
+        self.capture_thread=threading.Thread(target=run,daemon=True);self.capture_thread.start()
     def poll_track(self):
         if self.closing:return
         c=self.client;dest=self.active_destination;sid=self.playing_id
@@ -220,6 +257,8 @@ class App:
             self.job(fetch,done)
         self.root.after(3000,self.poll_track)
     def stop(self):
+        if self.capture_stop:
+            self.capture_stop.set();self.audio.set("Stopping capture…");return
         destination=self.active_destination or self.destination.get().strip();self.next_id=None
         if destination!="local" and self.client:
             c=self.client
@@ -230,6 +269,7 @@ class App:
     def close(self):
         self.save_settings();self.closing=True;self.cancel();self.next_id=None
         if self.stop_event:self.stop_event.set()
+        if self.capture_stop:self.capture_stop.set()
         self.pool.shutdown(wait=False,cancel_futures=True);self.search_pool.shutdown(wait=False,cancel_futures=True);self.root.destroy()
 
 def main():
