@@ -1,62 +1,86 @@
 #!/usr/bin/env python3
-"""A2RADIO desktop prototype. Tk + optional sounddevice for local PCM."""
+"""A2RADIO A5: full directory results, local filter, local profiles, independent audio."""
 import argparse, queue, threading, tkinter as tk
 from tkinter import ttk
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from a2xbus_resource import ResourceClient, discover
+VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
+
 class App:
-    def __init__(self,root,host):
-        self.root=root
-        root.title("A2RADIO — A2XBus")
-        root.geometry("820x510")
-        self.host=tk.StringVar(value=host)
-        self.query=tk.StringVar()
-        self.destination=tk.StringVar(value='local')
-        self.view=tk.StringVar(value="catalog")
-        self.status=tk.StringVar(value="Discover or enter a gateway address")
-        self.offset=0;self.total=0;self.rows=[];self.endpoints={};self.page_generation=0
-        self.client=None;self.pcm_port=48722;self.busy=False
-        self.pool=ThreadPoolExecutor(max_workers=1)
-        self.events=queue.Queue();self.stop_event=None;self.player=None
+    def __init__(self,root,host,view=None,query=None):
+        self.root=root;self.initial_view=view;self.initial_query=query
+        root.title("A2RADIO A5 — A2XBus");root.geometry("1060x680")
+        self.host=tk.StringVar(value=host);self.query=tk.StringVar();self.destination=tk.StringVar(value="local")
+        self.view=tk.StringVar(value="catalog");self.filter=tk.StringVar()
+        self.status=tk.StringVar(value="Discover or enter a gateway address");self.audio=tk.StringVar(value="Stopped")
+        self.track=tk.StringVar(value="");self.rows=[];self.visible=[];self.endpoints={}
+        self.client=None;self.pcm_port=48722;self.busy=False;self.searching=False
+        self.sortkey="";self.reverse=False;self.generation=0;self.cancel_search=None
+        self.pool=ThreadPoolExecutor(max_workers=1);self.search_pool=ThreadPoolExecutor(max_workers=1)
+        self.events=queue.Queue();self.stop_event=None;self.player=None;self.playing_id=None;self.next_id=None
+        self.active_destination=None;self.closing=False
         top=ttk.Frame(root,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
-        self.address=ttk.Combobox(top,textvariable=self.host,width=40)
-        self.address.pack(side="left",padx=5,fill="x",expand=True)
-        ttk.Button(top,text="Discover",command=self.find).pack(side="left")
-        ttk.Button(top,text="Connect",command=self.connect).pack(side="left")
+        self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
+        ttk.Button(top,text="Discover",command=self.find).pack(side="left");ttk.Button(top,text="Connect",command=self.connect).pack(side="left")
         bar=ttk.Frame(root,padding=(8,0,8,8));bar.pack(fill="x")
-        ttk.Combobox(bar,textvariable=self.view,values=("catalog","radio-browser","internet-radio","favorites","history"),state="readonly",width=16).pack(side="left")
-        field=ttk.Entry(bar,textvariable=self.query);field.pack(side="left",fill="x",expand=True,padx=4)
-        field.bind("<Return>",lambda _:self.page(0))
-        ttk.Button(bar,text="Search",command=lambda:self.page(0)).pack(side="left")
+        source=ttk.Combobox(bar,textvariable=self.view,values=VIEWS,state="readonly",width=17);source.pack(side="left")
+        source.bind("<<ComboboxSelected>>",lambda _:self.source_changed())
+        field=ttk.Entry(bar,textvariable=self.query);field.pack(side="left",fill="x",expand=True,padx=4);field.bind("<Return>",lambda _:self.search())
+        ttk.Button(bar,text="Search / Browse",command=self.search).pack(side="left")
+        ttk.Button(bar,text="Cancel",command=self.cancel).pack(side="left")
+        filt=ttk.Frame(root,padding=(8,0,8,8));filt.pack(fill="x")
+        ttk.Label(filt,text="Filter loaded stations").pack(side="left")
+        ttk.Entry(filt,textvariable=self.filter).pack(side="left",fill="x",expand=True,padx=5)
+        ttk.Button(filt,text="Clear",command=lambda:self.filter.set("")).pack(side="left")
+        self.filter.trace_add("write",lambda *_:self.render())
         dest=ttk.Frame(root,padding=(8,0,8,8));dest.pack(fill="x")
         ttk.Label(dest,text="Destination (local or authorized sink IPv4)").pack(side="left")
         ttk.Entry(dest,textvariable=self.destination,width=24).pack(side="left",padx=5)
-        self.table=ttk.Treeview(root,columns=("name","genre","rate"),show="headings",selectmode="browse")
-        for key,title,w in (("name","Station",370),("genre","Genre",250),("rate","kbps",70)):
-            self.table.heading(key,text=title);self.table.column(key,width=w)
-        self.table.pack(fill="both",expand=True,padx=8)
+        body=ttk.Frame(root);body.pack(fill="both",expand=True,padx=8)
+        self.table=ttk.Treeview(body,columns=("name","genre","bitrate","view"),show="headings",selectmode="browse")
+        for key,title,w in (("name","Station",400),("genre","Genre",280),("bitrate","kbps",75),("view","Directory",150)):
+            self.table.heading(key,text=title,command=lambda k=key:self.sort(k));self.table.column(key,width=w)
+        scroll=ttk.Scrollbar(body,orient="vertical",command=self.table.yview);self.table.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");self.table.pack(side="left",fill="both",expand=True)
         self.table.bind("<Double-1>",lambda _:self.play())
         buttons=ttk.Frame(root,padding=8);buttons.pack(fill="x")
-        for title,fn in (("Previous",lambda:self.page(max(0,self.offset-8))),("Next",lambda:self.page(self.offset+8) if self.offset+8<self.total else None),("Add favorite",lambda:self.favorite(True)),("Remove favorite",lambda:self.favorite(False)),("Play",self.play),("Stop",self.stop),("Status",self.info)):
+        for title,fn in (("Previous station",lambda:self.step(-1)),("Next station",lambda:self.step(1)),("Add favorite",lambda:self.favorite(True)),("Remove favorite",lambda:self.favorite(False)),("Play",self.play),("Stop",self.stop),("Status",self.info)):
             ttk.Button(buttons,text=title,command=fn).pack(side="left",padx=2)
-        ttk.Label(root,textvariable=self.status,wraplength=780,padding=8).pack(fill="x")
+        ttk.Label(root,textvariable=self.status,wraplength=1000,padding=(8,0)).pack(fill="x")
+        ttk.Label(root,textvariable=self.audio,wraplength=1000,padding=(8,4)).pack(fill="x")
+        ttk.Label(root,textvariable=self.track,wraplength=1000,padding=(8,0,8,8)).pack(fill="x")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(50,self.drain)
         if host:self.connect()
     def job(self,fn,done):
-        if self.busy:return
-        self.busy=True;self.status.set("Working…")
-        future=self.pool.submit(fn)
-        future.add_done_callback(lambda f:self.events.put(("job",f,done)))
+        if self.busy:return False
+        self.busy=True
+        f=self.pool.submit(fn);f.add_done_callback(lambda x:self.events.put(("job",x,done)))
+        return True
     def drain(self):
+        if self.closing:return
         try:
             while True:
-                event=self.events.get_nowait()
-                if event[0]=="job":
+                e=self.events.get_nowait()
+                if e[0]=="job":
                     self.busy=False
-                    try:event[2](event[1].result())
+                    try:e[2](e[1].result())
                     except Exception as exc:self.status.set(str(exc))
-                elif event[0]=="audio":self.status.set(event[1])
+                elif e[0]=="progress" and e[1]==self.generation:self.status.set(e[2])
+                elif e[0]=="search":
+                    if e[1]!=self.generation:continue
+                    self.searching=False
+                    try:
+                        result=e[2].result();self.rows=result["stations"];self.render()
+                        self.status.set(f"{len(self.rows)} loaded / {result['total']} available; {len(self.visible)} visible")
+                    except Exception as exc:self.status.set(str(exc))
+                elif e[0]=="audio":self.audio.set(e[1])
+                elif e[0]=="ended":
+                    self.player=None;self.playing_id=None;self.active_destination=None
+                    if self.next_id is not None:
+                        sid=self.next_id;self.next_id=None;self.start_local(sid)
+                elif e[0]=="track":self.track.set(e[1])
         except queue.Empty:pass
         self.root.after(50,self.drain)
     def find(self):
@@ -66,81 +90,136 @@ class App:
             if items:self.host.set(next(iter(self.endpoints)))
             self.status.set(f"{len(items)} gateways; select one and Connect")
         self.job(discover,done)
+    def save_settings(self):
+        if self.client:
+            try:self.client.profiles.save_settings(self.client.profile_key,view=self.view.get(),query=self.query.get(),destination=self.destination.get(),filter=self.filter.get(),sort=self.sortkey,reverse=self.reverse)
+            except (OSError,ValueError) as exc:self.status.set(f"Local settings: {exc}")
     def connect(self):
-        text=self.host.get().strip();e=self.endpoints.get(text)
-        c=ResourceClient(e["host"],e["control_port"]) if e else ResourceClient(text)
-        if self.player and self.player.is_alive():
+        if self.player or self.active_destination:
             self.status.set("Stop playback before changing gateways");return
+        self.save_settings();self.cancel()
+        address=self.host.get().strip();e=self.endpoints.get(address)
+        if not address:return
+        c=ResourceClient(e["host"],e["control_port"]) if e else ResourceClient(address)
         def done(d):
             self.client=c;self.pcm_port=d["pcm_port"]
-            self.page(0)
+            settings=c.profiles.settings(c.profile_key)
+            v=self.initial_view or settings.get("view","catalog");self.view.set(v if v in VIEWS else "catalog")
+            self.query.set(self.initial_query if self.initial_query is not None else settings.get("query",""))
+            self.initial_view=self.initial_query=None
+            self.destination.set(settings.get("destination","local"));self.filter.set(settings.get("filter",""))
+            self.sortkey=settings.get("sort","");self.reverse=bool(settings.get("reverse",False))
+            self.search()
         self.job(c.describe,done)
-    def page(self,offset):
-        if not self.client or self.busy:return
-        c=self.client;q=self.query.get();v=self.view.get()
-        self.page_generation+=1;generation=self.page_generation
-        def done(p):
-            self.offset=p["offset"];self.total=p["total"];self.rows=p["stations"]
-            self.table.delete(*self.table.get_children())
-            for s in self.rows:self.table.insert("", "end",iid=str(s["id"]),values=(s["name"],s["genre"],s["bitrate"]))
-            if p.get("state")=="pending":
-                self.status.set(f"{v}: fetching live stations…")
-                def refresh():
-                    if generation==self.page_generation and self.client is c and self.query.get()==q and self.view.get()==v:
-                        if self.busy:self.root.after(1200,refresh)
-                        else:self.page(offset)
-                self.root.after(1200,refresh)
-            elif p.get("state")=="failed":self.status.set(f"{v}: directory failed; check gateway AXDIR log, retry after cache expires")
-            else:self.status.set(f"{v}: {len(self.rows)} stations at offset {self.offset}, {self.total} total")
-        self.job(lambda:c.search(q,offset,v),done)
+    def cancel(self):
+        if self.cancel_search:self.cancel_search.set()
+        self.generation+=1;self.searching=False
+    def source_changed(self):
+        self.query.set("");self.filter.set("");self.search()
+    def search(self):
+        if not self.client:return
+        self.cancel();self.save_settings();self.generation+=1;g=self.generation
+        c=self.client;q=self.query.get();v=self.view.get();stop=threading.Event();self.cancel_search=stop
+        self.searching=True;self.rows=[];self.render();self.status.set("Searching…")
+        f=self.search_pool.submit(c.search_all,q,v,500,stop,lambda msg:self.events.put(("progress",g,msg)))
+        f.add_done_callback(lambda x:self.events.put(("search",g,x)))
+    def sort(self,key):
+        self.reverse=not self.reverse if self.sortkey==key else False;self.sortkey=key;self.render();self.save_settings()
+    def render(self):
+        if not hasattr(self,"table"):return
+        selected=self.sid()
+        terms=self.filter.get().casefold().split()
+        self.visible=[r for r in self.rows if all(t in (r["name"]+" "+r["genre"]+" "+str(r.get("bitrate",0))+" "+r.get("view","")).casefold() for t in terms)]
+        if self.sortkey in ("name","genre","view","bitrate"):
+            k=self.sortkey;self.visible.sort(key=lambda r:r.get(k,0) if k=="bitrate" else str(r.get(k,"")).casefold(),reverse=self.reverse)
+        self.table.delete(*self.table.get_children())
+        for r in self.visible:
+            self.table.insert("","end",iid=str(r["id"]),values=(r["name"]+(" [offline]" if r.get("unavailable") else ""),r["genre"],r["bitrate"],r.get("view","")))
+        if selected is not None and self.table.exists(str(selected)):self.table.selection_set(str(selected))
+        if self.rows and not self.searching:self.status.set(f"{len(self.visible)} visible / {len(self.rows)} loaded")
     def sid(self):
-        sel=self.table.selection()
-        return int(sel[0]) if sel else None
+        sel=self.table.selection();return int(sel[0]) if sel else None
+    def row(self,sid):
+        return next((dict(r) for r in self.rows if r["id"]==sid),None)
     def favorite(self,enabled):
         sid=self.sid();c=self.client
-        if not sid or not c:return
-        self.job(lambda:c.favorite(sid,enabled),lambda _:self.page(0))
+        if sid is None or not c:return
+        row=self.row(sid)
+        def done(_):
+            self.status.set("Local favorites updated")
+            if self.view.get()=="favorites":self.search()
+        self.job(lambda:c.favorite(sid,enabled,row),done)
     def info(self):
         if self.client:self.job(self.client.status,lambda s:self.status.set(str(s)))
+    def step(self,direction):
+        ids=[r["id"] for r in self.visible]
+        if not ids:return
+        sid=self.playing_id if self.playing_id in ids else self.sid()
+        i=ids.index(sid)+direction if sid in ids else (0 if direction>0 else len(ids)-1)
+        if not 0<=i<len(ids):return
+        self.table.selection_set(str(ids[i]));self.table.see(str(ids[i]));self.play()
     def play(self):
-        sid=self.sid();c=self.client;port=self.pcm_port
-        if not sid or not c:return
-        destination=self.destination.get().strip()
-        if destination!='local':
-            self.job(lambda:c.route(destination,sid),lambda ident:self.status.set(f'Remote request {ident:08X} queued for {destination}; not playback confirmation'))
-            return
-        if self.player and self.player.is_alive():
-            self.status.set("Stop current playback and wait for it to close");return
-        stop=threading.Event();self.stop_event=stop
+        sid=self.sid();c=self.client
+        if sid is None or not c:return
+        destination=self.destination.get().strip();self.save_settings()
+        if self.active_destination and self.active_destination!=destination:
+            self.status.set("Stop the previous destination before switching");return
+        row=self.row(sid)
+        if destination!="local":
+            def route():
+                c.restore(sid);ident=c.route(destination,sid);c.note_play(sid,row);return ident
+            def done(ident):
+                self.active_destination=destination;self.playing_id=sid;self.audio.set(f"Remote play queued for {destination}: {ident:08X}")
+            self.job(route,done);return
+        if self.player:
+            self.next_id=sid;self.stop_event.set();self.audio.set("Switching station…");return
+        self.start_local(sid)
+    def start_local(self,sid):
+        c=self.client;port=self.pcm_port;row=self.row(sid);stop=threading.Event();self.stop_event=stop
+        self.active_destination="local";self.playing_id=sid;self.track.set("");self.audio.set("Connecting…")
         def run():
             try:
                 import sounddevice as sd
-                c.select(sid)
-                from contextlib import closing
-                with closing(c.pcm_blocks(port,stop)) as blocks:
-                    with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
-                        self.events.put(("audio","Connecting local audio…"))
-                        started=False
-                        for b in blocks:
-                            if stop.is_set():break
-                            out.write(b)
-                            if not started:
-                                self.events.put(("audio",f"Playing station {sid} locally"));started=True
-                                try:c.note_play(sid)
-                                except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
-                self.events.put(("audio","Playback stopped"))
-            except Exception as exc:self.events.put(("audio",f"Audio: {exc} (install sounddevice for local playback)"))
+                c.restore(sid,stop)
+                # One retry of the same station, never silently jump to another.
+                for attempt in range(2):
+                    if stop.is_set():break
+                    try:
+                        c.select(sid)
+                        with closing(c.pcm_blocks(port,stop)) as blocks:
+                            with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
+                                started=False
+                                for b in blocks:
+                                    if stop.is_set():break
+                                    out.write(b)
+                                    if not started:
+                                        self.events.put(("audio",f"Playing: {(row or {}).get('name',sid)}"));started=True
+                                        try:c.note_play(sid,row)
+                                        except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
+                        break
+                    except (OSError,EOFError,ValueError) as exc:
+                        if stop.is_set():break
+                        if attempt:raise
+                        self.events.put(("audio",f"Stream interrupted; retrying once: {exc}"))
+                        if stop.wait(2):break
+                self.events.put(("audio","Stopped"))
+            except Exception as exc:self.events.put(("audio",f"Playback: {exc}"))
+            finally:self.events.put(("ended",))
         self.player=threading.Thread(target=run,daemon=True);self.player.start()
     def stop(self):
-        destination=self.destination.get().strip()
+        destination=self.active_destination or self.destination.get().strip();self.next_id=None
         if destination!="local" and self.client:
             c=self.client
-            self.job(lambda:c.route(destination,stop=True),lambda ident:self.status.set(f"Remote stop queued: {ident:08X}"))
-        elif self.stop_event:self.stop_event.set();self.status.set("Stopping…")
+            def done(ident):
+                self.active_destination=None;self.playing_id=None;self.track.set("");self.audio.set(f"Remote stop queued: {ident:08X}")
+            self.job(lambda:c.route(destination,stop=True),done)
+        elif self.stop_event:self.stop_event.set();self.audio.set("Stopping…")
     def close(self):
+        self.save_settings();self.closing=True;self.cancel();self.next_id=None
         if self.stop_event:self.stop_event.set()
-        self.pool.shutdown(wait=False,cancel_futures=True);self.root.destroy()
+        self.pool.shutdown(wait=False,cancel_futures=True);self.search_pool.shutdown(wait=False,cancel_futures=True);self.root.destroy()
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--host",default="")
-    a=p.parse_args();root=tk.Tk();App(root,a.host);root.mainloop()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--host",default="");p.add_argument("--view",choices=VIEWS);p.add_argument("--query")
+    a=p.parse_args();root=tk.Tk();App(root,a.host,a.view,a.query);root.mainloop()
 if __name__=="__main__":main()
