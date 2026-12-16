@@ -38,6 +38,37 @@ static int fd=-1;
 static unsigned state, pos;
 static uint32_t seq, last_ms, last_report, crc, blocks, rebuffer, alloc_base;
 static uint16_t low, prev_udr;
+/* Fixed-size instrumentation only. Timers use wrap-safe unsigned deltas.
+ * Measure completed-frame availability, not literal on-wire packet arrival. */
+static uint32_t task_at, rx_at, write_at, frame_begin;
+static uint32_t task_max, rx_max, frame_max, write_max, spi_max, recv_max;
+static uint32_t cumulative_udr, last_diag_poll, last_diag_done;
+static bool task_seen, rx_seen, write_seen, frame_wait;
+static uint32_t us(void){return (uint32_t)bflb_mtimer_get_time_us();}
+static void max32(uint32_t *v,uint32_t n){if(n>*v)*v=n;}
+static void window_reset(void){
+    task_max=rx_max=frame_max=write_max=spi_max=recv_max=0u;
+}
+static void diag_reset(void){
+    task_at=rx_at=write_at=frame_begin=0u;
+    task_seen=rx_seen=write_seen=frame_wait=false;
+    cumulative_udr=0u;
+    window_reset();
+    axctl_diag_t d;axctl_diag_read(&d);last_diag_poll=d.polls;last_diag_done=d.done;
+}
+static void diag_timing(const char *kind){
+    axctl_diag_t d;axctl_diag_read(&d);
+    osd_log("AXT %s T=%lu RX=%lu FR=%lu WR=%lu SPI=%lu RECV=%lu us",kind,
+        (unsigned long)task_max,(unsigned long)rx_max,(unsigned long)frame_max,
+        (unsigned long)write_max,(unsigned long)spi_max,(unsigned long)recv_max);
+    osd_log("AXP EN=%u BUSY=%u N=%lu OK=%lu ERR=%lu CAN=%lu",
+        (unsigned)d.enabled,(unsigned)d.busy,(unsigned long)(d.polls-last_diag_poll),
+        (unsigned long)(d.done-last_diag_done),(unsigned long)d.fail,(unsigned long)d.cancelled);
+    osd_log("AXP RTT=%lu MAX=%lu STEP=%lu MAX=%lu us",
+        (unsigned long)d.last_rtt_us,(unsigned long)d.max_rtt_us,
+        (unsigned long)d.last_step_us,(unsigned long)d.max_step_us);
+    last_diag_poll=d.polls;last_diag_done=d.done;
+}
 static bool claimed, enabled;
 static uint8_t header[AXB_HEADER], status[16];
 static uint32_t ms(void) { return (uint32_t)bflb_mtimer_get_time_ms(); }
@@ -59,7 +90,9 @@ static void ctrl(uint32_t addr,uint8_t val) {
     fpga_spi_xfer_write(PCM_SPACE,addr,&val,1u);
 }
 static bool snapshot(void) {
+    uint32_t t=us();
     fpga_spi_xfer_read(PCM_SPACE,PCM_CTRL,status,sizeof status);
+    max32(&spi_max,us()-t);
     return status[0]==0x50 && status[1]==0x43 && status[2]==1u;
 }
 static uint16_t free_frames(void) {
@@ -71,10 +104,13 @@ static uint16_t udr(void) {
 static void finish(const char *why,int err) {
     if(claimed) {ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);}
     if(fd>=0) {lwip_close(fd);fd=-1;}
-    if(state!=IDLE)
+    if(state!=IDLE) {
         osd_log("AXR END %s ERR=%d BLK=%lu RB=%lu ALLOC+%u",why,err,
                 (unsigned long)blocks,(unsigned long)rebuffer,
                 lwip_alloc_failure_count()-alloc_base);
+        osd_log("AXR END UDRSUM=%lu",(unsigned long)cumulative_udr);
+        diag_timing("END");
+    }
     state=IDLE;claimed=enabled=false;pos=0;
     __atomic_store_n(&active,0u,__ATOMIC_RELEASE);
 }
@@ -97,8 +133,8 @@ static void open_radio(void) {
     }
     __atomic_store_n(&active,1u,__ATOMIC_RELEASE);
     alloc_base=lwip_alloc_failure_count();blocks=rebuffer=0;low=PCM_FRAMES;
-    seq=2;claimed=enabled=false;next(CONNECTING);
-    osd_log("AXR A1 %s:%u",inet_ntoa(a.sin_addr),(unsigned)ntohs(a.sin_port));
+    seq=2;claimed=enabled=false;diag_reset();next(CONNECTING);
+    osd_log("AXR A1 A5R1 DIAG %s:%u",inet_ntoa(a.sin_addr),(unsigned)ntohs(a.sin_port));
     fd=lwip_socket(AF_INET,SOCK_STREAM,0);
     if(fd<0){finish("SOCKET",errno);return;}
     unsigned long one=1;
@@ -117,9 +153,13 @@ static bool validate(uint8_t op,uint32_t s,uint32_t n) {
 /* Return 1 when entire buffer has arrived, 0 when incomplete, -1 on failure.
  * A partial frame never reaches the PCM FIFO. */
 static int rx(uint8_t *p,unsigned n) {
+    uint32_t t=us();
     int r=lwip_recv(fd,p+pos,n-pos,0);
+    uint32_t end=us();max32(&recv_max,end-t);
     if(r<0 && again(errno))return 0;
     if(r<=0){finish(r==0?"EOF":"RECV",r==0?0:errno);return -1;}
+    if(rx_seen)max32(&rx_max,end-rx_at);
+    rx_at=end;rx_seen=true;
     pos+=(unsigned)r;last_ms=ms();return pos==n?1:0;
 }
 void axradio_poll(bool mod_busy,uint8_t *scratch) {
@@ -136,6 +176,9 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
         else open_radio();
     }
     if(state==IDLE)return;
+    uint32_t now=us();
+    if(task_seen)max32(&task_max,now-task_at);
+    task_at=now;task_seen=true;
     if((uint32_t)(ms()-last_ms)>(claimed?DATA_TIMEOUT:START_TIMEOUT)) {
         finish("TIMEOUT",0);return;
     }
@@ -177,12 +220,14 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
             osd_log("AXR OPEN 44100 S16LE STEREO");
             next(DATA_HEADER);break;
         case DATA_HEADER:
+            if(!frame_wait){frame_begin=us();frame_wait=true;}
             if(rx(header,AXB_HEADER)!=1)return;
             if(!validate(RADIO_PCM,seq,AXB_MAX)){finish("PCM HEADER",0);return;}
             crc=axb_get32(header+16);next(DATA_BODY);break;
         case DATA_BODY:
             if(rx(scratch,AXB_MAX)!=1)return;
             if(axb_crc(scratch,AXB_MAX)!=crc){finish("PCM CRC",0);return;}
+            max32(&frame_max,us()-frame_begin);frame_wait=false;
             next(READY);break;
         case READY: {
             if(!snapshot()){finish("PCM LINK",0);return;}
@@ -196,26 +241,54 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
                 if(count!=prev_udr) {
                     /* Do not let an empty FIFO click indefinitely. Rebuffer
                      * from this validated pending frame, then restart. */
-                    rebuffer++;ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);
-                    enabled=false;return;
+                    uint32_t event=us();
+                    uint16_t delta=(uint16_t)(count-prev_udr);
+                    cumulative_udr+=delta;
+                    rebuffer++;
+                    /* Preserve observations before reset; log after muting. */
+                    axctl_diag_t d;axctl_diag_read(&d);
+                    uint32_t rxage=rx_seen?event-rx_at:0u;
+                    uint32_t wrage=write_seen?event-write_at:0u;
+                    uint32_t ctlage=d.polls?event-d.begin_us:0xffffffffu;
+                    uint32_t endage=(d.done||d.fail||d.cancelled)?event-d.end_us:0xffffffffu;
+                    max32(&write_max,wrage);
+                    ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);
+                    enabled=false;
+                    osd_log("AXRB N=%lu SEQ=%lu FREE=%u UDR=%u D=%u SUM=%lu",
+                        (unsigned long)rebuffer,(unsigned long)seq,(unsigned)avail,
+                        (unsigned)count,(unsigned)delta,(unsigned long)cumulative_udr);
+                    osd_log("AXRB RXAGE=%lu WRAGE=%lu POLLAGE=%lu us",
+                        (unsigned long)rxage,(unsigned long)wrage,(unsigned long)ctlage);
+                    osd_log("AXRB PEND=%lu BUSY=%u EN=%u STEP=%lu us",
+                        (unsigned long)endage,(unsigned)d.busy,(unsigned)d.enabled,
+                        (unsigned long)d.last_step_us);
+                    diag_timing("RB");window_reset();
+                    return;
                 }
             }
             if(!enabled && PCM_FRAMES-avail>=PREFILL_FRAMES) {
                 prev_udr=udr();ctrl(PCM_ENABLE,1);enabled=true;
-                low=PCM_FRAMES;last_report=ms();
+                /* Retain interval low-water evidence across rebuffer. */
+                last_report=ms();
                 osd_log("AXR PLAY PREFILL=%u",(unsigned)(PCM_FRAMES-avail));
             }
             /* PC v1 free count bytes are not atomically latched in RTL.
              * While consuming, a low/high rollover can overstate free by
              * up to 255 frames. Leave that margin rather than overrun FIFO. */
             if(avail < BLOCK_FRAMES+(enabled?255u:0u))return;
+            uint32_t t=us();
             fpga_spi_xfer_write(PCM_SPACE,0,scratch,AXB_MAX);
+            uint32_t end=us();max32(&spi_max,end-t);
+            if(write_seen)max32(&write_max,end-write_at);
+            write_at=end;write_seen=true;
             ++blocks;++seq;
             if(enabled && (uint32_t)(ms()-last_report)>=10000u) {
                 osd_log("AXR BLK=%lu LOW=%u UDR=%u RB=%lu ALLOC+%u",
                         (unsigned long)blocks,(unsigned)low,(unsigned)udr(),
                         (unsigned long)rebuffer,lwip_alloc_failure_count()-alloc_base);
                 low=PCM_FRAMES;last_report=ms();
+                osd_log("AXR UDRSUM=%lu",(unsigned long)cumulative_udr);
+                diag_timing("10S");window_reset();
             }
             next(DATA_HEADER);
             /* One block per tick. At 44.1 kHz it represents 5.8 ms. */
