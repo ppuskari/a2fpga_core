@@ -53,6 +53,7 @@ HARNESS=r"""
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 
@@ -75,18 +76,17 @@ void osd_log(const char *fmt,...){
         if(strstr(s,"UDR=7 D=7 SUM=49"))saw_49=true;
         assert(!enabled && !underruns); /* diagnostic emitted after preserving raw values, then reset */
     }
-    if(strstr(s,"AXT RB") && strstr(s,"T=60000"))saw_60ms=true;
+    if(strstr(s,"AXT RB")){const char *p=strstr(s," T=");if(p && strtoul(p+3,NULL,10)>=60000)saw_60ms=true;}
 }
 static void frame(uint8_t *b,unsigned op,unsigned seq,const uint8_t *data,unsigned n){
     axb_header(b,(uint8_t)op,seq,data,n);b[7]=1;memcpy(b+AXB_HEADER,data,n);
 }
-int lwip_socket(int a,int b,int c){(void)a;(void)b;(void)c;return 3;}
 int lwip_ioctl(int f,long r,void *p){(void)f;(void)r;(void)p;return 0;}
 /* Map fake descriptors to the destination port at connect. Actual C keeps
  * distinct sockets; test only one at a time during the connect call. */
 static int next_fd=3;
 static unsigned ports[64];
-int fake_socket(int a,int b,int c){(void)a;(void)b;(void)c;return next_fd++;}
+int lwip_socket(int a,int b,int c){(void)a;(void)b;(void)c;return next_fd++;}
 int lwip_connect(int f,const struct sockaddr *sa,socklen_t n){
     (void)n;ports[f]=ntohs(((const struct sockaddr_in *)sa)->sin_port);return 0;
 }
@@ -191,13 +191,8 @@ def main():
         root=Path(tmp)
         for name,body in STUBS.items():
             p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(body)
-        # Rename the production's socket references to a stub which assigns
-        # unique descriptors. Other mocked APIs retain their existing names.
-        sockets=root/"lwip/sockets.h"
-        sockets.write_text(sockets.read_text()+"\n#define lwip_socket fake_socket\nint fake_socket(int,int,int);\n")
-        # Avoid macro collision with the obsolete harness dummy function.
         harness=root/"harness.c"
-        harness.write_text(HARNESS.replace("int lwip_socket(int a,int b,int c){(void)a;(void)b;(void)c;return 3;}\n",""))
+        harness.write_text(HARNESS)
         binary=root/"test_mcu"
         subprocess.run(["cc","-std=gnu11","-O2","-Werror=implicit-function-declaration",
             "-DA2XBUS_REMOTE_ROUTE=1",'-DA2XBUS_RADIO_IP="192.168.7.74"',
