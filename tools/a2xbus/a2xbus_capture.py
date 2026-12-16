@@ -26,6 +26,22 @@ FORMAT=pcm.FORMAT.pack(44100,2,16,1,0)
 PREFILL=12
 MAX_BLOCKS=48  # 279 ms, drop oldest under backpressure
 
+class QueueRate:
+    """Conservative sink-clock servo; freeze after loss, bounded slew.
+    Does not correct capture-device clock separately or resample samples.
+    """
+    def __init__(self):self.ppm=0.0;self.last_drops=None;self.hold=0
+    def update(self,depth,drops,playing):
+        if not playing:
+            self.ppm=0.0;self.last_drops=None;self.hold=0;return self.ppm
+        if self.last_drops is None or drops!=self.last_drops:
+            self.last_drops=drops;self.hold=4
+        if self.hold:
+            self.hold-=1;return self.ppm
+        target=max(-300.0,min(300.0,(24-depth)*12.0))
+        self.ppm+=max(-20.0,min(20.0,target-self.ppm))
+        return self.ppm
+
 class Source:
     def __init__(self,owner,sink,sid):
         self.owner,self.sink,self.sid=owner,sink,sid
@@ -77,7 +93,7 @@ def recv_frame(conn,op,seq,length):
     return data
 
 def ingest(conn,peer,state):
-    source=None;queued=False
+    source=None;queued=False;started=time.monotonic()
     try:
         with conn:
             conn.settimeout(5)
@@ -103,7 +119,7 @@ def ingest(conn,peer,state):
                         ident=secrets.randbits(32) or 1
                         state.pending[sink]=(ident,1,sid,time.monotonic()+15)
                     queued=True
-                    print(f"AXCAP ROUTE {sink} ID={sid:08X}",flush=True)
+                    print(f"AXCAP ROUTE {sink} ID={sid:08X} PRIME_MS={(time.monotonic()-started)*1000:.1f}",flush=True)
     except (OSError,ValueError,EOFError) as exc:
         print(f"AXCAP END {peer}: {exc}",flush=True)
     finally:
@@ -135,6 +151,7 @@ def serve_ingest(listener,state,allowed,limit=4):
         except RuntimeError:conn.close();slots.release()
 
 def serve_sink(conn,peer,source,timing=False):
+    started=time.monotonic()
     conn.settimeout(5)
     conn.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     conn.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,16384)
@@ -146,7 +163,7 @@ def serve_sink(conn,peer,source,timing=False):
     conn.sendall(pcm.packet(pcm.OPEN,1,FORMAT))
     seq=2
     last_report=time.monotonic()
-    print(f"AXCAP PLAY {peer} ID={source.sid:08X}",flush=True)
+    print(f"AXCAP PLAY {peer} ID={source.sid:08X} SINK_OPEN_MS={(time.monotonic()-started)*1000:.1f}",flush=True)
     try:
         while True:
             t=time.monotonic_ns() if meter else 0
@@ -237,7 +254,7 @@ def apply_gain(block,gain):
     if gain==0:return SILENCE
     return struct.pack("<512h",*(int(x*gain) for x in struct.unpack("<512h",block)))
 
-def paced_blocks(device,stop,notify=None,gain=None,producer=None):
+def paced_blocks(device,stop,notify=None,gain=None,producer=None,rate_ppm=None):
     """Bounded producer queue; independently timed silence or real PCM."""
     from contextlib import closing
     q=collections.deque(maxlen=CLIENT_LIMIT)
@@ -285,24 +302,29 @@ def paced_blocks(device,stop,notify=None,gain=None,producer=None):
                 notify(f"Capture TX: {'audio' if real else 'silence'} | Q={depth}/{CLIENT_LIMIT} DROP={drop} SIL={silence}/{sent} LATE={late} | peak L={100*peak_l/32768:.0f}% R={100*peak_r/32768:.0f}%")
                 report_at=now+1;peak_l=peak_r=0
             yield b
-            deadline+=PERIOD
+            # Rate command is bounded; positive ppm fills the gateway faster.
+            ppm=max(-300.0,min(300.0,float(rate_ppm()))) if rate_ppm else 0.0
+            deadline+=PERIOD/(1.0+ppm*1e-6)
     finally:
         stop.set();worker.join(2)
 
-def upload(host,sink,device,stop,port=CAPTURE_PORT,notify=None,gain=None):
+def upload(host,sink,device,stop,port=CAPTURE_PORT,notify=None,gain=None,rate_ppm=None):
     from contextlib import closing
+    started=time.monotonic()
     with socket.create_connection((host,port),5) as sock:
+        connected=time.monotonic()
         sock.settimeout(5);sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
         sock.sendall(pcm.packet(SOURCE_OPEN,1,socket.inet_aton(sink)+FORMAT,flags=0))
         h=pcm.recv_exact(sock,pcm.HEADER.size)
         data=pcm.recv_exact(sock,4)
         sid=struct.unpack("!I",data)[0]
         if not sid or h!=pcm.packet(SOURCE_OPEN,1,data)[:pcm.HEADER.size]:raise ValueError("invalid source ACK")
-        if notify:notify(f"Capture connected: {device} -> {sink}; priming PCM")
+        if notify:notify(f"Capture connected: {device} -> {sink}; TCP={(connected-started)*1000:.0f}ms ACK={(time.monotonic()-connected)*1000:.0f}ms; priming PCM")
         seq=2
-        with closing(paced_blocks(device,stop,notify,gain)) as blocks:
+        with closing(paced_blocks(device,stop,notify,gain,rate_ppm=rate_ppm)) as blocks:
             for block in blocks:
                 sock.sendall(pcm.packet(SOURCE_PCM,seq,block,flags=0))
+                if seq==2 and notify:notify(f'Capture first PCM sent in {(time.monotonic()-started)*1000:.0f}ms; waiting for sink')
                 seq=(seq+1)&0xffffffff
                 if stop.is_set():break
 
