@@ -50,7 +50,9 @@ class Memory:
                 if op==0x24:self.pending=struct.pack("!BBBBHH32s",1,1,167,3,48722,48723,b"GATEWAY".ljust(32))
                 elif op in (0x25,0x2b):
                     if op==0x25:
-                        off=int.from_bytes(p[:2],"big");all_ids=list(range(1,5));ids=all_ids[off:off+3];total=len(all_ids)
+                        off=int.from_bytes(p[:2],"big");all_ids=list(range(1,14));ids=all_ids[off:off+3];total=len(all_ids)
+                        if p[2:]==b"@N:":
+                            self.pending=struct.pack("!HHB",0,1,1)+struct.pack("!IH40s20s",self.active,0,b"NEW ORDER - BLUE MONDAY".ljust(40),b"".ljust(20));return
                         if p[2:].startswith((b"@B:",b"@I:")) and p[2:] not in self.live_queries:
                             self.live_queries.add(p[2:]);self.pending=struct.pack("!HHB",off,65535,0);return
                     else:
@@ -123,10 +125,12 @@ if __name__=="__main__":
     for slot in (2,3):
         files={}
         mem,s=run(binary,slot,"G1IFKSJAZZ\rCA1VA1HQ",files)
-        assert (0x22,b"\0\0\0\4") in mem.requests,mem.requests
+        assert (0x22,b"\0\0\0\x0a") in mem.requests,mem.requests
         assert (0x25,b"\0\0JAZZ") in mem.requests
         assert 0x53 in mem.commands and 0x54 in mem.commands
-        assert "STATION 4" in s and "SELECTED ID: 00000004 ACTIVE ID: 00000004" in s,s
+        assert "STATION 10" in s and "SELECTED ID: 0000000A ACTIVE ID: 0000000A" in s,s
+        assert "NEW ORDER - BLUE MONDAY" in s
+        assert (0x25,b"\0\x03") in mem.requests and (0x25,b"\0\x06") in mem.requests and (0x25,b"\0\x09") in mem.requests
         data=files["A2RADIO.PREF"]
         assert len(data)==134 and data[:4]==b"AR3\1" and data[36:38]==b"\1\1",data
         assert data[38:42]==b"\0\0\0\1" and data[86:90]==b"\0\0\0\4",data
@@ -139,4 +143,6 @@ if __name__=="__main__":
         assert (0x25,b"\0\0@I:JAZZ") in mem.requests
         assert "LIVE DIRECTORY FETCHING" in s and "STATION 1" in s
         assert (0x22,b"\0\0\0\1") in mem.requests
-        print(f"PASS NMOS slot {slot}: real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop")
+        mem,s=run(binary,slot,"9G4F9Q",{})
+        assert (0x22,b"\0\0\0\x09") in mem.requests and (0x22,b"\0\0\0\x0d") in mem.requests
+        print(f"PASS NMOS slot {slot}: nine visible entries, page boundary selections, title; real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop")
