@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import time
+import threading
 import zlib
 
 HEADER = struct.Struct("!4sBBHIII")
@@ -44,16 +45,35 @@ def read_pcm(pipe):
     return bytes(data)
 
 def command(args):
-    base = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning"]
+    metadata=getattr(args,"metadata",None)
+    base = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "verbose" if metadata else "warning", "-nostats"]
     if args.tone:
         base += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                  "-af", "volume=0.2"]
     else:
         if getattr(args,"live",False):base += ["-protocol_whitelist","http,https,tcp,tls,crypto"]
+        if metadata:base += ["-icy","1"]
         base += ["-rw_timeout", "5000000", "-i", args.url,
                  "-af", f"volume={args.gain:.6f}"]
     return base + ["-vn", "-sn", "-dn", "-ac", "2", "-ar", "44100",
                    "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
+
+def icy_title(line):
+    # FFmpeg 6.x/7.x HTTP verbose log; consume only actual StreamTitle updates.
+    text=line.decode("utf-8","replace") if isinstance(line,bytes) else line
+    marker="Metadata update for StreamTitle: "
+    if marker not in text:return None
+    raw=text.split(marker,1)[1].strip()
+    return "".join(c if c.isprintable() else " " for c in raw)[:180]
+
+def drain_metadata(pipe,callback):
+    try:
+        while True:
+            line=pipe.readline(8192)
+            if not line:break
+            title=icy_title(line)
+            if title is not None:callback(title)
+    except (OSError,ValueError):pass
 
 def serve_client(conn, peer, args, on_open=None):
     conn.settimeout(5)
@@ -62,8 +82,13 @@ def serve_client(conn, peer, args, on_open=None):
     if recv_exact(conn, HEADER.size) != packet(OPEN, 1, flags=0):
         raise ValueError("invalid RADIO_OPEN")
     if getattr(args,'live',False):args.url=args.resolve()
+    callback=getattr(args,"metadata",None)
     proc = subprocess.Popen(command(args), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE if callback else None,
                             stdin=subprocess.DEVNULL, bufsize=0)
+    reader=None
+    if callback:
+        reader=threading.Thread(target=drain_metadata,args=(proc.stderr,callback),daemon=True);reader.start()
     count = 0
     try:
         # Decode the first block before advertising success.
@@ -86,6 +111,9 @@ def serve_client(conn, peer, args, on_open=None):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        if reader:
+            reader.join(timeout=2)
+            proc.stderr.close()
         print(f"AXR CLOSE {peer} blocks={count}", flush=True)
 
 def main():
