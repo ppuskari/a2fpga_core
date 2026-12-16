@@ -35,6 +35,8 @@ class Profiles:
             if len(ids)>=128:raise ValueError("favorites full")
             ids.append(sid)
         elif not enabled and sid in ids:ids.remove(sid)
+        self._write(data)
+    def _write(self,data):
         self.path.parent.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(prefix="profiles.",dir=self.path.parent)
         try:
@@ -43,3 +45,30 @@ class Profiles:
             os.replace(tmp,self.path)
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
+
+    def settings(self,key):
+        with _LOCK:
+            return dict(self.load()["gateways"].get(key,{}).get("settings",{}))
+    def save_settings(self,key,**settings):
+        allowed={"view","query","destination","filter","sort","reverse"}
+        with _LOCK:
+            data=self.load()
+            p=data["gateways"].setdefault(key,{"favorites":[],"history":[]})
+            p.setdefault("settings",{}).update({k:v for k,v in settings.items() if k in allowed})
+            self._write(data)
+    def locator(self,key,sid):
+        with _LOCK:
+            return self.load()["gateways"].get(key,{}).get("locators",{}).get(str(sid))
+    def remember(self,key,row,view,query):
+        sid=int(row["id"])
+        if not 1<=sid<=0xffffffff or view not in ("catalog","radio-browser","internet-radio"):return
+        with _LOCK:
+            data=self.load()
+            p=data["gateways"].setdefault(key,{"favorites":[],"history":[]})
+            # Persist only entries actually in a client-owned list.
+            if sid not in p["favorites"] and sid not in p["history"]:return
+            loc=p.setdefault("locators",{})
+            loc[str(sid)]={"id":sid,"name":str(row["name"])[:128],"genre":str(row.get("genre",""))[:80],"bitrate":int(row.get("bitrate",0)),"view":view,"query":str(query)[:61]}
+            keep={str(i) for i in p["favorites"]+p["history"]}
+            p["locators"]={k:v for k,v in loc.items() if k in keep}
+            self._write(data)
