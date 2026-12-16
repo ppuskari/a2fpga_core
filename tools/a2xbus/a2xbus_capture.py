@@ -108,19 +108,30 @@ def serve_ingest(listener,state,allowed,limit=4):
         try:threading.Thread(target=run,args=(conn,peer),daemon=True).start()
         except RuntimeError:conn.close();slots.release()
 
-def serve_sink(conn,peer,source):
+def serve_sink(conn,peer,source,timing=False):
     conn.settimeout(5)
     conn.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     conn.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,16384)
     if pcm.recv_exact(conn,pcm.HEADER.size)!=pcm.packet(pcm.OPEN,1,flags=0):raise ValueError("invalid capture sink OPEN")
+    meter=pcm.DeliveryTiming(peer,"capture") if timing else None
+    t=time.monotonic_ns() if meter else 0
     data=source.take(prefill=PREFILL)
+    read_ns=time.monotonic_ns()-t if meter else 0
     conn.sendall(pcm.packet(pcm.OPEN,1,FORMAT))
     seq=2
     print(f"AXCAP PLAY {peer} ID={source.sid:08X}",flush=True)
-    while True:
-        conn.sendall(pcm.packet(pcm.PCM,seq,data))
-        seq=(seq+1)&0xffffffff
-        data=source.take()
+    try:
+        while True:
+            t=time.monotonic_ns() if meter else 0
+            conn.sendall(pcm.packet(pcm.PCM,seq,data))
+            if meter:
+                end=time.monotonic_ns();meter.record(seq,read_ns,end-t,end)
+            seq=(seq+1)&0xffffffff
+            t=time.monotonic_ns() if meter else 0
+            data=source.take()
+            read_ns=time.monotonic_ns()-t if meter else 0
+    finally:
+        if meter:meter.report()
 
 def devices():
     import sounddevice as sd
