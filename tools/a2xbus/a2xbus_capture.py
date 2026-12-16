@@ -276,6 +276,7 @@ def paced_blocks(device,stop,notify=None,gain=None,producer=None,rate_ppm=None):
     worker=threading.Thread(target=capture,daemon=True);worker.start()
     deadline=time.monotonic();report_at=deadline+1
     primed=False;silence=0;sent=0;late=0;peak_l=peak_r=0
+    first_real=False;launch=deadline
     try:
         while not stop.is_set():
             delay=deadline-time.monotonic()
@@ -292,6 +293,9 @@ def paced_blocks(device,stop,notify=None,gain=None,producer=None,rate_ppm=None):
                 else:b=SILENCE;real=False;primed=False
                 depth=len(q);drop=dropped
             if not real:silence+=1
+            elif not first_real:
+                first_real=True
+                if notify:notify(f'First captured PCM in {(now-launch)*1000:.0f}ms')
             b=apply_gain(b,gain() if gain else 1.0)
             if notify:
                 samples=struct.unpack("<512h",b)
