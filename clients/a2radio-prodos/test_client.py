@@ -133,9 +133,9 @@ if __name__=="__main__":
         assert (0x25,b"\0\x03") in mem.requests and (0x25,b"\0\x06") in mem.requests and (0x25,b"\0\x09") in mem.requests
         data=files["A2RADIO.PREF"]
         assert len(data)==134 and data[:4]==b"AR3\1" and data[36:38]==b"\1\1",data
-        assert data[38:42]==b"\0\0\0\1" and data[86:90]==b"\0\0\0\4",data
+        assert data[38:42]==b"\0\0\0\1" and data[86:90]==b"\0\0\0\x0a",data
         mem,s=run(binary,slot,"VD1VHQ",files)
-        assert (0x2b,b"\0\0\0\1") in mem.requests and (0x2b,b"\0\0\0\4") in mem.requests
+        assert (0x2b,b"\0\0\0\1") in mem.requests and (0x2b,b"\0\0\0\x0a") in mem.requests
         assert files["A2RADIO.PREF"][36:38]==b"\0\1"
         mem,s=run(binary,slot,"BUESJAZZ\rU1CQ",{})
         assert (0x25,b"\0\0@B:") in mem.requests
