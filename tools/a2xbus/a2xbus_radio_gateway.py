@@ -77,7 +77,7 @@ def load_catalog(path):
     return out
 
 class State:
-    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=(), providers=None, metadata=False):
+    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=(), providers=None, metadata=False, timing=False):
         if default not in catalog:
             raise ValueError("default ID not present in catalog")
         self.catalog, self.default, self.gain = catalog, default, gain
@@ -88,7 +88,7 @@ class State:
         self.routes=set(routes) # explicit (controller IP, sink IP)
         self.pending={}
         self.sources={}  # transient capture sessions indexed by authorized sink
-        self.metadata=metadata;self.titles={}
+        self.metadata=metadata;self.titles={};self.timing=timing
 
         self.changed = threading.Condition(self.lock)
         self.live=LiveDirectory(providers or {},catalog)
@@ -226,11 +226,11 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                     state.titles.pop(peer,None)
                     reserved=True
                 if source:
-                    capture.serve_sink(conn,peer,source)
+                    capture.serve_sink(conn,peer,source,timing=state.timing)
                     return
                 station=state.station(sid)
                 if station is None:raise ValueError('station unavailable')
-                args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False))
+                args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False),timing=state.timing)
                 if args.live:args.resolve=lambda:resolve_stream(station)
                 if state.metadata:args.metadata=lambda title:state.update_title(peer,sid,title)
                 print(f"AXR SELECT {peer} ID={sid} {station['name']}",flush=True)
@@ -264,6 +264,7 @@ def main():
     p.add_argument("--state", help=argparse.SUPPRESS) # deprecated, intentionally ignored
     p.add_argument("--capture",action="store_true",help="enable authorized live PCM upload listener")
     p.add_argument("--capture-port",type=int,default=capture.CAPTURE_PORT)
+    p.add_argument("--timing",action="store_true",help="A5R1 PCM delivery timing diagnostics")
     p.add_argument("--metadata",action="store_true",help="capture ICY StreamTitle from decoder verbose output")
     p.add_argument("--max-streams", type=int, default=2, choices=range(1,9))
     p.add_argument("--gain", type=float, default=0.8)
@@ -287,7 +288,7 @@ def main():
     providers={}
     if 'radio-browser' in a.live_directory:providers['B']=RadioBrowserProvider()
     if 'internet-radio' in a.live_directory:providers['I']=InternetRadioProvider()
-    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes, providers, a.metadata)
+    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes, providers, a.metadata, a.timing)
     with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.discovery_bind or a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
         discovery.allowed, discovery.state = allowed, state
@@ -299,7 +300,7 @@ def main():
             worker.start()
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
-            print(f"AXR A5 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            print(f"AXR A5R1 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             capture_listener=None
             try:
                 if a.capture:
