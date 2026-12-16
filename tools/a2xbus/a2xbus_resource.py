@@ -76,6 +76,11 @@ class ResourceClient:
             ids=self.profiles.get(self.profile_key,view)
             rows=[]
             for i in range(0,len(ids),8):rows.extend(self.lookup(ids[i:i+8]))
+            for i,s in enumerate(rows):
+                loc=self.profiles.locator(self.profile_key,s['id'])
+                if loc:
+                    if s['name']=='[Station unavailable]':rows[i]={**s,**loc,'unavailable':True}
+                    else:s.update(view=loc['view'],query=loc['query'])
             rows=[s for s in rows if query.casefold() in (s["name"]+" "+s["genre"]).casefold()]
             return dict(offset=offset,total=len(rows),stations=rows[offset:offset+8])
         data=self.rpc(SEARCH,struct.pack("!H",offset)+q)
@@ -84,6 +89,47 @@ class ResourceClient:
             page["state"]="pending" if page["total"]==65535 else "failed"
             page["total"]=0
         return page
+    def search_all(self,query="",view="catalog",limit=500,cancel=None,progress=None,timeout=300):
+        if not 1<=limit<=500:raise ValueError("desktop search limit must be 1..500")
+        deadline=time.monotonic()+timeout
+        def check():
+            if cancel is not None and cancel.is_set():raise InterruptedError("Search cancelled")
+            if time.monotonic()>deadline:raise TimeoutError("Directory search timed out")
+        while True:
+            check()
+            p=self.search(query,0,view)
+            if p.get("state")=="failed":raise ValueError("Directory failed; see gateway AXDIR log")
+            if p.get("state")!="pending":break
+            if progress:progress("Fetching live directory…")
+            if cancel is not None:cancel.wait(1)
+            else:time.sleep(1)
+        total=p["total"];rows=list(p["stations"]);seen={r["id"] for r in rows}
+        offset=len(rows)
+        while offset<min(total,limit):
+            check()
+            p=self.search(query,offset,view)
+            if p.get("state") or p["total"]!=total or not p["stations"]:raise ValueError("Directory snapshot changed; search again")
+            for row in p["stations"]:
+                if row["id"] in seen:raise ValueError("Duplicate station in directory snapshot; search again")
+                seen.add(row["id"]);rows.append(row)
+            offset+=len(p["stations"])
+            if progress:progress(f"Loaded {min(offset,limit)} of {min(total,limit)} stations")
+        if view in ("catalog","radio-browser","internet-radio"):
+            for row in rows:row.update(view=view,query=query)
+        return dict(total=total,stations=rows[:limit])
+    def restore(self,sid,cancel=None):
+        rows=self.lookup([sid])
+        if rows[0]["name"]!="[Station unavailable]":return sid
+        loc=self.profiles.locator(self.profile_key,sid)
+        if not loc:raise ValueError("Station unavailable; search its directory again")
+        # No URL injection or new server-side state. Re-query the original
+        # directory, then try the saved station name if its rank changed.
+        queries=[loc["query"]]
+        if loc["name"] not in queries:queries.append(loc["name"][:61])
+        for query in queries:
+            rows=self.search_all(query,loc["view"],cancel=cancel)["stations"]
+            if any(r["id"]==sid for r in rows):return sid
+        raise ValueError("Saved station not found in its live directory")
     @staticmethod
     def parse_page(data,offset):
         start,total,count=SEARCH_HEADER.unpack_from(data)
@@ -104,10 +150,12 @@ class ResourceClient:
         rows=self.parse_page(self.rpc(LOOKUP,struct.pack("!"+"I"*len(ids),*ids)),0)["stations"]
         if [s["id"] for s in rows]!=list(ids):raise ValueError("lookup ID mismatch")
         return rows
-    def favorite(self,sid,enabled=True):
+    def favorite(self,sid,enabled=True,row=None):
         self.profiles.change(self.profile_key,sid,"favorites",enabled)
-    def note_play(self,sid):
+        if enabled and row:self.profiles.remember(self.profile_key,row,row.get("view","catalog"),row.get("query",""))
+    def note_play(self,sid,row=None):
         self.profiles.change(self.profile_key,sid,"history")
+        if row:self.profiles.remember(self.profile_key,row,row.get("view","catalog"),row.get("query",""))
     def route(self,sink,sid=0,stop=False):
         if stop:sid=0
         return struct.unpack("!I",self.rpc(ROUTE_SET,socket.inet_aton(sink)+struct.pack("!BI",2 if stop else 1,sid)))[0]
