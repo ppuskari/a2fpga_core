@@ -1,7 +1,7 @@
-name: M10 A2RADIO A5R4
+name: M10 A2AUDIO A6
 on:
   push:
-    branches: ['petar/m10-a2radio-a5r4']
+    branches: ['petar/m10-a2audio-a6']
   workflow_dispatch:
 jobs:
   build:
@@ -13,7 +13,7 @@ jobs:
       - run: |
           cd tools/a2xbus
           python3 -m unittest -v test_radio_control
-          python3 -m unittest -v test_resource test_resource_a2 test_live_directory test_a5 test_capture test_a5r1 test_a5r2 test_a5r3 test_a5r4
+          python3 -m unittest -v test_resource test_resource_a2 test_live_directory test_a5 test_capture test_a5r1 test_a5r2 test_a5r3 test_a5r4 test_a6_publish
           python3 -m py_compile *.py
           python3 test_mcu_a5r1.py
       - run: |
@@ -26,14 +26,14 @@ jobs:
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
-          cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
-          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2RADIO-A5R4-desktop.zip *.py *.json
+          cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_publish.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
+          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A6-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2RADIO-A5R4
+          name: M10-A2AUDIO-A6
           path: |
             build/a2radio/A2RADIO.SYSTEM
             build/a2radio/A2RADIO.map
             build/a2radio/M10-A2RADIO-A5R4.po
-            build/a2radio/M10-A2RADIO-A5R4-desktop.zip
+            build/a2radio/M10-A2AUDIO-A6-desktop.zip
           if-no-files-found: error
