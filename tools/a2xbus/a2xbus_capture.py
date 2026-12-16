@@ -261,9 +261,11 @@ def paced_blocks(device,stop,notify=None,gain=None,producer=None):
     primed=False;silence=0;sent=0;late=0;peak_l=peak_r=0
     try:
         while not stop.is_set():
-            if stop.wait(max(0,deadline-time.monotonic())):break
+            delay=deadline-time.monotonic()
+            if delay>0:time.sleep(delay)  # Python 3.11+ Windows high-resolution timer
+            if stop.is_set():break
             now=time.monotonic()
-            if now-deadline>2*PERIOD:
+            if now-deadline>8*PERIOD:
                 late+=1;deadline=now
             with lock:
                 if errors:raise errors[0]
