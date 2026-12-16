@@ -1,4 +1,4 @@
-; A2RADIO A4, NMOS 6502, ProDOS SYS at $2000.
+; A2RADIO A5, NMOS 6502, ProDOS SYS at $2000.
 ; Uses existing ROMless mailbox. No Apple-side network stack or audio decode.
 .setcpu "6502"
 .macpack longbranch
@@ -112,6 +112,13 @@ resetpage:
     sta offset
     sta offset+1
 browse:
+    lda offset
+    sta screen_base
+    lda offset+1
+    sta screen_base+1
+    lda #0
+    sta page_count
+fetch_batch:
     lda #0
     sta count
     lda view
@@ -161,10 +168,10 @@ copyquery:
     cmp #$fe
     bne parse_page
     PRINT dirfailed
-    jmp menu
+    jmp abandon_screen
 dirpending:
     PRINT dirwaiting
-    jmp menu
+    jmp abandon_screen
 parse_page:
     lda reply_len
     cmp #5
@@ -188,12 +195,30 @@ parse_page:
     sta total+1
     lda reply+3
     sta total
+    lda page_count
+    bne :+
     PRINT listmsg
-    ldy #0
+:   ldy #0
 render:
     cpy count
-    jeq menu
-    tya
+    jeq batch_done
+    sty row_index
+    ldx starts,y
+    lda page_count
+    asl
+    asl
+    tay
+    lda #4
+    sta chars
+:   lda reply,x
+    sta page_ids,y
+    inx
+    iny
+    dec chars
+    bne :-
+    ldy row_index
+    lda page_count
+    inc page_count
     clc
     adc #'1'
     jsr out
@@ -223,10 +248,43 @@ render:
     jsr nl
     iny
     jmp render
+batch_done:
+    lda page_count
+    cmp #9
+    bcs finish_screen
+    lda count
+    cmp #3
+    bne finish_screen
+    clc
+    lda offset
+    adc #3
+    tax
+    lda offset+1
+    adc #0
+    bcs finish_screen
+    cmp total+1
+    bcc more_batch
+    bne finish_screen
+    cpx total
+    bcs finish_screen
+more_batch:
+    sta offset+1
+    stx offset
+    jmp fetch_batch
+finish_screen:
+    lda page_count
+    sta count
+    jmp restore_base
 failed:
+    PRINT err
+abandon_screen:
     lda #0
     sta count
-    PRINT err
+restore_base:
+    lda screen_base
+    sta offset
+    lda screen_base+1
+    sta offset+1
 menu:
     PRINT menumsg
 choose:
@@ -293,16 +351,17 @@ choose:
     jmp info
 :   cmp #'1'
     jcc choose
-    cmp #'4'
+    cmp #'9'+1
     jcs choose
     sec
     sbc #'1'
     cmp count
     jcs choose
-    tay
-    ldx starts,y
+    asl
+    asl
+    tax
     ldy #0
-:   lda reply,x
+:   lda page_ids,x
     sta req,y
     inx
     iny
@@ -368,10 +427,11 @@ favorite:
     sbc #'1'
     cmp count
     jcs menu
-    tay
-    ldx starts,y
+    asl
+    asl
+    tax
     ldy #0
-:   lda reply,x
+:   lda page_ids,x
     sta req,y
     inx
     iny
@@ -709,7 +769,7 @@ previous:
     jeq choose
     sec
     lda offset
-    sbc #3
+    sbc #9
     sta offset
     lda offset+1
     sbc #0
@@ -717,11 +777,11 @@ previous:
     jmp browse
 nextpage:
     lda count
-    cmp #3
+    cmp #9
     jne choose
     clc
     lda offset
-    adc #3
+    adc #9
     tax
     lda offset+1
     adc #0
@@ -977,16 +1037,16 @@ qp: .byte 4,0
     .word 0
     .byte 0
     .word 0
-slotmsg: .byte 13,"A2RADIO A4 - MAILBOX SLOT (1-7)? ",0
+slotmsg: .byte 13,"A2RADIO A5 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A4 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A5 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
-menumsg: .byte "1-3 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"B RADIO BROWSER E INTERNET-RADIO U REFRESH",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
+menumsg: .byte "1-9 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"B RADIO BROWSER E INTERNET-RADIO U REFRESH",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
 dirwaiting: .byte "LIVE DIRECTORY FETCHING. U REFRESH.",13,0
 dirfailed: .byte "LIVE DIRECTORY FAILED. TRY AGAIN AFTER CACHE EXPIRES.",13,0
 nodirectory: .byte "LIVE DIRECTORY NOT ENABLED.",13,0
-favprompt: .byte "FAVORITE STATION (1-3, ESC CANCEL)? ",0
+favprompt: .byte "FAVORITE STATION (1-9, ESC CANCEL)? ",0
 saved: .byte "LOCAL FAVORITES UPDATED.",13,0
 fullmsg: .byte "12 FAVORITES MAXIMUM.",13,0
 prefsbad: .byte "PROFILE UNAVAILABLE OR DIFFERENT GATEWAY; RAM ONLY.",13,0
@@ -1005,6 +1065,10 @@ view: .byte $25
 features: .byte 0
 favval: .byte 0
 count: .byte 0
+page_count: .byte 0
+row_index: .byte 0
+screen_base: .word 0
+page_ids: .res 36,0
 offset: .word 0
 total: .word 0
 querylen: .byte 0
