@@ -42,7 +42,7 @@ static uint16_t low, prev_udr;
  * Measure completed-frame availability, not literal on-wire packet arrival. */
 static uint32_t task_at, rx_at, write_at, frame_begin;
 static uint32_t task_max, rx_max, frame_max, write_max, spi_max, recv_max;
-static uint32_t cumulative_udr, last_diag_poll, last_diag_done;
+static uint32_t cumulative_udr, last_diag_poll, last_diag_done, diag_report_at;
 static bool task_seen, rx_seen, write_seen, frame_wait;
 static uint32_t us(void){return (uint32_t)bflb_mtimer_get_time_us();}
 static void max32(uint32_t *v,uint32_t n){if(n>*v)*v=n;}
@@ -52,7 +52,7 @@ static void window_reset(void){
 static void diag_reset(void){
     task_at=rx_at=write_at=frame_begin=0u;
     task_seen=rx_seen=write_seen=frame_wait=false;
-    cumulative_udr=0u;
+    cumulative_udr=0u;diag_report_at=us();
     window_reset();
     axctl_diag_t d;axctl_diag_read(&d);last_diag_poll=d.polls;last_diag_done=d.done;
 }
@@ -241,16 +241,17 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
                 if(count!=prev_udr) {
                     /* Do not let an empty FIFO click indefinitely. Rebuffer
                      * from this validated pending frame, then restart. */
-                    uint32_t event=us();
                     uint16_t delta=(uint16_t)(count-prev_udr);
                     cumulative_udr+=delta;
                     rebuffer++;
                     /* Preserve observations before reset; log after muting. */
                     axctl_diag_t d;axctl_diag_read(&d);
+                    uint32_t event=us();
                     uint32_t rxage=rx_seen?event-rx_at:0u;
                     uint32_t wrage=write_seen?event-write_at:0u;
                     uint32_t ctlage=d.polls?event-d.begin_us:0xffffffffu;
                     uint32_t endage=(d.done||d.fail||d.cancelled)?event-d.end_us:0xffffffffu;
+                    uint32_t stepage=d.polls?event-d.step_at_us:0xffffffffu;
                     max32(&write_max,wrage);
                     ctrl(PCM_ENABLE,0);ctrl(PCM_CTRL,0xA5u);
                     enabled=false;
@@ -259,10 +260,10 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
                         (unsigned)count,(unsigned)delta,(unsigned long)cumulative_udr);
                     osd_log("AXRB RXAGE=%lu WRAGE=%lu POLLAGE=%lu us",
                         (unsigned long)rxage,(unsigned long)wrage,(unsigned long)ctlage);
-                    osd_log("AXRB PEND=%lu BUSY=%u EN=%u STEP=%lu us",
+                    osd_log("AXRB PEND=%lu BUSY=%u EN=%u STEP=%lu SAGE=%lu",
                         (unsigned long)endage,(unsigned)d.busy,(unsigned)d.enabled,
-                        (unsigned long)d.last_step_us);
-                    diag_timing("RB");window_reset();
+                        (unsigned long)d.last_step_us,(unsigned long)stepage);
+                    diag_timing("RB");window_reset();diag_report_at=us();
                     return;
                 }
             }
@@ -287,8 +288,12 @@ void axradio_poll(bool mod_busy,uint8_t *scratch) {
                         (unsigned long)blocks,(unsigned)low,(unsigned)udr(),
                         (unsigned long)rebuffer,lwip_alloc_failure_count()-alloc_base);
                 low=PCM_FRAMES;last_report=ms();
-                osd_log("AXR UDRSUM=%lu",(unsigned long)cumulative_udr);
-                diag_timing("10S");window_reset();
+                /* Keep the original 10s report; heavier telemetry only at
+                 * 30s or recovery to reduce observer-induced contention. */
+                if((uint32_t)(us()-diag_report_at)>=30000000u){
+                    osd_log("AXR UDRSUM=%lu",(unsigned long)cumulative_udr);
+                    diag_timing("30S");window_reset();diag_report_at=us();
+                }
             }
             next(DATA_HEADER);
             /* One block per tick. At 44.1 kHz it represents 5.8 ms. */
