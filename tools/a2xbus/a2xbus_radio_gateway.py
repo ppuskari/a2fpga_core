@@ -27,6 +27,7 @@ DESCRIBE, SEARCH_SMALL = 0x24, 0x25
 FAVORITES_SMALL, HISTORY_SMALL, FAVORITE_SET = 0x26, 0x27, 0x28
 FAVORITES, HISTORY = 0x29, 0x2a
 LOOKUP, ROUTE_SET, ROUTE_POLL = 0x2b, 0x31, 0x32
+NOW_PLAYING=0x33
 FEATURES = 0x27 # catalog/select/status + stateless lookup
 ROUTE_FEATURE = 0x40
 LIVE_FEATURE = 0x80
@@ -75,7 +76,7 @@ def load_catalog(path):
     return out
 
 class State:
-    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=(), providers=None):
+    def __init__(self, catalog, default, gain, name, pcm_port=48722, control_port=48723, routes=(), providers=None, metadata=False):
         if default not in catalog:
             raise ValueError("default ID not present in catalog")
         self.catalog, self.default, self.gain = catalog, default, gain
@@ -85,13 +86,25 @@ class State:
         self.selected, self.active = {}, {}
         self.routes=set(routes) # explicit (controller IP, sink IP)
         self.pending={}
+        self.metadata=metadata;self.titles={}
+
         self.changed = threading.Condition(self.lock)
         self.live=LiveDirectory(providers or {},catalog)
 
     def station(self,sid):
         return self.catalog.get(sid) or self.live.get(sid)
 
+    def update_title(self,peer,sid,title):
+        with self.lock:
+            if self.active.get(peer)==sid:self.titles[peer]=title
     def control(self, peer, op, data):
+        if op==NOW_PLAYING and len(data) in (0,4):
+            target=socket.inet_ntoa(data) if data else peer
+            if target!=peer and (peer,target) not in self.routes:raise ValueError("route not authorized")
+            with self.lock:
+                sid=self.active.get(target,0)
+                title=self.titles.get(target,"") if sid else ""
+            return struct.pack("!IB",sid,int(self.metadata))+title.encode("utf-8")[:180].decode("utf-8","ignore").encode("utf-8")
         if op == CAPS and not data:
             # protocol major/minor, page size, capability bits, printable gateway name
             return bytes((1, 1, PAGE, 7)) + display(self.name, 32)
@@ -197,11 +210,13 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                         state.changed.wait(remaining)
                     sid=state.selected.get(peer,state.default)
                     state.active[peer]=sid
+                    state.titles.pop(peer,None)
                     reserved=True
                 station=state.station(sid)
                 if station is None:raise ValueError('station unavailable')
                 args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False))
                 if args.live:args.resolve=lambda:resolve_stream(station)
+                if state.metadata:args.metadata=lambda title:state.update_title(peer,sid,title)
                 print(f"AXR SELECT {peer} ID={sid} {station['name']}",flush=True)
                 pcm.serve_client(conn,peer,args)
         except (OSError,EOFError,ValueError) as exc:
@@ -210,6 +225,7 @@ def serve_pcm(listener, state, allowed, max_streams=2):
             if reserved:
                 with state.changed:
                     state.active.pop(peer,None)
+                    state.titles.pop(peer,None)
                     state.changed.notify_all()
             slots.release()
     while True:
@@ -230,6 +246,7 @@ def main():
     p.add_argument("--live-directory",action="append",choices=("radio-browser","internet-radio"),default=[])
     p.add_argument("--isolated-egress",action="store_true",help="confirm decoder/directory traffic cannot reach private/internal networks")
     p.add_argument("--state", help=argparse.SUPPRESS) # deprecated, intentionally ignored
+    p.add_argument("--metadata",action="store_true",help="capture ICY StreamTitle from decoder verbose output")
     p.add_argument("--max-streams", type=int, default=2, choices=range(1,9))
     p.add_argument("--gain", type=float, default=0.8)
     p.add_argument("--name", default="A2XBUS-01")
@@ -251,7 +268,7 @@ def main():
     providers={}
     if 'radio-browser' in a.live_directory:providers['B']=RadioBrowserProvider()
     if 'internet-radio' in a.live_directory:providers['I']=InternetRadioProvider()
-    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes, providers)
+    state = State(load_catalog(a.catalog), a.default, a.gain, a.name, a.port, a.control_port, routes, providers, a.metadata)
     with ControlServer((a.bind, a.control_port), ControlHandler) as control, DiscoveryServer((a.discovery_bind or a.bind, a.control_port), DiscoveryHandler) as discovery:
         control.allowed, control.state = allowed, state
         discovery.allowed, discovery.state = allowed, state
@@ -263,7 +280,7 @@ def main():
             worker.start()
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
-            print(f"AXR A1.1 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            print(f"AXR A5 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             try:
                 serve_pcm(listener, state, allowed, a.max_streams)
             finally:
