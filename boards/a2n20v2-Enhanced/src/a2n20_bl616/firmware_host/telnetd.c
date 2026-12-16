@@ -367,7 +367,7 @@ static void session(int fd)
                 "SPI lab: 8=10MHz 9=20MHz; 7=toggle FTP load isolation\r\n"
                 "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
                 "A2XBus radio: r=start R=stop (stop MOD first)\r\n"
-                "A5R1 diagnostic: z=route polling OFF Z=ON (PCM unchanged)\r\n"
+                "A5R2 diagnostic: z=OFF Z=ON u=UDP U=TCP (PCM unchanged)\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
 
@@ -444,12 +444,19 @@ static void session(int fd)
                 tn_puts(fd,"\r\n-- MOD STOP REQUESTED --\r\n");
                 continue;
             }
+            if (esc_st == 0 && !menu_mode && (ch=='u' || ch=='U')) {
+                bool ok=axctl_route_transport(ch=='u'?2u:1u);
+                tn_puts(fd,!ok?"\r\n-- A5R2 REMOTE ROUTE NOT COMPILED --\r\n":
+                    ch=='u'?"\r\n-- A5R2 ROUTE UDP; PCM UNCHANGED --\r\n":
+                            "\r\n-- A5R2 ROUTE TCP; PCM UNCHANGED --\r\n");
+                continue;
+            }
             if (esc_st == 0 && !menu_mode && (ch=='z' || ch=='Z')) {
                 bool on=ch=='Z';
                 bool ok=axctl_route_enable(on);
-                tn_puts(fd,!ok?"\r\n-- A5R1 REMOTE ROUTE NOT COMPILED --\r\n":
-                    on?"\r\n-- A5R1 ROUTE POLL ON; PCM UNCHANGED --\r\n":
-                       "\r\n-- A5R1 ROUTE POLL OFF; PCM UNCHANGED --\r\n");
+                tn_puts(fd,!ok?"\r\n-- A5R2 REMOTE ROUTE NOT COMPILED --\r\n":
+                    on?"\r\n-- A5R2 ROUTE POLL ON; PCM UNCHANGED --\r\n":
+                       "\r\n-- A5R2 ROUTE POLL OFF; PCM UNCHANGED --\r\n");
                 continue;
             }
             if (esc_st == 0 && !menu_mode && (ch=='r' || ch=='R')) {
