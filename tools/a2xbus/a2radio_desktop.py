@@ -52,6 +52,7 @@ class App:
         ttk.Label(root,textvariable=self.audio,wraplength=1000,padding=(8,4)).pack(fill="x")
         ttk.Label(root,textvariable=self.track,wraplength=1000,padding=(8,0,8,8)).pack(fill="x")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(50,self.drain)
+        root.after(3000,self.poll_track)
         if host:self.connect()
     def job(self,fn,done):
         if self.busy:return False
@@ -77,7 +78,7 @@ class App:
                     except Exception as exc:self.status.set(str(exc))
                 elif e[0]=="audio":self.audio.set(e[1])
                 elif e[0]=="ended":
-                    self.player=None;self.playing_id=None;self.active_destination=None
+                    self.player=None;self.playing_id=None;self.active_destination=None;self.track.set("")
                     if self.next_id is not None:
                         sid=self.next_id;self.next_id=None;self.start_local(sid)
                 elif e[0]=="track":self.track.set(e[1])
@@ -206,6 +207,18 @@ class App:
             except Exception as exc:self.events.put(("audio",f"Playback: {exc}"))
             finally:self.events.put(("ended",))
         self.player=threading.Thread(target=run,daemon=True);self.player.start()
+    def poll_track(self):
+        if self.closing:return
+        c=self.client;dest=self.active_destination;sid=self.playing_id
+        if c and dest and sid and not self.busy:
+            def fetch():
+                try:return c.now_playing(None if dest=="local" else dest)
+                except (OSError,ValueError,EOFError):return None
+            def done(data):
+                if self.client is c and self.active_destination==dest and self.playing_id==sid:
+                    self.track.set("Now playing: "+data["title"] if data and data["id"]==sid and data["title"] else "")
+            self.job(fetch,done)
+        self.root.after(3000,self.poll_track)
     def stop(self):
         destination=self.active_destination or self.destination.get().strip();self.next_id=None
         if destination!="local" and self.client:
