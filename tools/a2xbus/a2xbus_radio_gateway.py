@@ -192,12 +192,26 @@ class ControlHandler(socketserver.BaseRequestHandler):
 class DiscoveryHandler(socketserver.BaseRequestHandler):
     def handle(self):
         data, sock = self.request
-        if self.client_address[0] not in self.server.allowed or len(data) != pcm.HEADER.size:
+        peer=self.client_address[0]
+        if peer not in self.server.allowed or len(data) not in (pcm.HEADER.size,pcm.HEADER.size+4):
             return
-        magic, ver, op, flags, seq, n, crc = pcm.HEADER.unpack(data)
-        if (magic, ver, op, flags, n, crc) != (b'AXB1', 1, DESCRIBE, 0, 0, 0):
+        magic,ver,op,flags,seq,n,crc=pcm.HEADER.unpack_from(data)
+        body=data[pcm.HEADER.size:]
+        if magic!=b'AXB1' or ver!=1 or flags or n!=len(body) or zlib.crc32(body)&0xffffffff!=crc:
             return
-        sock.sendto(pcm.packet(op, seq, self.server.state.control(self.client_address[0], op, b''), RESPONSE), self.client_address)
+        if op==DESCRIBE and n==0:
+            pass
+        elif op==ROUTE_POLL and n==4 and seq and any(s==peer for _,s in self.server.state.routes):
+            pass
+        else:
+            return
+        # Only discovery and authorized sink polling over UDP. Never permit
+        # route submission, arbitrary control or error amplification here.
+        try:
+            response=self.server.state.control(peer,op,body)
+            sock.sendto(pcm.packet(op,seq,response,RESPONSE),self.client_address)
+        except (ValueError,OSError):
+            return
 
 class DiscoveryServer(socketserver.UDPServer):
     allow_reuse_address = True
@@ -300,7 +314,7 @@ def main():
             worker.start()
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
-            print(f"AXR A5R1 PCM={a.port} CONTROL={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            print(f"AXR A5R2 PCM={a.port} CONTROL={a.control_port} UDP_ROUTE={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             capture_listener=None
             try:
                 if a.capture:
