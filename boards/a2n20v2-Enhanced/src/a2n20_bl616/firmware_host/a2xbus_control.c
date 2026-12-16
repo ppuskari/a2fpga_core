@@ -30,6 +30,15 @@ static uint32_t discovered_pcm;
 static uint8_t discovery[60];
 static int fd=-1;
 static bool background;
+static axctl_diag_t diag;
+#define DGET(k) __atomic_load_n(&diag.k,__ATOMIC_RELAXED)
+#define DSET(k,v) __atomic_store_n(&diag.k,(v),__ATOMIC_RELAXED)
+#define DINC(k) DSET(k,DGET(k)+1u)
+static uint32_t us(void){return (uint32_t)bflb_mtimer_get_time_us();}
+static void maxdiag(uint32_t *p,uint32_t value){if(value>__atomic_load_n(p,__ATOMIC_RELAXED))__atomic_store_n(p,value,__ATOMIC_RELAXED);}
+#if A2XBUS_REMOTE_ROUTE
+static uint32_t route_enabled=1u;
+#endif
 #if A2XBUS_REMOTE_ROUTE
 static uint32_t route_ack,route_tick;
 #endif
@@ -40,7 +49,34 @@ static bool again(int e){return e==err_to_errno(ERR_WOULDBLOCK) ||
 static void finish(unsigned s){if(s==FAIL)osd_log("AXCTL FAIL OP=%02X ST=%u ERR=%d",op,state,errno);if(fd>=0){lwip_close(fd);fd=-1;}state=s;}
 uint32_t axctl_discovered_ip(void){return __atomic_load_n(&discovered_ip,__ATOMIC_ACQUIRE);}
 uint16_t axctl_discovered_pcm(void){return (uint16_t)__atomic_load_n(&discovered_pcm,__ATOMIC_ACQUIRE);}
-void axctl_cancel(void){finish(IDLE);background=false;}
+void axctl_cancel(void){
+    if(background){
+        if(state!=DONE && state!=FAIL){DINC(cancelled);DSET(end_us,us());}
+        DSET(busy,0u);
+    }
+    finish(IDLE);background=false;
+}
+bool axctl_route_enable(bool enable){
+#if A2XBUS_REMOTE_ROUTE
+    __atomic_store_n(&route_enabled,enable?1u:0u,__ATOMIC_RELEASE);
+    return true;
+#else
+    (void)enable;return false;
+#endif
+}
+void axctl_diag_read(axctl_diag_t *out){
+#if A2XBUS_REMOTE_ROUTE
+    out->enabled=__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE);
+#else
+    out->enabled=0u;
+#endif
+    out->busy=DGET(busy);out->polls=DGET(polls);out->done=DGET(done);
+    out->fail=DGET(fail);out->cancelled=DGET(cancelled);
+    out->begin_us=DGET(begin_us);out->end_us=DGET(end_us);
+    out->last_rtt_us=DGET(last_rtt_us);out->max_rtt_us=DGET(max_rtt_us);
+    out->last_step_us=DGET(last_step_us);out->max_step_us=DGET(max_step_us);
+    out->step_at_us=DGET(step_at_us);
+}
 static bool nonblock(int type){
     fd=lwip_socket(AF_INET,type,0);
     if(fd<0){finish(FAIL);return false;}
@@ -151,10 +187,19 @@ static void poll_io(void){
 /* Route polling is explicitly compiled in, only against a fixed gateway.
  * Same media-task owner and static RPC buffers. Local commands preempt polls.
  * ACK means a request was forwarded to the audio owner, not audible output. */
-void axctl_poll(void){
+static void axctl_poll_impl(void){
+#if A2XBUS_REMOTE_ROUTE
+    if(background && !__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE)){
+        axctl_cancel();route_tick=ms();
+    }
+#endif
     poll_io();
 #if A2XBUS_REMOTE_ROUTE
     if(background && (state==DONE || state==FAIL)){
+        uint32_t end=us(),elapsed=end-DGET(begin_us);
+        DSET(end_us,end);DSET(last_rtt_us,elapsed);
+        maxdiag(&diag.max_rtt_us,elapsed);
+        if(state==DONE && size==9){DINC(done);}else{DINC(fail);}
         if(state==DONE && size==9){
             uint32_t id=axb_get32(buf);
             uint8_t action=buf[4];
@@ -166,15 +211,27 @@ void axctl_poll(void){
         }
         axctl_cancel();route_tick=ms();
     }
-    if(state==IDLE && netif_default && (uint32_t)(ms()-route_tick)>=2000u){
+    if(__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE) && state==IDLE && netif_default && (uint32_t)(ms()-route_tick)>=2000u){
         struct in_addr a;
         route_tick=ms();
         if(!inet_aton(A2XBUS_RADIO_IP,&a)||!a.s_addr)return;
         uint8_t ack[4]={(uint8_t)(route_ack>>24),(uint8_t)(route_ack>>16),(uint8_t)(route_ack>>8),(uint8_t)route_ack};
-        background=true;
-        if(!submit(0x32,ack,4))background=false;
+        background=true;DSET(begin_us,us());DINC(polls);DSET(busy,1u);
+        if(!submit(0x32,ack,4)){background=false;DSET(busy,0u);DINC(fail);DSET(end_us,us());}
     }
 #endif
+}
+/* Measure actual mailbox-task control service cost separately from RPC RTT.
+ * No extra network calls and no per-poll logging. */
+void axctl_poll(void){
+    bool was_bg=background;
+    uint32_t t=us();
+    axctl_poll_impl();
+    if(was_bg || background){
+        uint32_t end=us(),elapsed=end-t;
+        DSET(last_step_us,elapsed);DSET(step_at_us,end);
+        maxdiag(&diag.max_step_us,elapsed);
+    }
 }
 /* 0 idle/error, 1 busy, 2 successful. Caller copies data before release. */
 unsigned axctl_result(const uint8_t **p,unsigned *n){
