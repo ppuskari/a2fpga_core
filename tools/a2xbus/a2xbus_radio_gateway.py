@@ -319,7 +319,7 @@ def main():
             worker.start()
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
-            print(f"AXR A5R3 PCM={a.port} CONTROL={a.control_port} UDP_ROUTE={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            print(f"AXR A5R4 PCM={a.port} CONTROL={a.control_port} UDP_ROUTE={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             capture_listener=None
             try:
                 if a.capture:
