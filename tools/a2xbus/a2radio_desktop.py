@@ -11,7 +11,7 @@ VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
 class App:
     def __init__(self,root,host,view=None,query=None):
         self.root=root;self.initial_view=view;self.initial_query=query
-        root.title("A2RADIO A5 — A2XBus");root.geometry("1060x680")
+        root.title("A2RADIO A5R3 — A2XBus");root.geometry("1060x680")
         self.host=tk.StringVar(value=host);self.query=tk.StringVar();self.destination=tk.StringVar(value="local")
         self.view=tk.StringVar(value="catalog");self.filter=tk.StringVar()
         self.status=tk.StringVar(value="Discover or enter a gateway address");self.audio=tk.StringVar(value="Stopped")
@@ -22,6 +22,7 @@ class App:
         self.events=queue.Queue();self.stop_event=None;self.player=None;self.playing_id=None;self.next_id=None
         self.active_destination=None;self.closing=False
         self.capture_thread=None;self.capture_stop=None;self.capture_devices={};self.capture_device=tk.StringVar()
+        self.capture_gain=1.0;self.capture_volume=tk.StringVar(value='100%')
         top=ttk.Frame(root,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
         self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
@@ -46,6 +47,10 @@ class App:
         self.capture_list.pack(side="left",fill="x",expand=True,padx=5)
         ttk.Button(capture,text="Scan inputs",command=self.scan_inputs).pack(side="left")
         ttk.Button(capture,text="Stream to destination",command=self.start_capture).pack(side="left",padx=4)
+        levels=ttk.Frame(root,padding=(8,0,8,8));levels.pack(fill='x')
+        ttk.Label(levels,text='Capture destination volume').pack(side='left')
+        slider=ttk.Scale(levels,from_=0,to=100,command=self.set_capture_gain);slider.set(100);slider.pack(side='left',padx=5,fill='x',expand=True)
+        ttk.Label(levels,textvariable=self.capture_volume,width=6).pack(side='left')
         body=ttk.Frame(root);body.pack(fill="both",expand=True,padx=8)
         self.table=ttk.Treeview(body,columns=("name","genre","bitrate","view"),show="headings",selectmode="browse")
         for key,title,w in (("name","Station",400),("genre","Genre",280),("bitrate","kbps",75),("view","Directory",150)):
@@ -226,6 +231,9 @@ class App:
             if rows:self.capture_device.set(next(iter(self.capture_devices)))
             self.status.set(f"{len(rows)} capture inputs; select HDMI, S/PDIF or WASAPI loopback")
         self.job(devices,done)
+    def set_capture_gain(self,value):
+        self.capture_gain=float(value)/100
+        self.capture_volume.set(f'{float(value):.0f}%')
     def start_capture(self):
         if self.capture_thread or self.player or self.active_destination:
             self.status.set("Stop the current playback before starting capture");return
@@ -239,7 +247,7 @@ class App:
         self.save_settings();self.audio.set("Connecting audio capture…")
         def run():
             try:
-                upload(c.host,sink,device,stop,notify=lambda text:self.events.put(("audio",text)))
+                upload(c.host,sink,device,stop,notify=lambda text:self.events.put(("audio",text)),gain=lambda:self.capture_gain)
                 self.events.put(("audio","Capture stopped"))
             except Exception as exc:self.events.put(("audio",f"Capture: {exc}"))
             finally:self.events.put(("capture-ended",))
@@ -247,7 +255,19 @@ class App:
     def poll_track(self):
         if self.closing:return
         c=self.client;dest=self.active_destination;sid=self.playing_id
-        if c and dest and sid and not self.busy:
+        if c and dest and self.capture_thread and not self.busy:
+            capture_thread=self.capture_thread
+            def fetch_capture():
+                try:return c.capture_status(dest)
+                except (OSError,ValueError,EOFError):return None
+            def done_capture(data):
+                if self.capture_thread is not capture_thread:return
+                if data and data['id']:
+                    phase='Streaming to sink' if data['playing'] else ('Sink disconnected / waiting' if data['delivered'] else 'Waiting for sink')
+                    self.track.set(f"{phase} {dest} | Q={data['depth']}/48 HIGH={data['high']} RX={data['received']} TX={data['delivered']} STARTDROP={data['startup_drops']} ACTDROP={data['active_drops']}")
+                else:self.track.set('Capture sink status unavailable')
+            self.job(fetch_capture,done_capture)
+        elif c and dest and sid and not self.busy:
             def fetch():
                 try:return c.now_playing(None if dest=="local" else dest)
                 except (OSError,ValueError,EOFError):return None
