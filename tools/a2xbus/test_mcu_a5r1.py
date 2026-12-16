@@ -60,6 +60,7 @@ HARNESS=r"""
 static uint64_t clock_us;
 static unsigned level,underruns,prefills,resets,rb_logs;
 static bool enabled,saw_42,saw_49,saw_60ms;
+static unsigned route_acks;
 static unsigned radio_seq=2,ctl_seq,ctl_op;
 static unsigned rp,rn,cp,cn;
 static uint8_t rb[AXB_HEADER+AXB_MAX],cb[AXB_HEADER+224];
@@ -70,6 +71,7 @@ unsigned lwip_alloc_failure_count(void){return 0;}
 void osd_log(const char *fmt,...){
     char s[256];va_list ap;va_start(ap,fmt);vsnprintf(s,sizeof s,fmt,ap);va_end(ap);
     if(strstr(s,"AXR PLAY PREFILL="))prefills++;
+    if(strstr(s,"AXROUTE ACK="))route_acks++;
     if(strstr(s,"AXRB N=")){
         rb_logs++;
         if(strstr(s,"FREE=2048 UDR=42 D=42 SUM=42"))saw_42=true;
@@ -85,12 +87,15 @@ int lwip_ioctl(int f,long r,void *p){(void)f;(void)r;(void)p;return 0;}
 /* Map fake descriptors to the destination port at connect. Actual C keeps
  * distinct sockets; test only one at a time during the connect call. */
 static int next_fd=3;
-static unsigned ports[64];
-int lwip_socket(int a,int b,int c){(void)a;(void)b;(void)c;return next_fd++;}
+static unsigned ports[64],udp_opens,udp_closes,udp_sends,udp_reads,udp_seq,udp_fd;
+static unsigned udp_behavior,udp_send_at;
+static bool udp_pending;
+static uint32_t udp_ack;
+int lwip_socket(int a,int b,int c){(void)a;(void)c;int fd=next_fd++;if(b==SOCK_DGRAM){udp_fd=fd;udp_opens++;}return fd;}
 int lwip_connect(int f,const struct sockaddr *sa,socklen_t n){
     (void)n;ports[f]=ntohs(((const struct sockaddr_in *)sa)->sin_port);return 0;
 }
-int lwip_close(int f){(void)f;return 0;}
+int lwip_close(int f){if(f==udp_fd){udp_closes++;udp_pending=false;}return 0;}
 int lwip_send(int f,const void *v,size_t n,int flags){
     (void)flags;const uint8_t *p=v;
     if(ports[f]==48722){
@@ -120,10 +125,29 @@ int lwip_recv(int f,void *out,size_t n,int flags){
     memcpy(out,b+*p,n);*p+=(unsigned)n;clock_us+=50;return (int)n;
 }
 int lwip_sendto(int f,const void *p,size_t n,int x,const struct sockaddr *a,socklen_t l){
-    (void)f;(void)p;(void)n;(void)x;(void)a;(void)l;return -1;
+    (void)x;(void)l;assert(f==udp_fd && n==24);
+    assert(((const struct sockaddr_in *)a)->sin_port==htons(48723));
+    const uint8_t *b=p;assert(b[5]==0x32 && axb_get32(b+12)==4 && axb_crc(b+20,4)==axb_get32(b+16));
+    udp_seq=axb_get32(b+8);udp_ack=axb_get32(b+20);udp_sends++;udp_send_at++;
+    udp_pending=udp_behavior!=2 && (udp_behavior!=1||udp_send_at>=2);
+    clock_us+=50;return (int)n;
 }
 int lwip_recvfrom(int f,void *p,size_t n,int x,struct sockaddr *a,socklen_t *l){
-    (void)f;(void)p;(void)n;(void)x;(void)a;(void)l;return -1;
+    (void)x;assert(f==udp_fd && n>=29 && *l>=sizeof(struct sockaddr_in));
+    if(!udp_pending){errno=EWOULDBLOCK;return -1;}
+    struct sockaddr_in *peer=(struct sockaddr_in *)a;
+    memset(peer,0,sizeof *peer);peer->sin_family=AF_INET;peer->sin_port=htons(48723);
+    peer->sin_addr.s_addr=inet_addr("192.168.7.74");*l=sizeof *peer;
+    uint8_t data[9]={0};axb_put32(data,0x12345678);data[4]=1;axb_put32(data+5,1);
+    unsigned current=udp_seq;
+    /* Wrong sequence, wrong sender, CRC mismatch; only fourth is accepted. */
+    if(udp_behavior==1 && udp_reads<3){
+        if(udp_reads==0)current--;
+        if(udp_reads==1)peer->sin_addr.s_addr=inet_addr("192.168.7.99");
+    }else udp_pending=false;
+    frame(p,0x32,current,data,9);
+    if(udp_behavior==1 && udp_reads==2)((uint8_t*)p)[16]^=1;
+    udp_reads++;clock_us+=50;return 29;
 }
 int lwip_select(int f,fd_set *r,fd_set *w,fd_set *e,struct timeval *t){
     (void)f;(void)r;(void)w;(void)e;(void)t;return 1;
@@ -158,7 +182,7 @@ static void until_prefill(unsigned target){
     assert(prefills==target && enabled);
 }
 int main(void){
-    axctl_diag_t d;axctl_diag_read(&d);assert(d.enabled==1 && d.polls==0);
+    axctl_diag_t d;axctl_diag_read(&d);assert(d.enabled==1 && d.polls==0 && d.transport==2);
     axradio_request(true);until_prefill(1);
     /* Deliberately inject an observed hardware underrun after a long task gap. */
     level=0;underruns=42;tick(60);
@@ -176,13 +200,30 @@ int main(void){
     assert(axctl_route_enable(false));axctl_poll();axctl_diag_read(&d);
     assert(!d.enabled && !d.busy && d.cancelled==1 && axradio_active());
     clock_us+=3000000;axctl_poll();axctl_diag_read(&d);assert(d.polls==1);
-    assert(axctl_route_enable(true));
-    for(unsigned i=0;i<10;i++){clock_us+=10000;axctl_poll();}
+    assert(axctl_route_enable(true));udp_behavior=1;udp_send_at=0;udp_reads=0;
+    for(unsigned i=0;i<60;i++){clock_us+=10000;axctl_poll();}
     axctl_diag_read(&d);
     assert(d.enabled && !d.busy && d.polls==2 && d.done==1 && d.last_rtt_us>0 && d.max_step_us>0);
+    assert(d.udp_retry==1 && d.udp_bad==3 && route_acks==1 && udp_opens==2 && udp_closes==1);
+    /* Duplicate command ID in a fresh valid response must not redispatch.
+     * Socket remains open across the two exchanges; ACK ID is retained. */
+    udp_behavior=0;clock_us+=2100000;
+    for(unsigned i=0;i<10;i++){clock_us+=10000;axctl_poll();}
+    axctl_diag_read(&d);
+    assert(d.done==2 && route_acks==1 && udp_ack==0x12345678 && udp_opens==2);
+    /* Drop every reply. Bounded retries and timeout, no automatic TCP. */
+    udp_behavior=2;clock_us+=2100000;
+    for(unsigned i=0;i<110;i++){clock_us+=10000;axctl_poll();}
+    axctl_diag_read(&d);
+    assert(d.udp_timeout==1 && d.udp_retry==3 && d.fail==1 && !d.busy && d.transport==2);
+    assert(axctl_route_transport(1));
+    clock_us+=2100000;
+    for(unsigned i=0;i<10;i++){clock_us+=10000;axctl_poll();}
+    axctl_diag_read(&d);
+    assert(d.transport==1 && d.done==3 && udp_closes==2 && route_acks==1);
     assert(axradio_active());axradio_request(false);axradio_poll(false,scratch);
     assert(!axradio_active() && !enabled);
-    puts("PASS A5R1 MCU native: injected underruns 42+7 retained, task gap, route cancellation/resume, PCM independence");
+    puts("PASS A5R2 MCU native: underrun telemetry, UDP retry/peer/CRC/sequence checks, duplicate suppression, timeout, socket reuse, TCP fallback");
     return 0;
 }
 """
