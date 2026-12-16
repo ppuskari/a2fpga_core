@@ -75,6 +75,35 @@ def drain_metadata(pipe,callback):
             if title is not None:callback(title)
     except (OSError,ValueError):pass
 
+class DeliveryTiming:
+    """Decoder/relay read, socket send and send-completion gap (not wire arrival).
+    Bounded counters, no per-block log under normal playback."""
+    def __init__(self,peer,kind,clock=time.monotonic_ns,emit=None):
+        self.peer,self.kind,self.clock=peer,kind,clock
+        self.emit=emit or (lambda line:print(line,flush=True))
+        self.start=clock();self.prev=None;self.last_event=None
+        self.blocks=self.late=self.max_read=self.max_send=self.max_gap=0
+    def record(self,seq,read_ns,send_ns,end=None):
+        end=self.clock() if end is None else end
+        gap=0 if self.prev is None else end-self.prev
+        self.prev=end;self.blocks+=1
+        self.max_read=max(self.max_read,read_ns)
+        self.max_send=max(self.max_send,send_ns)
+        self.max_gap=max(self.max_gap,gap)
+        if gap>=35_000_000:
+            self.late+=1
+            if self.last_event is None or end-self.last_event>=2_000_000_000:
+                self.last_event=end
+                self.emit(f"AXGW GAP {self.peer} {self.kind} SEQ={seq} GAP={gap//1000} READ={read_ns//1000} SEND={send_ns//1000} us")
+        if end-self.start>=30_000_000_000:
+            self.report(end)
+    def report(self,end=None):
+        if not self.blocks:return
+        end=self.clock() if end is None else end
+        self.emit(f"AXGW {self.peer} {self.kind} BLK={self.blocks} G35={self.late} GAPMAX={self.max_gap//1000} READMAX={self.max_read//1000} SENDMAX={self.max_send//1000} us")
+        self.start=end
+        self.blocks=self.late=self.max_read=self.max_send=self.max_gap=0
+
 def serve_client(conn, peer, args, on_open=None):
     conn.settimeout(5)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -90,18 +119,26 @@ def serve_client(conn, peer, args, on_open=None):
     if callback:
         reader=threading.Thread(target=drain_metadata,args=(proc.stderr,callback),daemon=True);reader.start()
     count = 0
+    timing=DeliveryTiming(peer,"radio") if getattr(args,"timing",False) else None
     try:
         # Decode the first block before advertising success.
+        t=time.monotonic_ns() if timing else 0
         data = read_pcm(proc.stdout)
+        read_ns=time.monotonic_ns()-t if timing else 0
         conn.sendall(packet(OPEN, 1, FORMAT.pack(44100, 2, 16, 1, 0)))
         print(f"AXR OPEN {peer} 44100 S16LE stereo", flush=True)
         if on_open: on_open()
         seq = 2
         while True:
+            t=time.monotonic_ns() if timing else 0
             conn.sendall(packet(PCM, seq, data))
+            if timing:
+                end=time.monotonic_ns();timing.record(seq,read_ns,end-t,end)
             count += 1
             seq = (seq + 1) & 0xffffffff
+            t=time.monotonic_ns() if timing else 0
             data = read_pcm(proc.stdout)
+            read_ns=time.monotonic_ns()-t if timing else 0
     finally:
         # Close reader first: a blocked ffmpeg pipe writer can then exit.
         proc.stdout.close()
@@ -114,6 +151,7 @@ def serve_client(conn, peer, args, on_open=None):
         if reader:
             reader.join(timeout=2)
             proc.stderr.close()
+        if timing:timing.report()
         print(f"AXR CLOSE {peer} blocks={count}", flush=True)
 
 def main():
