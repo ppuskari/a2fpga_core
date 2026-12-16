@@ -23,7 +23,7 @@
 #define A2XBUS_REMOTE_ROUTE 0
 #endif
 #define CAP 224u
-enum { IDLE, DISC_SEND, DISC_RECV, CONNECTING, TX, RXH, RXB, DONE, FAIL };
+enum { IDLE, DISC_SEND, DISC_RECV, CONNECTING, TX, RXH, RXB, DONE, FAIL, UDP_SEND, UDP_RECV };
 static unsigned state,pos,size,op;
 static uint32_t seq,start,discovered_ip;
 static uint32_t discovered_pcm;
@@ -37,7 +37,13 @@ static axctl_diag_t diag;
 static uint32_t us(void){return (uint32_t)bflb_mtimer_get_time_us();}
 static void maxdiag(uint32_t *p,uint32_t value){if(value>__atomic_load_n(p,__ATOMIC_RELAXED))__atomic_store_n(p,value,__ATOMIC_RELAXED);}
 #if A2XBUS_REMOTE_ROUTE
-static uint32_t route_enabled=1u;
+static uint32_t route_enabled=1u, route_transport=2u;
+static unsigned route_applied=2u;
+static int udp_fd=-1;
+static uint32_t udp_ip,udp_sent;
+static unsigned udp_attempt;
+/* 29-byte response + one sentinel byte rejects oversized datagrams. */
+static uint8_t udp_packet[AXB_HEADER+10];
 #endif
 #if A2XBUS_REMOTE_ROUTE
 static uint32_t route_ack,route_tick;
@@ -56,6 +62,15 @@ void axctl_cancel(void){
     }
     finish(IDLE);background=false;
 }
+bool axctl_route_transport(unsigned transport){
+#if A2XBUS_REMOTE_ROUTE
+    if(transport!=1u && transport!=2u)return false;
+    __atomic_store_n(&route_transport,transport,__ATOMIC_RELEASE);
+    return true;
+#else
+    (void)transport;return false;
+#endif
+}
 bool axctl_route_enable(bool enable){
 #if A2XBUS_REMOTE_ROUTE
     __atomic_store_n(&route_enabled,enable?1u:0u,__ATOMIC_RELEASE);
@@ -67,8 +82,9 @@ bool axctl_route_enable(bool enable){
 void axctl_diag_read(axctl_diag_t *out){
 #if A2XBUS_REMOTE_ROUTE
     out->enabled=__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE);
+    out->transport=__atomic_load_n(&route_transport,__ATOMIC_ACQUIRE);
 #else
-    out->enabled=0u;
+    out->enabled=0u;out->transport=0u;
 #endif
     out->busy=DGET(busy);out->polls=DGET(polls);out->done=DGET(done);
     out->fail=DGET(fail);out->cancelled=DGET(cancelled);
@@ -76,6 +92,7 @@ void axctl_diag_read(axctl_diag_t *out){
     out->last_rtt_us=DGET(last_rtt_us);out->max_rtt_us=DGET(max_rtt_us);
     out->last_step_us=DGET(last_step_us);out->max_step_us=DGET(max_step_us);
     out->step_at_us=DGET(step_at_us);
+    out->udp_retry=DGET(udp_retry);out->udp_bad=DGET(udp_bad);out->udp_timeout=DGET(udp_timeout);
 }
 static bool nonblock(int type){
     fd=lwip_socket(AF_INET,type,0);
@@ -116,7 +133,65 @@ bool axctl_submit(uint8_t opcode,const uint8_t *p,unsigned n){
     if(background)axctl_cancel(); /* local Apple commands have priority */
     return submit(opcode,p,n);
 }
+#if A2XBUS_REMOTE_ROUTE
+static void udp_close(void){
+    if(udp_fd>=0){lwip_close(udp_fd);udp_fd=-1;}
+}
+static void udp_fail(void){udp_close();state=FAIL;}
+static void udp_start(uint32_t ip,const uint8_t *ack){
+    if(udp_fd<0){
+        udp_fd=lwip_socket(AF_INET,SOCK_DGRAM,0);
+        if(udp_fd<0){state=FAIL;return;}
+        unsigned long one=1;
+        if(lwip_ioctl(udp_fd,FIONBIO,&one)<0){udp_fail();return;}
+    }
+    udp_ip=ip;udp_attempt=0;start=ms();op=0x32;size=4;
+    memcpy(buf,ack,4);++seq;if(!seq)++seq;
+    state=UDP_SEND;
+}
+/* Single-flight, bounded: retries share sequence, duplicate/stale/malformed
+ * replies never reach the route dispatcher. Local RPC may preempt at any tick.
+ * UDP socket is owned solely by the mailbox task, reused across polls. */
+static void udp_poll(void){
+    uint32_t now=ms();
+    if((uint32_t)(now-start)>=1000u){DINC(udp_timeout);state=FAIL;return;}
+    if(state==UDP_SEND){
+        struct sockaddr_in dest;
+        memset(&dest,0,sizeof dest);dest.sin_family=AF_INET;
+        dest.sin_port=htons(A2XBUS_CONTROL_PORT);dest.sin_addr.s_addr=udp_ip;
+        axb_header(udp_packet,0x32,seq,buf,4);
+        memcpy(udp_packet+AXB_HEADER,buf,4);
+        int r=lwip_sendto(udp_fd,udp_packet,AXB_HEADER+4,0,(struct sockaddr*)&dest,sizeof dest);
+        if(r<0&&again(errno))return;
+        if(r!=AXB_HEADER+4){udp_fail();return;}
+        if(udp_attempt)DINC(udp_retry);
+        ++udp_attempt;udp_sent=ms();state=UDP_RECV;return;
+    }
+    struct sockaddr_in peer;socklen_t plen=sizeof peer;
+    int r=lwip_recvfrom(udp_fd,udp_packet,sizeof udp_packet,0,(struct sockaddr*)&peer,&plen);
+    if(r<0&&!again(errno)){udp_fail();return;}
+    if(r>=0){
+        const uint8_t *p=udp_packet+AXB_HEADER;
+        if(r==AXB_HEADER+9 && plen>=sizeof peer && peer.sin_family==AF_INET &&
+           peer.sin_addr.s_addr==udp_ip && peer.sin_port==htons(A2XBUS_CONTROL_PORT) &&
+           !memcmp(udp_packet,"AXB1",4) && udp_packet[4]==1 && udp_packet[5]==0x32 &&
+           udp_packet[6]==0 && udp_packet[7]==AXB_RESPONSE &&
+           axb_get32(udp_packet+8)==seq && axb_get32(udp_packet+12)==9 &&
+           axb_crc(p,9)==axb_get32(udp_packet+16)){
+            uint32_t id=axb_get32(p),sid=axb_get32(p+5);
+            if((!id&&!p[4]&&!sid)||(id&&((p[4]==1&&sid)||(p[4]==2&&!sid)))){
+                memcpy(buf,p,9);size=9;state=DONE;return;
+            }
+        }
+        DINC(udp_bad);
+    }
+    if((uint32_t)(now-udp_sent)>=250u && udp_attempt<3u)state=UDP_SEND;
+}
+#endif
 static void poll_io(void){
+#if A2XBUS_REMOTE_ROUTE
+    if(state==UDP_SEND||state==UDP_RECV){udp_poll();return;}
+#endif
     if(state==IDLE||state==DONE||state==FAIL)return;
     if((uint32_t)(ms()-start)>=5000u){finish(FAIL);return;}
     int r;
@@ -189,8 +264,12 @@ static void poll_io(void){
  * ACK means a request was forwarded to the audio owner, not audible output. */
 static void axctl_poll_impl(void){
 #if A2XBUS_REMOTE_ROUTE
-    if(background && !__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE)){
-        axctl_cancel();route_tick=ms();
+    unsigned wanted=__atomic_load_n(&route_transport,__ATOMIC_ACQUIRE);
+    bool on=__atomic_load_n(&route_enabled,__ATOMIC_ACQUIRE)!=0u;
+    if(wanted!=route_applied || !on){
+        if(background){axctl_cancel();route_tick=ms();}
+        udp_close();
+        route_applied=wanted;
     }
 #endif
     poll_io();
@@ -217,7 +296,8 @@ static void axctl_poll_impl(void){
         if(!inet_aton(A2XBUS_RADIO_IP,&a)||!a.s_addr)return;
         uint8_t ack[4]={(uint8_t)(route_ack>>24),(uint8_t)(route_ack>>16),(uint8_t)(route_ack>>8),(uint8_t)route_ack};
         background=true;DSET(begin_us,us());DINC(polls);DSET(busy,1u);
-        if(!submit(0x32,ack,4)){background=false;DSET(busy,0u);DINC(fail);DSET(end_us,us());}
+        if(route_applied==2u)udp_start(a.s_addr,ack);
+        else if(!submit(0x32,ack,4)){background=false;DSET(busy,0u);DINC(fail);DSET(end_us,us());}
     }
 #endif
 }
