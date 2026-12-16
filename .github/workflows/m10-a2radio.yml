@@ -1,7 +1,7 @@
-name: M10 A2RADIO A5R1
+name: M10 A2RADIO A5R2
 on:
   push:
-    branches: ['petar/m10-a2radio-a5r1']
+    branches: ['petar/m10-a2radio-a5r2']
   workflow_dispatch:
 jobs:
   build:
@@ -13,7 +13,7 @@ jobs:
       - run: |
           cd tools/a2xbus
           python3 -m unittest -v test_radio_control
-          python3 -m unittest -v test_resource test_resource_a2 test_live_directory test_a5 test_capture test_a5r1
+          python3 -m unittest -v test_resource test_resource_a2 test_live_directory test_a5 test_capture test_a5r1 test_a5r2
           python3 -m py_compile *.py
           python3 test_mcu_a5r1.py
       - run: |
@@ -21,19 +21,19 @@ jobs:
           ca65 -g clients/a2radio-prodos/a2radio.s -o build/a2radio/a2radio.o
           ld65 -C clients/a2radio-prodos/prodos.cfg -m build/a2radio/A2RADIO.map build/a2radio/a2radio.o -o build/a2radio/A2RADIO.SYSTEM
           python3 clients/a2radio-prodos/test_client.py build/a2radio/A2RADIO.SYSTEM
-          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A5R1.po
-          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A5R1.po
+          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A5R2.po
+          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2RADIO-A5R2.po
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
           cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
-          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2RADIO-A5R1-desktop.zip *.py *.json
+          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2RADIO-A5R2-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2RADIO-A5R1
+          name: M10-A2RADIO-A5R2
           path: |
             build/a2radio/A2RADIO.SYSTEM
             build/a2radio/A2RADIO.map
-            build/a2radio/M10-A2RADIO-A5R1.po
-            build/a2radio/M10-A2RADIO-A5R1-desktop.zip
+            build/a2radio/M10-A2RADIO-A5R2.po
+            build/a2radio/M10-A2RADIO-A5R2-desktop.zip
           if-no-files-found: error
