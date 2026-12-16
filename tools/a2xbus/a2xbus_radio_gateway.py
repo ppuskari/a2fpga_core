@@ -100,6 +100,11 @@ class State:
         with self.lock:
             if self.active.get(peer)==sid:self.titles[peer]=title
     def control(self, peer, op, data):
+        if op==capture.CAPTURE_STATUS and len(data)==4:
+            target=socket.inet_ntoa(data)
+            if target!=peer and (peer,target) not in self.routes:raise ValueError('route not authorized')
+            with self.lock:source=self.sources.get(target)
+            return capture.CAPTURE_INFO.pack(*(source.snapshot() if source else (0,0,0,0,0,0,0,0)))
         if op==NOW_PLAYING and len(data) in (0,4):
             target=socket.inet_ntoa(data) if data else peer
             if target!=peer and (peer,target) not in self.routes:raise ValueError("route not authorized")
@@ -314,7 +319,7 @@ def main():
             worker.start()
             dw = threading.Thread(target=discovery.serve_forever, daemon=True)
             dw.start()
-            print(f"AXR A5R2 PCM={a.port} CONTROL={a.control_port} UDP_ROUTE={a.control_port} STATIONS={len(state.catalog)}", flush=True)
+            print(f"AXR A5R3 PCM={a.port} CONTROL={a.control_port} UDP_ROUTE={a.control_port} STATIONS={len(state.catalog)}", flush=True)
             capture_listener=None
             try:
                 if a.capture:
