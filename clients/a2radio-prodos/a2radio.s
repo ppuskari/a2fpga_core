@@ -859,6 +859,37 @@ info:
     cpx #8
     bne :-
     jsr nl
+    ; The compact search alias fits the existing MCU allowlist and buffer.
+    lda #$25
+    sta op
+    lda #0
+    sta req
+    sta req+1
+    lda #'@'
+    sta req+2
+    lda #'N'
+    sta req+3
+    lda #':'
+    sta req+4
+    lda #5
+    sta req_len
+    jsr rpc
+    bcs no_title
+    lda reply_len
+    cmp #71
+    bne no_title
+    lda reply+4
+    cmp #1
+    bne no_title
+    PRINT titlemsg
+    ldx #11
+:   lda reply,x
+    jsr out
+    inx
+    cpx #71
+    bne :-
+    jsr nl
+no_title:
     jmp browse
 infobad:
     PRINT err
@@ -1058,6 +1089,7 @@ queued: .byte "PLAY REQUESTED. I = GATEWAY STATUS.",13,0
 stopping: .byte "STOP REQUESTED.",13,0
 selmsg: .byte "SELECTED ID: ",0
 activemsg: .byte " ACTIVE ID: ",0
+titlemsg: .byte "NOW: ",0
 starts: .byte 5,71,137
 lengths: .byte 5,71,137,203
 provider: .byte 0
