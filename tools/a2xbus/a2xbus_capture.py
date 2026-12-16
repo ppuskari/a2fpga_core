@@ -5,6 +5,7 @@ A2FPGA receives ordinary radio OPEN/PCM on 48722, unchanged firmware.
 """
 import argparse
 import collections
+import queue
 import secrets
 import socket
 import struct
@@ -14,6 +15,12 @@ import zlib
 import a2xbus_radio as pcm
 
 SOURCE_OPEN,SOURCE_PCM=0x12,0x13
+CAPTURE_STATUS=0x34
+CAPTURE_INFO=struct.Struct('!IBHHIIII')
+PERIOD=256/44100
+SILENCE=bytes(pcm.BLOCK)
+CLIENT_PREFILL=6
+CLIENT_LIMIT=48
 CAPTURE_PORT=48724
 FORMAT=pcm.FORMAT.pack(44100,2,16,1,0)
 PREFILL=12
@@ -25,11 +32,29 @@ class Source:
         self.blocks=collections.deque()
         self.cv=threading.Condition()
         self.closed=False;self.dropped=0;self.received=0
+        self.started=False;self.ever_started=False;self.high=0
+        self.startup_drops=0;self.active_drops=0;self.delivered=0
     def put(self,data):
         with self.cv:
             if self.closed:return
-            if len(self.blocks)>=MAX_BLOCKS:self.blocks.popleft();self.dropped+=1
-            self.blocks.append(data);self.received+=1;self.cv.notify_all()
+            if len(self.blocks)>=MAX_BLOCKS:
+                self.blocks.popleft();self.dropped+=1
+                if self.ever_started:self.active_drops+=1
+                else:self.startup_drops+=1
+            self.blocks.append(data);self.received+=1
+            self.high=max(self.high,len(self.blocks));self.cv.notify_all()
+    def sent(self):
+        with self.cv:
+            self.started=True;self.ever_started=True;self.delivered+=1
+    def sink_end(self):
+        with self.cv:self.started=False
+    def snapshot(self):
+        with self.cv:
+            return (self.sid,int(self.started),len(self.blocks),self.high,self.received,
+                    self.startup_drops,self.active_drops,self.delivered)
+    def report(self):
+        sid,playing,depth,high,received,startup,active,delivered=self.snapshot()
+        print(f"AXCAP STAT {self.sink} ID={sid:08X} PLAY={playing} Q={depth}/{MAX_BLOCKS} HIGH={high} RX={received} TX={delivered} STARTDROP={startup} ACTDROP={active}",flush=True)
     def take(self,timeout=3,prefill=1):
         with self.cv:
             deadline=time.monotonic()+timeout
@@ -94,6 +119,7 @@ def ingest(conn,peer,state):
                         # Do not overwrite a newer radio request.
                         if source.sink not in state.pending:
                             state.pending[source.sink]=(secrets.randbits(32) or 1,2,0,time.monotonic()+15)
+            source.report()
             print(f"AXCAP CLOSE {source.sink} BLOCKS={source.received} DROP={source.dropped}",flush=True)
 
 def serve_ingest(listener,state,allowed,limit=4):
@@ -119,11 +145,15 @@ def serve_sink(conn,peer,source,timing=False):
     read_ns=time.monotonic_ns()-t if meter else 0
     conn.sendall(pcm.packet(pcm.OPEN,1,FORMAT))
     seq=2
+    last_report=time.monotonic()
     print(f"AXCAP PLAY {peer} ID={source.sid:08X}",flush=True)
     try:
         while True:
             t=time.monotonic_ns() if meter else 0
             conn.sendall(pcm.packet(pcm.PCM,seq,data))
+            source.sent()
+            if time.monotonic()-last_report>=30:
+                source.report();last_report=time.monotonic()
             if meter:
                 end=time.monotonic_ns();meter.record(seq,read_ns,end-t,end)
             seq=(seq+1)&0xffffffff
@@ -131,6 +161,7 @@ def serve_sink(conn,peer,source,timing=False):
             data=source.take()
             read_ns=time.monotonic_ns()-t if meter else 0
     finally:
+        source.sink_end();source.report()
         if meter:meter.report()
 
 def devices():
@@ -148,11 +179,20 @@ def devices():
     return result
 
 def capture_blocks(device,stop):
-    """Capture at native clock, stateful HQ resample to 44.1 kHz stereo."""
+    """Callback input; a silent endpoint cannot block shutdown or transmission."""
     import numpy as np
     import soxr
     from contextlib import ExitStack
     kind,index=device.split(":",1);index=int(index)
+    raw=queue.Queue(maxsize=16)
+    def enqueue(data):
+        if stop.is_set():return
+        try:raw.put_nowait(bytes(data))
+        except queue.Full:
+            try:raw.get_nowait()
+            except queue.Empty:pass
+            try:raw.put_nowait(bytes(data))
+            except queue.Full:pass
     with ExitStack() as stack:
         if kind=="loopback":
             import pyaudiowpatch as pa
@@ -160,21 +200,30 @@ def capture_blocks(device,stop):
             d=p.get_device_info_by_index(index)
             if not d.get("isLoopbackDevice"):raise ValueError("not a WASAPI loopback device")
             rate=int(d["defaultSampleRate"]);channels=int(d["maxInputChannels"])
-            stream=p.open(format=pa.paInt16,channels=channels,rate=rate,input=True,input_device_index=index,frames_per_buffer=512)
-            stack.callback(stream.close)
-            read=lambda:stream.read(512,exception_on_overflow=False)
+            def callback(data,count,timing,status):
+                if data:enqueue(data)
+                return (None,pa.paComplete if stop.is_set() else pa.paContinue)
+            stream=p.open(format=pa.paInt16,channels=channels,rate=rate,input=True,input_device_index=index,
+                          frames_per_buffer=512,stream_callback=callback,start=False)
+            stack.callback(stream.close);stream.start_stream()
         elif kind=="input":
             import sounddevice as sd
             d=sd.query_devices(index,"input")
             rate=int(d["default_samplerate"]);channels=min(2,int(d["max_input_channels"]))
-            stream=stack.enter_context(sd.RawInputStream(device=index,channels=channels,samplerate=rate,dtype="int16",blocksize=512))
-            read=lambda:bytes(stream.read(512)[0])
+            def callback(data,count,timing,status):enqueue(data)
+            stream=stack.enter_context(sd.RawInputStream(device=index,channels=channels,samplerate=rate,
+                         dtype="int16",blocksize=512,callback=callback))
         else:raise ValueError("invalid capture device")
         if channels<1:raise ValueError("capture device has no channels")
         resampler=soxr.ResampleStream(rate,44100,2,dtype="int16",quality="HQ") if rate!=44100 else None
         buf=bytearray()
         while not stop.is_set():
-            samples=np.frombuffer(read(),dtype="<i2").reshape(-1,channels)
+            try:data=raw.get(timeout=.1)
+            except queue.Empty:
+                active=stream.is_active() if kind=="loopback" else stream.active
+                if not active and not stop.is_set():raise OSError("capture device stopped")
+                continue
+            samples=np.frombuffer(data,dtype="<i2").reshape(-1,channels)
             stereo=np.ascontiguousarray(samples[:,:2] if channels>1 else np.repeat(samples,2,axis=1))
             if resampler:stereo=resampler.resample_chunk(stereo,last=False)
             buf.extend(stereo.astype("<i2",copy=False).tobytes())
@@ -182,7 +231,63 @@ def capture_blocks(device,stop):
                 if stop.is_set():return
                 yield bytes(buf[:pcm.BLOCK]);del buf[:pcm.BLOCK]
 
-def upload(host,sink,device,stop,port=CAPTURE_PORT,notify=None):
+def apply_gain(block,gain):
+    gain=max(0.0,min(1.0,float(gain)))
+    if gain==1:return block
+    if gain==0:return SILENCE
+    return struct.pack("<512h",*(int(x*gain) for x in struct.unpack("<512h",block)))
+
+def paced_blocks(device,stop,notify=None,gain=None,producer=None):
+    """Bounded producer queue; independently timed silence or real PCM."""
+    from contextlib import closing
+    q=collections.deque(maxlen=CLIENT_LIMIT)
+    lock=threading.Lock();errors=[];dropped=0;finished=False
+    def capture():
+        nonlocal dropped,finished
+        try:
+            with closing((producer or capture_blocks)(device,stop)) as blocks:
+                for b in blocks:
+                    if stop.is_set():break
+                    if len(b)!=pcm.BLOCK:raise ValueError("capture block length")
+                    with lock:
+                        if len(q)==CLIENT_LIMIT:dropped+=1
+                        q.append(b)
+        except Exception as exc:
+            with lock:errors.append(exc)
+        finally:
+            with lock:finished=True
+    worker=threading.Thread(target=capture,daemon=True);worker.start()
+    deadline=time.monotonic();report_at=deadline+1
+    primed=False;silence=0;sent=0;late=0;peak_l=peak_r=0
+    try:
+        while not stop.is_set():
+            if stop.wait(max(0,deadline-time.monotonic())):break
+            now=time.monotonic()
+            if now-deadline>2*PERIOD:
+                late+=1;deadline=now
+            with lock:
+                if errors:raise errors[0]
+                if finished and not stop.is_set():raise EOFError("capture worker ended")
+                if not primed and len(q)>=CLIENT_PREFILL:primed=True
+                if primed and q:b=q.popleft();real=True
+                else:b=SILENCE;real=False;primed=False
+                depth=len(q);drop=dropped
+            if not real:silence+=1
+            b=apply_gain(b,gain() if gain else 1.0)
+            if notify:
+                samples=struct.unpack("<512h",b)
+                peak_l=max(peak_l,max(map(abs,samples[::2])))
+                peak_r=max(peak_r,max(map(abs,samples[1::2])))
+            sent+=1
+            if notify and now>=report_at:
+                notify(f"Capture TX: {'audio' if real else 'silence'} | Q={depth}/{CLIENT_LIMIT} DROP={drop} SIL={silence}/{sent} LATE={late} | peak L={100*peak_l/32768:.0f}% R={100*peak_r/32768:.0f}%")
+                report_at=now+1;peak_l=peak_r=0
+            yield b
+            deadline+=PERIOD
+    finally:
+        stop.set();worker.join(2)
+
+def upload(host,sink,device,stop,port=CAPTURE_PORT,notify=None,gain=None):
     from contextlib import closing
     with socket.create_connection((host,port),5) as sock:
         sock.settimeout(5);sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
@@ -191,9 +296,9 @@ def upload(host,sink,device,stop,port=CAPTURE_PORT,notify=None):
         data=pcm.recv_exact(sock,4)
         sid=struct.unpack("!I",data)[0]
         if not sid or h!=pcm.packet(SOURCE_OPEN,1,data)[:pcm.HEADER.size]:raise ValueError("invalid source ACK")
-        if notify:notify(f"Capture connected: {device} -> {sink} (waiting for sink)")
+        if notify:notify(f"Capture connected: {device} -> {sink}; priming PCM")
         seq=2
-        with closing(capture_blocks(device,stop)) as blocks:
+        with closing(paced_blocks(device,stop,notify,gain)) as blocks:
             for block in blocks:
                 sock.sendall(pcm.packet(SOURCE_PCM,seq,block,flags=0))
                 seq=(seq+1)&0xffffffff
