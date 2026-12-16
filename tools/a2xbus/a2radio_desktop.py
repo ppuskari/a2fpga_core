@@ -5,13 +5,13 @@ from tkinter import ttk
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from a2xbus_resource import ResourceClient, discover
-from a2xbus_capture import devices, upload
+from a2xbus_capture import devices, upload, QueueRate
 VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
 
 class App:
     def __init__(self,root,host,view=None,query=None):
         self.root=root;self.initial_view=view;self.initial_query=query
-        root.title("A2RADIO A5R3 — A2XBus");root.geometry("1060x680")
+        root.title("A2RADIO A5R4 — A2XBus");root.geometry("1060x680")
         self.host=tk.StringVar(value=host);self.query=tk.StringVar();self.destination=tk.StringVar(value="local")
         self.view=tk.StringVar(value="catalog");self.filter=tk.StringVar()
         self.status=tk.StringVar(value="Discover or enter a gateway address");self.audio=tk.StringVar(value="Stopped")
@@ -22,7 +22,7 @@ class App:
         self.events=queue.Queue();self.stop_event=None;self.player=None;self.playing_id=None;self.next_id=None
         self.active_destination=None;self.closing=False
         self.capture_thread=None;self.capture_stop=None;self.capture_devices={};self.capture_device=tk.StringVar()
-        self.capture_gain=1.0;self.capture_volume=tk.StringVar(value='100%')
+        self.capture_servo=QueueRate();self.capture_gain=1.0;self.capture_volume=tk.StringVar(value='100%')
         top=ttk.Frame(root,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
         self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
@@ -243,11 +243,11 @@ class App:
         if not device or not sink or sink=="local":
             self.status.set("Select a capture input and authorized A2FPGA destination IPv4");return
         c=self.client;stop=threading.Event();self.capture_stop=stop
-        self.active_destination=sink;self.playing_id=None;self.track.set("")
+        self.active_destination=sink;self.playing_id=None;self.track.set("");self.capture_servo=QueueRate()
         self.save_settings();self.audio.set("Connecting audio capture…")
         def run():
             try:
-                upload(c.host,sink,device,stop,notify=lambda text:self.events.put(("audio",text)),gain=lambda:self.capture_gain)
+                upload(c.host,sink,device,stop,notify=lambda text:self.events.put(("audio",text)),gain=lambda:self.capture_gain,rate_ppm=lambda:self.capture_servo.ppm)
                 self.events.put(("audio","Capture stopped"))
             except Exception as exc:self.events.put(("audio",f"Capture: {exc}"))
             finally:self.events.put(("capture-ended",))
@@ -263,9 +263,11 @@ class App:
             def done_capture(data):
                 if self.capture_thread is not capture_thread:return
                 if data and data['id']:
+                    correction=self.capture_servo.update(data['depth'],data['active_drops'],data['playing'])
                     phase='Streaming to sink' if data['playing'] else ('Sink disconnected / waiting' if data['delivered'] else 'Waiting for sink')
-                    self.track.set(f"{phase} {dest} | Q={data['depth']}/48 HIGH={data['high']} RX={data['received']} TX={data['delivered']} STARTDROP={data['startup_drops']} ACTDROP={data['active_drops']}")
-                else:self.track.set('Capture sink status unavailable')
+                    self.track.set(f"{phase} {dest} | Q={data['depth']}/48 HIGH={data['high']} RX={data['received']} TX={data['delivered']} STARTDROP={data['startup_drops']} ACTDROP={data['active_drops']} RATE={correction:+.0f}ppm")
+                else:
+                    self.capture_servo.update(0,0,False);self.track.set('Capture sink status unavailable')
             self.job(fetch_capture,done_capture)
         elif c and dest and sid and not self.busy:
             def fetch():
