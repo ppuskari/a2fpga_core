@@ -114,6 +114,15 @@ class State:
             offset = int.from_bytes(data[:2], "big")
             query = data[2:].decode("ascii").strip().casefold()
             size = PAGE if op == SEARCH else SMALL_PAGE
+            # Compact alias for existing A3 MCU transport (no new opcode).
+            # The Apple II asks for @N: with offset zero to display its own title.
+            if query=="@n:" and offset==0:
+                with self.lock:
+                    sid=self.active.get(peer,0)
+                    title=self.titles.get(peer,"") if sid else ""
+                if not title:return SEARCH_HEADER.pack(0,0,0)
+                title=display(title,60)
+                return SEARCH_HEADER.pack(0,1,1)+RECORD.pack(sid,0,title[:40],title[40:])
             if len(query)>=3 and query[0]=="@" and query[2]==":":
                 total,page=self.live.page(query[1].upper(),query[3:],offset,size)
             else:
