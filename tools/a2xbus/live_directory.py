@@ -128,7 +128,7 @@ def modern_directory(html,page_url):
             block=node
             while block.parent is not None and block.tag!="tr":block=block.parent
             if block.tag!="tr":block=node
-            tags=_extract_genres(block.text())
+            tags=next((g for n in block.iter_nodes() for g in [_extract_genres(n.own_text())] if g),"") or _extract_genres(block.text())
             listeners,rate=_extract_station_metrics(block)
             for k in ("data-bitrate","data-kbps"):
                 raw=attrs.get(k,"")
