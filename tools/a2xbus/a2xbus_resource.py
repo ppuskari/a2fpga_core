@@ -11,6 +11,7 @@ import zlib
 from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT
 from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET, NOW_PLAYING
 from a2radio_profiles import Profiles
+from a2xbus_capture import CAPTURE_STATUS, CAPTURE_INFO
 
 def unpack_frame(h, data, op, seq):
     magic, ver, actual, flags, ident, n, crc = HEADER.unpack(h)
@@ -176,6 +177,10 @@ class ResourceClient:
                 if HEADER.unpack(h)[5]!=1024:raise ValueError("bad PCM length")
                 yield unpack_frame(h,recv_exact(s,1024),PCM,seq)
                 seq=(seq+1)&0xffffffff
+    def capture_status(self,sink):
+        data=self.rpc(CAPTURE_STATUS,socket.inet_aton(sink))
+        sid,playing,depth,high,received,startup,active,delivered=CAPTURE_INFO.unpack(data)
+        return dict(id=sid,playing=bool(playing),depth=depth,high=high,received=received,startup_drops=startup,active_drops=active,delivered=delivered)
     def now_playing(self,sink=None):
         data=self.rpc(NOW_PLAYING,socket.inet_aton(sink) if sink else b'')
         if len(data)<5:raise ValueError('invalid metadata reply')
