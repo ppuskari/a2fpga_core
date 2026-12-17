@@ -365,7 +365,7 @@ static void session(int fd)
     tn_puts(fd, "\r\nA2FPGA a2n20v2-Enhanced remote console\r\n"
                 "keys: c=console m=menu p/P=media test, j/J=jukebox folder/tree, n/N=next/prev, 1/0=once/repeat, k=stop\r\n"
                 "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
-                "SPI lab: 8=10MHz 9=20MHz; 7=toggle FTP load isolation\r\n"
+                "SPI lab: 8=10MHz 9=20MHz; 7=toggle extra SDRAM lab flag (media guard automatic)\r\n"
                 "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
                 "A2XBus radio: r=start R=stop (stop MOD first)\r\n"
                 "A7R2 publish: v=core w=MOD V=stop (no network PCM feedback)\r\n"
@@ -483,9 +483,9 @@ static void session(int fd)
             }
             if (esc_st == 0 && !menu_mode && ch=='7') {
                 int guard=media_mailbox_toggle_ftp_guard();
-                tn_puts(fd,guard<0?"\r\n-- FTP GUARD BUSY: FINISH/ABORT NTP LOAD --\r\n":
-                    guard?"\r\n-- FTP GUARD ON: ISOLATE FILESYSTEM DURING NTP LOAD --\r\n":
-                          "\r\n-- FTP GUARD OFF: NORMAL CONCURRENCY --\r\n");
+                tn_puts(fd,guard<0?"\r\n-- MEDIA LOAD ACTIVE: FINISH/ABORT FIRST --\r\n":
+                    guard?"\r\n-- MEDIA GUARD AUTO; SDRAM LAB FLAG ON --\r\n":
+                          "\r\n-- MEDIA GUARD AUTO; SDRAM LAB FLAG OFF --\r\n");
                 continue;
             }
             if (esc_st == 0 && !menu_mode && (ch=='e' || ch=='E')) {
