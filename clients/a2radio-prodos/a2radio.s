@@ -64,6 +64,8 @@ videx:
     lda #$8c
     jsr $c300
 start:
+    lda #1
+    sta display_ready
     PRINT banner
     lda #$24
     sta op
@@ -1036,8 +1038,14 @@ out:
     tya
     pha
     tsx
+    lda display_ready
+    beq :+
     lda $0103,x
     jsr native_out
+    jmp @restore
+:   lda $0103,x
+    jsr COUT
+@restore:
     pla
     tay
     pla
@@ -1106,6 +1114,7 @@ activemsg: .byte " ACTIVE ID: ",0
 titlemsg: .byte "NOW: ",0
 starts: .byte 5,71,137
 lengths: .byte 5,71,137,203
+display_ready: .byte 0
 provider: .byte 0
 view: .byte $25
 features: .byte 0

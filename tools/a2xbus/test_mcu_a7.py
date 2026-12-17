@@ -108,7 +108,7 @@ int main(void){
     assert(axpub_request(false));ticks(6000);
     assert(state==IDLE&&!wanted&&sockets==4);
     puts("PASS A7R1 disconnect, backoff reconnect and cancellation");
-    old_fpga=true;
+    old_fpga=true;network_fail=false;
     unsigned w0=writes,rd0=spi_reads,f0=frames;
     axpub_mod_submit(expected,AXB_MAX);assert(!mod_ring);
     assert(axpub_request_mod());ticks(100);
