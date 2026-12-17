@@ -156,6 +156,22 @@ def subscribe_blocks(host,source,stop,port=PORT):
             if h!=pcm.packet(pcm.PCM,seq,b)[:pcm.HEADER.size]:raise ValueError("invalid subscriber PCM")
             yield b;seq=(seq+1)&0xffffffff
 
+def resilient_subscribe_blocks(host,source,stop,port=PORT,*,retry_min=1.0,retry_max=5.0):
+    """Reconnect only on transport failures. Invalid frames stay fail-closed."""
+    delay=retry_min
+    while not stop.is_set():
+        try:
+            with closing(subscribe_blocks(host,source,stop,port)) as blocks:
+                for b in blocks:
+                    delay=retry_min
+                    yield b
+                return
+        except (OSError,EOFError) as exc:
+            print(f"AXSUB reconnect in {delay:g}s: {exc}",flush=True)
+            if stop.wait(delay):return
+            delay=min(retry_max,delay*2)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode",choices=["serve","list","listen"])
@@ -165,6 +181,7 @@ def main():
     p.add_argument("--subscribe",action="append",default=[],help="listener-ip:publisher-ip")
     p.add_argument("--source")
     p.add_argument("--device",type=int,help="sounddevice output index")
+    p.add_argument("--once",action="store_true",help="listen once, without reconnecting")
     a=p.parse_args()
     try:
         if a.mode=="serve":
@@ -178,7 +195,8 @@ def main():
             if not a.source:p.error("--source required")
             import sounddevice as sd
             stop=threading.Event()
-            with closing(subscribe_blocks(a.host,a.source,stop,a.port)) as blocks:
+            subscribe=subscribe_blocks if a.once else resilient_subscribe_blocks
+            with closing(subscribe(a.host,a.source,stop,a.port)) as blocks:
                 with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high",device=a.device) as out:
                     for b in blocks:out.write(b)
     except KeyboardInterrupt:pass

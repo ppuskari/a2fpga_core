@@ -119,6 +119,8 @@ void media_mailbox_request_probe(void);
 void media_mailbox_request_selftest(void);
 /* Async diagnostic request: serviced only at an idle NTP boundary. */
 void media_mailbox_request_spi_mhz(unsigned mhz);
+/* A7R1 asynchronous private SDRAM diagnostic, media task owns allocation. */
+void media_mailbox_request_sdram_diag(bool start);
 /* A4R4: nonblocking admission reservation, not a mutex. The single FTP
  * worker must pair each accepted filesystem command with leave. */
 bool media_mailbox_ftp_enter(void);

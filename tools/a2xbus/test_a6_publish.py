@@ -3,6 +3,7 @@ import socket
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import a2xbus_publish as pub
 import a2xbus_radio as pcm
@@ -80,6 +81,33 @@ class PublishTests(unittest.TestCase):
             pub.request(self.connection(SOURCE), pub.PUBLISH, FORMAT)
         with self.assertRaises(EOFError):
             pub.request(self.connection(OTHER), pub.SUBSCRIBE, socket.inet_aton(SOURCE))
+
+    def test_listener_reconnect_after_eof(self):
+        stop=threading.Event()
+        calls=[]
+        def fake(host,source,event,port):
+            calls.append(port)
+            if len(calls)==1:
+                raise EOFError("source temporarily unavailable")
+            yield b"first"
+            if len(calls)==2:
+                raise ConnectionResetError("server restarted")
+            yield b"second"
+        with patch.object(pub,"subscribe_blocks",fake):
+            stream=pub.resilient_subscribe_blocks("host",SOURCE,stop,retry_min=0.001,retry_max=0.002)
+            try:
+                self.assertEqual(next(stream),b"first")
+                self.assertEqual(next(stream),b"first")
+                self.assertEqual(next(stream),b"second")
+                self.assertEqual(len(calls),3)
+            finally:
+                stop.set();stream.close()
+        def invalid(*args):
+            raise ValueError("invalid subscriber PCM")
+            yield b""
+        with patch.object(pub,"subscribe_blocks",invalid):
+            with self.assertRaisesRegex(ValueError,"invalid subscriber PCM"):
+                next(pub.resilient_subscribe_blocks("host",SOURCE,threading.Event(),retry_min=0.001))
 
     def test_listener_queue_bounds_and_isolation(self):
         fast, slow = pub.Listener(), pub.Listener()

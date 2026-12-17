@@ -3,13 +3,24 @@
 #include <string.h>
 static smm_stage_info_t stage;
 static uint32_t crc_state, scan_crc, scan_pos;
-#define SMM_STEP_BYTES 4096u
+#define SMM_STEP_BYTES 1024u /* A7R1: bounded scan/generate work per mailbox step */
 #define SMM_CRC_SEGMENT 32768u
 /* Cumulative source CRC checkpoints, one per 32 KiB or final partial segment.
  * 152 entries = 608 bytes at the full 4.75 MiB capacity. No heap. */
 static uint32_t source_crc[(SMM_CAPACITY+SMM_CRC_SEGMENT-1u)/SMM_CRC_SEGMENT];
 static uint32_t scan_segment_start,scan_segment_crc;
 static bool scan_retry_segment,scan_retry_full,scan_segment_used_burst;
+/* Count mismatches before fallback destroys the evidence. No per-byte logging. */
+static void stage_read_diag(uint32_t addr,const uint8_t *expected,const uint8_t *actual,uint16_t n){
+    for(unsigned i=0;i<n;i++){
+        uint8_t delta=expected[i]^actual[i];
+        if(!delta)continue;
+        if(!stage.first_bad_addr){stage.first_bad_addr=addr+i;
+            stage.first_bad_expected=expected[i];stage.first_bad_actual=actual[i];}
+        if(delta==0x20u){if(actual[i]&0x20u)stage.bit5_high++;else stage.bit5_low++;}
+        else stage.other_bits++;
+    }
+}
 #ifdef A2_SMM_BURST
 static bool burst_write_ok;
 static uint32_t read_retry_at[4];
@@ -33,6 +44,7 @@ static void checked_read(uint32_t addr,const uint8_t *expected,uint8_t *got,uint
             fpga_spi_smm_burst_read(addr,got,k);
             stage.burst_read_bytes+=k;
             if(memcmp(got,expected,k)){
+                stage_read_diag(addr,expected,got,k);
                 stage.read_misses[level-1]++;
                 stage.burst_read_fallbacks++;
                 read_retry_at[level]=pos+SMM_READ_COOLDOWN;
@@ -60,7 +72,7 @@ static uint32_t crc_byte(uint32_t crc,uint8_t b){
     return (crc>>4)^crc_nibble[crc&15u];
 }
 bool smm_ntp_begin(uint32_t bytes){
-    if(stage.state!=SMM_STAGE_IDLE||bytes<9u)return false;
+    if(stage.state!=SMM_STAGE_IDLE||smm_diag_active()||bytes<9u)return false;
     if(!smm_alloc(SMM_NTP,bytes,512,&stage.region))return false;
     stage.received=0;stage.crc=0;stage.read_retries=0;
     stage.burst_write_bytes=stage.burst_read_bytes=0;
@@ -99,6 +111,7 @@ bool smm_ntp_push(const uint8_t *data,uint16_t bytes){
         fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,got,n);
 #endif
         if(memcmp(got,data,n)){
+            stage_read_diag(addr,data,got,n);
             unsigned i=0;while(i<n && got[i]==data[i])i++;
             stage.fault_addr=addr+i;stage.fault_expected=data[i];stage.fault_actual=got[i];
             /* Retry read only: never hide an uncertain write by rewriting. */
@@ -212,8 +225,20 @@ int smm_ntp_scan_step(void){
         stage.scan_frames[level]++;
         for(unsigned i=0;i<n;i++)scan_crc=crc_byte(scan_crc,b[i]);
         scan_pos+=n;budget-=n;
-        if(!scan_retry_full && (scan_pos%SMM_CRC_SEGMENT==0||scan_pos==stage.region.size)){
-            if(scan_crc!=source_crc[(scan_pos-1u)/SMM_CRC_SEGMENT]){
+        if(scan_pos%SMM_CRC_SEGMENT==0||scan_pos==stage.region.size){
+            const uint32_t expected=source_crc[(scan_pos-1u)/SMM_CRC_SEGMENT];
+            if(scan_retry_full){
+                if(scan_crc!=expected && !stage.scan_full_bad_end){
+                    stage.scan_full_bad_end=scan_pos;stage.scan_full_bad_expected=expected^UINT32_MAX;
+                    stage.scan_full_bad_actual=scan_crc^UINT32_MAX;
+                }
+                continue;
+            }
+            if(scan_crc!=expected){
+                if(!stage.scan_bad_end){
+                    stage.scan_bad_end=scan_pos;stage.scan_bad_expected=expected^UINT32_MAX;
+                    stage.scan_bad_actual=scan_crc^UINT32_MAX;
+                }
                 if(!scan_retry_segment && scan_segment_used_burst){
                     stage.scan_segment_retries++;
                     scan_retry_segment=true;
@@ -245,10 +270,87 @@ int smm_ntp_scan_step(void){
             scan_retry_full=true;scan_pos=0;scan_crc=UINT32_MAX;
             return 0;
         }
-        stage.fault_reason=5;stage.fault_addr=stage.region.base;stage.state=SMM_STAGE_FAULT;return -1;
+        stage.fault_reason=5;
+        /* CRC locates the first disagreeing prefix, not an individual byte. */
+        stage.fault_addr=stage.region.base+(stage.scan_full_bad_end?((stage.scan_full_bad_end-1u)/SMM_CRC_SEGMENT)*SMM_CRC_SEGMENT:0u);
+        stage.state=SMM_STAGE_FAULT;return -1;
     }
     stage.scan_verified=1;
     return 1;
+}
+
+/* Private-memory A7R1 lab. Two write methods and three independent read
+ * methods; read each complete allocation after writing. No SD/FTP or DOC writes.
+ * Static state, maximum 512 bytes per step (64 for single-byte transactions). */
+static smm_region_t diag_region;
+static smm_diag_info_t diag_result;
+static uint32_t diag_pos;
+static unsigned diag_write,diag_phase; /* 0 write; 1..3 read */
+static uint8_t diag_pattern(uint32_t off,unsigned pass){
+    return (uint8_t)(off^(off>>8)^(off>>16)^(pass?0xffu:0u));
+}
+bool smm_diag_active(void){return diag_region.handle!=0;}
+const smm_diag_info_t *smm_diag_info(void){return &diag_result;}
+bool smm_diag_begin(void){
+    if(smm_diag_active() || stage.state!=SMM_STAGE_IDLE)return false;
+    if(!smm_alloc(SMM_MEDIA,SMM_DIAG_BYTES,512,&diag_region))return false;
+    memset(&diag_result,0,sizeof diag_result);
+    diag_result.base=diag_region.base;
+#ifdef A2_SMM_BURST
+    diag_result.write_modes=2;diag_result.read_modes=3;
+#else
+    diag_result.write_modes=1;diag_result.read_modes=2;
+#endif
+    diag_pos=0;diag_write=0;diag_phase=0;
+    return true;
+}
+bool smm_diag_abort(void){
+    if(!diag_region.handle)return true;
+    if(!smm_free(SMM_MEDIA,diag_region.handle))return false;
+    memset(&diag_region,0,sizeof diag_region);return true;
+}
+static void diag_compare(smm_diag_count_t *c,uint32_t off,const uint8_t *got,uint16_t n){
+    for(unsigned i=0;i<n;i++){
+        uint8_t exp=diag_pattern(off+i,diag_write),delta=exp^got[i];
+        c->tested++;
+        if(!delta)continue;
+        if(!c->errors){c->first_addr=diag_region.base+off+i;c->first_expected=exp;c->first_actual=got[i];}
+        c->errors++;
+        if(delta==0x20u){if(got[i]&0x20u)c->bit5_high++;else c->bit5_low++;}
+        else c->other_bits++;
+    }
+}
+int smm_diag_step(void){
+    if(!smm_diag_active())return -1;
+    if(diag_write>=diag_result.write_modes)return smm_diag_abort()?1:-1;
+    uint8_t b[32];
+    unsigned budget=diag_phase==1?64u:512u;
+    while(budget && diag_pos<diag_region.size){
+        uint16_t n=diag_phase==1?1u:sizeof b;
+        if(n>budget)n=(uint16_t)budget;
+        if(n>diag_region.size-diag_pos)n=(uint16_t)(diag_region.size-diag_pos);
+        uint32_t addr=diag_region.base+diag_pos;
+        if(!diag_phase){
+            for(unsigned i=0;i<n;i++)b[i]=diag_pattern(diag_pos+i,diag_write);
+#ifdef A2_SMM_BURST
+            if(diag_write)fpga_spi_smm_burst_write(addr,b,n);else
+#endif
+            fpga_spi_xfer_write(FPGA_SPACE_SDRAM,addr,b,n);
+        }else{
+#ifdef A2_SMM_BURST
+            if(diag_phase==3)fpga_spi_smm_burst_read(addr,b,n);else
+#endif
+            fpga_spi_xfer_read(FPGA_SPACE_SDRAM,addr,b,n);
+            diag_compare(&diag_result.counts[diag_write][diag_phase-1],diag_pos,b,n);
+        }
+        diag_pos+=n;budget-=n;
+    }
+    if(diag_pos<diag_region.size)return 0;
+    diag_pos=0;
+    if(++diag_phase<=diag_result.read_modes)return 0;
+    diag_phase=0;
+    if(++diag_write<diag_result.write_modes)return 0;
+    return smm_diag_abort()?1:-1;
 }
 
 #ifdef A2_SMM_STREAM

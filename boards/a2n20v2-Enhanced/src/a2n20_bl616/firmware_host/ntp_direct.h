@@ -2,6 +2,9 @@
 #define NTP_DIRECT_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "smm_ntp_stage.h"
+/* Failure snapshot survives allocation cleanup; media task owns it. */
+const smm_stage_info_t *ntp_direct_fault_info(void);
 /* Owned by media task only. Step is bounded; does not arm the DOC lease.
  * READY is published only after independent source CRC and full scan. */
 enum { NTP_DIRECT_MORE=0,NTP_DIRECT_DONE=1,NTP_DIRECT_ERROR=-1 };

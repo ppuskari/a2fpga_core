@@ -9,6 +9,8 @@ static const ntp_source_ops_t *src;
 static uint32_t size,pos,crc;
 static bool owned,scanning,opened;
 static uint8_t error;
+static smm_stage_info_t failure_stage;
+const smm_stage_info_t *ntp_direct_fault_info(void){return &failure_stage;}
 /* Retained only for mismatch diagnostics after staging closes its FIL. */
 static char reference_path[128];
 static uint32_t reference_size,reference_handle;
@@ -34,12 +36,14 @@ bool ntp_direct_cancel(void){
 }
 static int fail(uint8_t e){
     error=e;
+    failure_stage=smm_ntp_info(); /* capture before abort clears stage */
     if(!ntp_direct_cancel())error=NTP_DIRECT_ERR_CANCEL;
     return NTP_DIRECT_ERROR;
 }
 bool ntp_direct_begin(unsigned source,const char *path){
     if(owned||opened||smm_ntp_info().state!=SMM_STAGE_IDLE)return false;
     reference_path[0]=0;reference_size=reference_handle=0;
+    memset(&failure_stage,0,sizeof failure_stage);
     error=0;src=ntp_source_find(source);
     if(!src){error=NTP_DIRECT_ERR_PROVIDER;return false;}
     if(!path||!path[0]||!src->open(path,&size)){
@@ -62,8 +66,8 @@ int ntp_direct_step(void){
         if(!rc)return NTP_DIRECT_MORE;
         owned=scanning=false;src=0;return NTP_DIRECT_DONE;
     }
-    /* At most two 1KiB reads per step, then return to mailbox service. */
-    for(unsigned chunk=0;chunk<2 && pos<size;chunk++){
+    /* A7R1: one 1KiB read/write per step so audio gets regular bus opportunities. */
+    for(unsigned chunk=0;chunk<1 && pos<size;chunk++){
         uint32_t left=size-pos;
         uint16_t n=left<sizeof data?(uint16_t)left:(uint16_t)sizeof data;
         uint16_t got=0;

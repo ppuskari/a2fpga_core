@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 static uint8_t ram[SMM_CAPACITY];
-static bool corrupt;
+static bool corrupt,force_bit5;
 #ifdef A2_SMM_STREAM
 static uint8_t lease_regs[11]={'N','T','S','1',0,0,0,0,0,0,2};
 static bool hold_drain,hold_config;
@@ -49,6 +49,7 @@ void fpga_spi_xfer_read(uint8_t space,uint32_t addr,uint8_t *data,uint16_t len){
 #endif
     assert(space==FPGA_SPACE_SDRAM&&addr>=SMM_BASE&&addr<=SMM_END&&len<=SMM_END-addr);
     memcpy(data,ram+addr-SMM_BASE,len);if(corrupt)data[0]^=1;
+    if(force_bit5)for(unsigned i=0;i<len;i++)data[i]|=0x20u;
 }
 #ifdef A2_SMM_BURST
 void fpga_spi_smm_burst_write(uint32_t addr,const uint8_t *data,uint16_t len){
@@ -109,7 +110,10 @@ int main(void){
     assert(smm_ntp_begin(64));assert(smm_ntp_push(adaptive,64));a=smm_ntp_info();
     assert(smm_ntp_commit(a.crc));ram[a.region.base-SMM_BASE]^=1;
     int scan_rc;do{scan_rc=smm_ntp_scan_step();}while(scan_rc==0);
-    assert(scan_rc==-1&&smm_ntp_info().scan_full_retries==1&&smm_ntp_abort());
+    assert(scan_rc==-1&&smm_ntp_info().scan_full_retries==1);
+    a=smm_ntp_info();assert(a.scan_bad_end==64 && a.scan_full_bad_end==64 && a.fault_reason==5);
+    assert(a.scan_bad_actual!=a.scan_bad_expected && a.scan_full_bad_actual!=a.scan_full_bad_expected);
+    assert(smm_ntp_abort());
 #endif
     smm_region_t mod;assert(smm_alloc(SMM_MOD_SAMPLE,128*1024,2048,&mod));memset(ram+mod.base-SMM_BASE,0x69,mod.size);
     const uint32_t size=4608u*1024u;assert(smm_ntp_begin(size));
@@ -142,5 +146,27 @@ int main(void){
 #endif
     smm_ntp_abort();assert(smm_free(SMM_MOD_SAMPLE,mod.handle));
     smm_stats_t stats;smm_snapshot(&stats,NULL);assert(stats.free_bytes==SMM_CAPACITY);
+    /* Private diagnostic: two write paths, independent read widths, exact
+     * bit-5 high classification under fault injection. */
+    assert(smm_diag_begin()&&!smm_diag_begin());
+    while(smm_diag_step()==0){}
+    assert(!smm_diag_active());
+    const smm_diag_info_t *d=smm_diag_info();
+    for(unsigned w=0;w<d->write_modes;w++)for(unsigned r=0;r<d->read_modes;r++){
+        const smm_diag_count_t *c=&d->counts[w][r];
+        assert(c->tested==SMM_DIAG_BYTES && !c->errors);
+    }
+    assert(smm_diag_begin());force_bit5=true;
+    while(smm_diag_step()==0){}
+    force_bit5=false;assert(!smm_diag_active());
+    for(unsigned w=0;w<d->write_modes;w++)for(unsigned r=0;r<d->read_modes;r++){
+        const smm_diag_count_t *c=&d->counts[w][r];
+        assert(c->tested==SMM_DIAG_BYTES && c->errors==SMM_DIAG_BYTES/2u);
+        assert(c->bit5_high==c->errors && !c->bit5_low && !c->other_bits);
+        assert(c->first_actual==(uint8_t)(c->first_expected|0x20u));
+    }
+    assert(smm_diag_begin()&&smm_diag_abort()&&!smm_diag_active());
+    smm_snapshot(&stats,NULL);assert(stats.free_bytes==SMM_CAPACITY);
+    puts("PASS A7R1 private SDRAM diagnostic and bit-5 injection");
     puts("PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release");
 }

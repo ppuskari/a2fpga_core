@@ -1,7 +1,7 @@
-name: M10 A2AUDIO A7
+name: M10 A2AUDIO A7R1
 on:
   push:
-    branches: ['petar/m10-a2audio-a7']
+    branches: ['petar/m10-a2audio-a7r1']
   workflow_dispatch:
 jobs:
   build:
@@ -17,6 +17,15 @@ jobs:
           python3 -m py_compile *.py
           python3 test_mcu_a5r1.py
           python3 test_mcu_a7.py
+      - name: SDRAM bytewise, burst and stream regression
+        run: |
+          ROOT=boards/a2n20v2-Enhanced
+          H="$ROOT/src/a2n20_bl616/firmware_host"
+          S="$ROOT/src/a2n20_bl616/firmware"
+          for FLAGS in "" "-DA2_SMM_BURST" "-DA2_SMM_BURST -DA2_SMM_STREAM"; do
+            gcc -std=c11 -O2 -Wall -Wextra -Werror $FLAGS -I"$H" -I"$S" "$ROOT/tests/test_smm_ntp_stage.c" "$H/sdram_manager.c" "$H/smm_ntp_stage.c" -o /tmp/smm-ntp-a7r1
+            /tmp/smm-ntp-a7r1
+          done
       - run: |
           iverilog -g2012 -s a7_audio_capture_tb -o /tmp/a7_capture boards/a2n20v2-Enhanced/hdl/mcu_audio_capture.sv tests/a7_audio_capture_tb.sv
           vvp /tmp/a7_capture
@@ -25,19 +34,19 @@ jobs:
           ca65 -g clients/a2radio-prodos/a2radio.s -o build/a2radio/a2radio.o
           ld65 -C clients/a2radio-prodos/prodos.cfg -m build/a2radio/A2RADIO.map build/a2radio/a2radio.o -o build/a2radio/A2RADIO.SYSTEM
           python3 clients/a2radio-prodos/test_client.py build/a2radio/A2RADIO.SYSTEM
-          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7.po
-          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7.po
+          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R1.po
+          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R1.po
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
           cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_publish.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
-          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7-desktop.zip *.py *.json
+          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7R1-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2AUDIO-A7
+          name: M10-A2AUDIO-A7R1
           path: |
             build/a2radio/A2RADIO.SYSTEM
             build/a2radio/A2RADIO.map
-            build/a2radio/M10-A2AUDIO-A7.po
-            build/a2radio/M10-A2AUDIO-A7-desktop.zip
+            build/a2radio/M10-A2AUDIO-A7R1.po
+            build/a2radio/M10-A2AUDIO-A7R1-desktop.zip
           if-no-files-found: error

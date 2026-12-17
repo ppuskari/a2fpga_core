@@ -488,6 +488,11 @@ static void session(int fd)
                           "\r\n-- FTP GUARD OFF: NORMAL CONCURRENCY --\r\n");
                 continue;
             }
+            if (esc_st == 0 && !menu_mode && (ch=='e' || ch=='E')) {
+                media_mailbox_request_sdram_diag(ch=='e');
+                tn_puts(fd,ch=='e'?"\r\n-- SMM R1 LAB START REQUESTED --\r\n":"\r\n-- SMM R1 LAB STOP REQUESTED --\r\n");
+                continue;
+            }
             if (esc_st == 0 && !menu_mode && (ch=='8' || ch=='9')) {
                 media_mailbox_request_spi_mhz(ch=='8'?10u:20u);
                 tn_puts(fd,"\r\n-- SPI RATE REQUESTED; CHECK CONSOLE RESULT --\r\n");

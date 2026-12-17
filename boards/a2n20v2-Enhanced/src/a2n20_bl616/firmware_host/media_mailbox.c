@@ -82,6 +82,9 @@ static media_mailbox_info_t s_info;
 static volatile uint32_t s_probe_requested;
 static volatile uint32_t s_selftest_requested;
 static volatile uint32_t s_spi_requested;
+#if defined(A2_SMM_ENABLED) && defined(A2_NTP_DIRECT)
+static volatile uint32_t s_sdram_diag_requested;
+#endif
 /* R6: short read-only FTP claims and a leased NTP reservation.
  * Mutation transactions retain their original exclusive lifetime. */
 #define R4_ISOLATE 1u
@@ -191,6 +194,14 @@ void media_mailbox_request_spi_mhz(unsigned mhz)
 {
     if(mhz==10u || mhz==20u)
         __atomic_store_n(&s_spi_requested,mhz,__ATOMIC_RELEASE);
+}
+
+void media_mailbox_request_sdram_diag(bool start){
+#if defined(A2_SMM_ENABLED) && defined(A2_NTP_DIRECT)
+    __atomic_store_n(&s_sdram_diag_requested,start?1u:2u,__ATOMIC_RELEASE);
+#else
+    (void)start;
+#endif
 }
 
 static void mb_write(uint32_t addr,uint8_t v)
@@ -675,14 +686,25 @@ static void mb_log_status(void)
 }
 
 #ifdef A2_SMM_ENABLED
-static void smm_log_fault(void){
-    const smm_stage_info_t st=smm_ntp_info();
+static void smm_log_r1(const smm_stage_info_t *st){
+    osd_log("SMM R1 BIT5HI=%lu LO=%lu OTHER=%lu",(unsigned long)st->bit5_high,(unsigned long)st->bit5_low,(unsigned long)st->other_bits);
+    if(st->first_bad_addr)
+        osd_log("SMM R1 FIRST=%06lX EXP=%02X GOT=%02X XOR=%02X",(unsigned long)st->first_bad_addr,(unsigned)st->first_bad_expected,(unsigned)st->first_bad_actual,(unsigned)(st->first_bad_expected^st->first_bad_actual));
+    if(st->scan_bad_end)
+        osd_log("SMM R1 SCAN PREFIX=%lu EXP=%08lX GOT=%08lX",(unsigned long)st->scan_bad_end,(unsigned long)st->scan_bad_expected,(unsigned long)st->scan_bad_actual);
+    if(st->scan_full_bad_end)
+        osd_log("SMM R1 FULL PREFIX=%lu EXP=%08lX GOT=%08lX",(unsigned long)st->scan_full_bad_end,(unsigned long)st->scan_full_bad_expected,(unsigned long)st->scan_full_bad_actual);
+}
+static void smm_log_fault_info(const smm_stage_info_t *p){
+    const smm_stage_info_t st=*p;
     osd_log("SMM FAULT=%u RX=%lu",(unsigned)st.fault_reason,(unsigned long)st.received);
     osd_log("SMM ADDR=%06lX EXP=%02X GOT=%02X",(unsigned long)st.fault_addr,(unsigned)st.fault_expected,(unsigned)st.fault_actual);
     osd_log("SMM BURST W=%lu R=%lu",(unsigned long)st.burst_write_bytes,(unsigned long)st.burst_read_bytes);
     osd_log("SMM FALLBACK W=%lu R=%lu",(unsigned long)st.burst_write_fallbacks,(unsigned long)st.burst_read_fallbacks);
     osd_log("SMM RETRIES=%lu OVF=%u/%u",(unsigned long)st.read_retries,(unsigned)s_info.overflows,(unsigned)s_ntp_overflow_start);
+    smm_log_r1(p);
 }
+static void smm_log_fault(void){const smm_stage_info_t st=smm_ntp_info();smm_log_fault_info(&st);}
 /* Flush only data owned by this receiving allocation. A fault discards
  * pending bytes; abort/new begin clear the accumulator. */
 static bool smm_flush_pending(void){
@@ -973,6 +995,9 @@ static uint8_t copy_step(void){
 #endif
 static uint8_t mb_handle_cmd(uint8_t cmd)
 {
+#if defined(A2_SMM_ENABLED) && defined(A2_NTP_DIRECT)
+    if(smm_diag_active())return MEDIA_RESULT_SMM_BUSY;
+#endif
 #ifdef A2_NTP_DIRECT
     if(cmd==MEDIA_CMD_NTP_DIAG_CAPS)return s_m2_hw?0x5au:MEDIA_RESULT_M2_OLD_FPGA;
     if(cmd==MEDIA_CMD_NTP_DIAG_HW){
@@ -1046,7 +1071,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             if(!ntp_direct_active())r4_ntp_leave();
             else{s_r6_cancel_pending=true;s_r6_cancel_ms=smm_now_ms();}
             osd_log("NTP DIRECT E=%u",(unsigned)ntp_direct_error());
-            smm_log_fault();
+            smm_log_fault_info(ntp_direct_fault_info());
             return MEDIA_RESULT_SMM_VERIFY;
         }
         if(rc){
@@ -1060,6 +1085,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
             osd_log("NTP R2 SCAN SEG=%lu FULL=%lu BURST=%lu BYTE=%lu",
                     (unsigned long)done.scan_segment_retries,(unsigned long)done.scan_full_retries,
                     (unsigned long)done.scan_burst_bytes,(unsigned long)done.scan_bytewise_bytes);
+            smm_log_r1(&done);
         }
         return rc?MEDIA_RESULT_SMM_DONE:MEDIA_RESULT_OK;
     }
@@ -1509,7 +1535,7 @@ static void mb_spi_request(bool online)
 #ifdef A2_SMM_ENABLED
        || smm_ntp_info().state!=SMM_STAGE_IDLE
 #ifdef A2_NTP_DIRECT
-       || ntp_direct_active() || s_copy_active || s_wave_active
+       || ntp_direct_active() || s_copy_active || s_wave_active || smm_diag_active()
 #endif
 #endif
     ){
@@ -1535,6 +1561,49 @@ static void r6_cancel_poll(bool online)
             osd_log("NTP R6 CANCEL COMPLETE");
         }
     }
+}
+#endif
+
+#if defined(A2_SMM_ENABLED) && defined(A2_NTP_DIRECT)
+static void mb_sdram_diag(bool online){
+    unsigned req=__atomic_exchange_n(&s_sdram_diag_requested,0u,__ATOMIC_ACQ_REL);
+    if(req==2 || (!online && smm_diag_active())){
+        if(smm_diag_active() && smm_diag_abort()){r4_ntp_leave();osd_log("SMM R1 LAB STOP");}
+        return;
+    }
+    if(req==1 && !smm_diag_active()){
+        const mod_pcm_status_t mod=mod_audio_status();
+        const uint32_t adm=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+        if(!online || !s_m2_hw || s_test_active || s_m2_armed || s_m2_scan_active ||
+           s_m2_fs_stage!=M2_FS_NONE || axradio_active() || s_info.queued ||
+           (s_info.flags&MB_F_CMD_PENDING) || mod==MOD_PCM_PLAYING ||
+           mod==MOD_PCM_LOADING || mod==MOD_PCM_SELECTED || ntp_direct_active() ||
+           s_copy_active || s_wave_active || s_r6_cancel_pending ||
+           smm_ntp_info().state!=SMM_STAGE_IDLE || !(adm&R4_ISOLATE) || (adm&R4_FTP)){
+            osd_log("SMM R1 LAB BUSY: STOP PLAYER/FTP; FTP GUARD ON");return;
+        }
+        if(!r4_ntp_enter()){osd_log("SMM R1 LAB FTP BUSY");return;}
+        if(!smm_diag_begin()){r4_ntp_leave();osd_log("SMM R1 LAB ALLOC FAILED");return;}
+        osd_log("SMM R1 LAB START BASE=%06lX N=%lu HZ=%lu",
+            (unsigned long)smm_diag_info()->base,(unsigned long)SMM_DIAG_BYTES,
+            (unsigned long)fpga_spi_clock_hz());
+    }
+    if(!smm_diag_active())return;
+    int rc=smm_diag_step();
+    if(!rc)return;
+    if(rc<0){osd_log("SMM R1 LAB CLEANUP FAILED: REBOOT BEFORE TEST");return;}
+    const smm_diag_info_t *r=smm_diag_info();
+    static const char *wname[]={"BYTE","BURST"};
+    static const char *rname[]={"SINGLE","BYTE","BURST"};
+    uint32_t errors=0;
+    for(unsigned w=0;w<r->write_modes;w++)for(unsigned m=0;m<r->read_modes;m++){
+        const smm_diag_count_t *c=&r->counts[w][m];errors+=c->errors;
+        osd_log("SMM R1 LAB W=%s R=%s N=%lu ERR=%lu",wname[w],rname[m],(unsigned long)c->tested,(unsigned long)c->errors);
+        osd_log("SMM R1 LAB HI=%lu LO=%lu OTHER=%lu",(unsigned long)c->bit5_high,(unsigned long)c->bit5_low,(unsigned long)c->other_bits);
+        if(c->errors)osd_log("SMM R1 LAB FIRST=%06lX EXP=%02X GOT=%02X",(unsigned long)c->first_addr,(unsigned)c->first_expected,(unsigned)c->first_actual);
+    }
+    r4_ntp_leave();
+    osd_log("SMM R1 LAB %s ERR=%lu",errors?"FAIL":"PASS",(unsigned long)errors);
 }
 #endif
 
@@ -1572,7 +1641,7 @@ void media_mailbox_task(void *arg)
 #ifdef A2_NTP_DIRECT
         /* Never release the load reservation while provider cancellation
          * is still outstanding. A pending admission is separately leased. */
-        if(!ntp_direct_active() && (!online || smm_ntp_info().state==SMM_STAGE_IDLE))
+        if(!ntp_direct_active() && !smm_diag_active() && (!online || smm_ntp_info().state==SMM_STAGE_IDLE))
             r4_ntp_leave();
         r6_expire_pending(online);
 #endif
@@ -1581,6 +1650,9 @@ void media_mailbox_task(void *arg)
         if(online)axctl_poll();else axctl_cancel();
         m2_scan_step();
         mb_spi_request(online);
+#if defined(A2_SMM_ENABLED) && defined(A2_NTP_DIRECT)
+        mb_sdram_diag(online);
+#endif
         if(online && !s_prev_online) {
             osd_log("M1 ROMLESS MEDIA: SLOT3 SPI7 READY");
             if(s_m2_hw)

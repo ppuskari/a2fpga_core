@@ -13,7 +13,7 @@ HARNESS=r"""
 #include "a2xbus_publish.c"
 static uint64_t clock_us;
 static unsigned writes,pops,sockets,closes,frames,txlen,rxpos,rxlen;
-static bool old_fpga,sim_enabled,sim_ready,corrupt_fast,corrupt_slow;
+static bool old_fpga,sim_enabled,sim_ready,corrupt_fast,corrupt_slow,network_fail;
 static uint8_t wire_tx[AXB_HEADER+AXB_MAX],ack[28],expected[AXB_MAX];
 void *netif_default=(void *)1;
 uint64_t bflb_mtimer_get_time_us(void){return clock_us;}
@@ -55,6 +55,7 @@ int lwip_setsockopt(int f,int l,int o,const void*p,socklen_t n){
 }
 int lwip_send(int f,const void *p,size_t n,int flags){
     (void)flags;assert(f==3);
+    if(network_fail){errno=ECONNRESET;return -1;}
     if(n>113)n=113;
     assert(txlen+n<=sizeof wire_tx);
     memcpy(wire_tx+txlen,p,n);txlen+=(unsigned)n;
@@ -96,6 +97,17 @@ int main(void){
     corrupt_slow=true;assert(axpub_request(true));ticks(100);
     assert(state==IDLE&&!sim_enabled&&closes==2&&frames==1&&pops==2);
     assert(spi_errors==2); /* corrupt immutable bank never acknowledged */
+    corrupt_fast=corrupt_slow=false;
+    assert(axpub_request(true));ticks(100);assert(state==CAPTURE&&frames==2&&sockets==3);
+    sim_ready=true;network_fail=true;ticks(100);
+    assert(state==WAIT_RETRY&&!sim_enabled&&closes==3);
+    network_fail=false;ticks(1500);
+    assert(state==CAPTURE&&frames==3&&sockets==4&&reconnects==1);
+    sim_ready=true;network_fail=true;ticks(100);
+    assert(state==WAIT_RETRY&&!sim_enabled&&closes==4);
+    assert(axpub_request(false));ticks(6000);
+    assert(state==IDLE&&!wanted&&sockets==4);
+    puts("PASS A7R1 disconnect, backoff reconnect and cancellation");
     puts("PASS A7 native publisher: old FPGA gate, stale bank flush, partial TCP, CRC fallback, stop and bad bank fail-closed");
     return 0;
 }
