@@ -1,0 +1,22 @@
+name: A7R2 client source recovery audit
+on:
+  push:
+    branches: ['petar/m10-a2audio-a7r2']
+    paths: ['.github/workflows/a7r2-client-audit.yml']
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          import base64,sys
+          sys.path.insert(0,'clients/player-recovery')
+          from package import root,extract
+          from pathlib import Path
+          x=Path('deployment/A2MEDIA-UNIVERSAL-V1.po').read_bytes()
+          _,_,entries,_,_=root(x)
+          for name in ('A2MEDIA.SYSTEM','NTPDIAG.SYSTEM','A2NTP.BIN','A2MOD.BIN','A2RADIO.BIN'):
+              b=extract(x,entries[name])
+              print('BIN64',name,base64.b64encode(b).decode('ascii'),flush=True)
+          PY
