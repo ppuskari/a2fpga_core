@@ -1,0 +1,57 @@
+name: A7R1 Universal player merge
+on:
+  push:
+    branches: ['petar/m10-a7r1-universal-merge']
+    paths:
+      - 'deployment/A2MEDIA-UNIVERSAL-V1.po'
+      - 'clients/player-recovery/merge_universal.py'
+      - '.github/workflows/a7r1-universal-merge.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check uploaded Universal image
+        id: input
+        run: |
+          if [ ! -f deployment/A2MEDIA-UNIVERSAL-V1.po ]; then
+            echo 'Universal image not uploaded yet.'
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$(stat -c %s deployment/A2MEDIA-UNIVERSAL-V1.po)" = 8388608
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.input.outputs.ready == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y cc65
+      - if: steps.input.outputs.ready == 'true'
+        run: python3 -m pip install py65
+      - name: Compile and test standalone clients
+        if: steps.input.outputs.ready == 'true'
+        run: |
+          mkdir -p build/universal
+          ca65 -g clients/a2radio-prodos/a2radio.s -o build/universal/a2radio.o
+          ld65 -C clients/a2radio-prodos/prodos.cfg build/universal/a2radio.o -o build/universal/A2RADIO.SYSTEM
+          python3 clients/a2radio-prodos/test_client.py build/universal/A2RADIO.SYSTEM
+          ca65 -g clients/player-recovery/a2media_m2.s -o build/universal/a2mod.o
+          ld65 -C clients/player-recovery/prodos8-system.cfg build/universal/a2mod.o -o build/universal/A2MOD.SYSTEM
+          python3 clients/player-recovery/check_sys.py build/universal/A2MOD.SYSTEM
+      - name: Merge and verify
+        if: steps.input.outputs.ready == 'true'
+        run: |
+          set -o pipefail
+          python3 clients/player-recovery/merge_universal.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/universal/A2MOD.SYSTEM build/universal/A2RADIO.SYSTEM build/universal/A2MEDIA-UNIVERSAL-V1-A7R1.po | tee build/universal/CATALOG.txt
+          cd build/universal
+          test "$(stat -c %s A2MEDIA-UNIVERSAL-V1-A7R1.po)" = 8388608
+          sha256sum A2MEDIA-UNIVERSAL-V1-A7R1.po > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: steps.input.outputs.ready == 'true'
+        with:
+          name: A2MEDIA-UNIVERSAL-V1-A7R1
+          path: |
+            build/universal/A2MEDIA-UNIVERSAL-V1-A7R1.po
+            build/universal/CATALOG.txt
+            build/universal/SHA256SUMS.txt
+          if-no-files-found: error
