@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A7R2 candidate: hash-pinned native display shims on the exact Universal V1.
+"""A7R3 candidate: hash-pinned native display shims on the exact Universal V1.
 The original source for the launcher/NTP/overlay is not available in git.
-Only audited 6502 COUT/PRBYTE operands and the radio browse entry are changed.
+Audited display and NTP jukebox failure edits; R5 rollback unchanged.
 MOD overlay and older R5 rollback are preserved. No blanket binary search.
 """
 import json, subprocess, sys, tempfile
@@ -22,6 +22,8 @@ def assemble(name, spec, directory):
     names=["native_out"] if launcher else ["native_out","native_hex"]
     if overlay:
         src+=(HERE/"radio_browse.inc").read_text(); names.append("radio_browse")
+    if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
+        src+=(HERE/"ntp_juke_pause.inc").read_text(); names.append("ntp_juke_pause")
     tmp=directory/"shim.s"; obj=directory/"shim.o"; out=directory/"shim.bin"
     cfg=directory/"shim.cfg"; labels=directory/"shim.lbl"
     tmp.write_text('.setcpu "6502"\n.segment "CODE"\n.export '+','.join(names)+'\n'+src)
@@ -85,6 +87,41 @@ def test_shim(data,syms,origin,launcher):
     mem[0xbf98]=0
     call(out,0xcf)
     print("PASS native cursor/line/page and Videx passthrough",hex(origin))
+def patch_ntp_pause(name,new,labels):
+    site={"NTPDIAG.SYSTEM":0x29aa,"A2NTP.BIN":0x2918}[name]-0x2000
+    assert new[site:site+10]==bytes.fromhex("a9f0a265202a654c1a6b")
+    # The original retry ceilings are five restages and five copy retries.
+    for address,counter in ((0x5466,0x95),(0x6025,0x96)):
+        off=address-0x2000
+        assert new[off:off+5]==bytes([0xad,counter,0x65,0xc9,5])
+    old=b"SKIP FAILED SONG. CHECK FTP GUARD.\r\0"
+    msg=b"JUKE PAUSED. RETRY SAME SONG.\r\0"
+    off=0x65f0-0x2000
+    assert new[off:off+len(old)]==old and len(msg)<=len(old)
+    new[off:off+len(old)]=msg.ljust(len(old),b"\0")
+    addr=labels["ntp_juke_pause"]
+    new[site:site+7]=bytes([0x20,addr&255,addr>>8,0xea,0xea,0xea,0xea])
+def test_ntp_pause(name,new):
+    site={"NTPDIAG.SYSTEM":0x29aa,"A2NTP.BIN":0x2918}[name]
+    for success in (False,True):
+        mem=[0]*65536
+        mem[0x2000:0x2000+len(new)]=new
+        mem[0x658e]=1;mem[0x6589]=4;mem[0x6592]=int(success)
+        m=MPU(memory=mem);m.pc=site-10;m.sp=0xff
+        printed=[]
+        for _ in range(100):
+            if m.pc==0x680d:break
+            if m.pc==0x652a:
+                printed.append(m.a+256*m.x)
+                m.pc=(m.stPopWord()+1)&0xffff
+            else:m.step()
+        else:raise AssertionError("NTP recovery never returned to picker")
+        if success:
+            assert mem[0x658e]==1 and mem[0x6589]==5 and not printed
+        else:
+            assert mem[0x658e]==0 and mem[0x6589]==4 and printed==[0x65f0]
+        assert m.sp==0xff
+    print("PASS NTP failure retains selector; successful playback advances",name)
 def patch(name,old,tmp):
     spec=MANIFEST[name]
     assert sha(old)==spec["sha"],name+" unexpected input"
@@ -102,7 +139,11 @@ def patch(name,old,tmp):
             assert new[off] in (0x20,0x4c) and u16(new,off+1)==target
             addr=labels["native_out" if which=="out" else "native_hex"]
             p16(new,off+1,addr)
+    if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
+        patch_ntp_pause(name,new,labels)
     new+=data
+    if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
+        test_ntp_pause(name,new)
     print("PATCH",name,len(old),"->",len(new),"sha256",sha(new))
     return bytes(new)
 def replace_sapling(img,name,data):
@@ -130,7 +171,7 @@ def main():
     original=uni.read_bytes()
     assert sha(original)=="db8516b00ae9aa64ad2fb4e3ba03cd64e47a3f4d3c960314c6f9f6590faaeed9"
     img=bytearray(original);_,_,before,_,_=root(img)
-    with tempfile.TemporaryDirectory(prefix="a7r2-") as td:
+    with tempfile.TemporaryDirectory(prefix="a7r3-") as td:
         for name in MANIFEST:
             replace_sapling(img,name,patch(name,extract(original,before[name]),Path(td)))
     r5img=r5.read_bytes();_,_,entries,_,_=root(r5img)

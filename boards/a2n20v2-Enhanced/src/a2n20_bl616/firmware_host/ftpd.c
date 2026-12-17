@@ -419,7 +419,7 @@ static void do_stor(ftps_t *fs, const char *path)
     /* A write transaction must protect the NTP snapshot until close,
      * but do not reserve admission while waiting for the data socket. */
     if(!media_mailbox_ftp_enter()){
-        lwip_close(dfd);reply(fs,"450 NTP load pending; retry shortly.");
+        lwip_close(dfd);reply(fs,"450 media load pending; retry shortly.");
         osd_log("FTP R6 DEFER STOR");return;
     }
     usb_osal_mutex_take(s_fslock);
@@ -515,7 +515,7 @@ static void session(ftps_t *fs)
             if(fs_cmd && !media_mailbox_ftp_enter()){
                 if(data_cmd)pasv_close(fs);
                 osd_log("FTP R4 DEFER %.16s",line);
-                reply(fs,"450 NTP load in progress; retry shortly.");
+                reply(fs,"450 media load in progress; retry shortly.");
                 continue;
             }
             /* The single-iteration block routes the existing early
@@ -546,7 +546,7 @@ static void session(ftps_t *fs)
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fs_req_t st = { .op = FSOP_STAT, .path = path };
                     int fr=ftp_read_fs(&st);
-                    if(fr==FTP_R6_BUSY){reply(fs,"450 NTP load pending; retry shortly.");continue;}
+                    if(fr==FTP_R6_BUSY){reply(fs,"450 media load pending; retry shortly.");continue;}
                     if (fr == 0 && (st.attr & 0x10)) {
                         snprintf(fs->cwd, sizeof(fs->cwd), "%s", path);
                         replyf(fs, "250 \"/%s\"", fs->cwd);
@@ -591,7 +591,7 @@ static void session(ftps_t *fs)
                 if (resolve(fs, arg, path, sizeof(path))) {
                     fs_req_t st = { .op = FSOP_STAT, .path = path };
                     int fr=ftp_read_fs(&st);
-                    if(fr==FTP_R6_BUSY){reply(fs,"450 NTP load pending; retry shortly.");continue;}
+                    if(fr==FTP_R6_BUSY){reply(fs,"450 media load pending; retry shortly.");continue;}
                     if (fr == 0 && !(st.attr & 0x10)) {
                         replyf(fs, "213 %lu", (unsigned long)st.size);
                         continue;

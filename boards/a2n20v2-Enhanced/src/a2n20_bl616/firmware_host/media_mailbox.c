@@ -87,11 +87,7 @@ static volatile uint32_t s_sdram_diag_requested;
 #endif
 /* R6: short read-only FTP claims and a leased NTP reservation.
  * Mutation transactions retain their original exclusive lifetime. */
-#define R4_ISOLATE 1u
-#define R4_NTP     2u
-#define R4_FTP     4u
-#define R6_PENDING 8u
-#define R6_FTP_READ 16u
+#include "media_load_guard.h"
 #define R6_HANDOFF_MS 5000u
 static uint32_t s_r4_admission;
 #ifdef A2_NTP_DIRECT
@@ -101,7 +97,7 @@ static bool r6_ftp_enter(bool readonly)
 {
     uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
     do {
-        if((old&R4_FTP) || ((old&R4_ISOLATE) && (old&(R4_NTP|R6_PENDING))))
+        if(r7_ftp_blocked(old))
             return false;
     } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,
                     old|R4_FTP|(readonly?R6_FTP_READ:0u),
@@ -118,10 +114,30 @@ int media_mailbox_toggle_ftp_guard(void)
 {
     uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
     do {
-        if(old&R4_NTP)return -1;
+        if(old&(R4_NTP|R7_MOD))return -1;
     } while(!__atomic_compare_exchange_n(&s_r4_admission,&old,
-                (old^R4_ISOLATE)&~R6_PENDING,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+                old^R4_ISOLATE,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
     return (old&R4_ISOLATE)?0:1;
+}
+/* MOD task owns its pending reservation; cancel it on timeout or stop.
+ * NTP has priority over a waiting MOD when both request the next FTP gap.
+ * Never evict an already admitted FTP writer or another media loader. */
+bool media_mailbox_mod_try_enter(void)
+{
+    uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
+    for(;;){
+        if(old&R7_MOD)return false;
+        const bool busy=r7_mod_blocked(old);
+        const uint32_t next=busy?(old|R7_MOD_PENDING):
+                                  ((old&~R7_MOD_PENDING)|R7_MOD);
+        if(__atomic_compare_exchange_n(&s_r4_admission,&old,next,
+                false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+            return !busy;
+    }
+}
+void media_mailbox_mod_leave(void)
+{
+    __atomic_fetch_and(&s_r4_admission,~(R7_MOD|R7_MOD_PENDING),__ATOMIC_ACQ_REL);
 }
 #ifdef A2_NTP_DIRECT
 static void r6_expire_pending(bool online)
@@ -135,14 +151,14 @@ static void r6_expire_pending(bool online)
 }
 static bool r4_ntp_enter(void)
 {
-    /* Guard ON: stop new FTP claims before waiting for the current read
+    /* Automatic guard: stop new FTP claims before waiting for the current read
      * unit. Never wait on a write transaction or network socket. A busy
      * response reserves the next opportunity for a retry, not a file. */
     unsigned waits=0;
     for(;;){
         uint32_t old=__atomic_load_n(&s_r4_admission,__ATOMIC_ACQUIRE);
-        if(old&R4_NTP)return false;
-        if((old&(R4_ISOLATE|R4_FTP))==(R4_ISOLATE|R4_FTP)){
+        if(r7_ntp_blocked(old))return false;
+        if(old&R4_FTP){
             if(!(old&R6_PENDING)){
                 s_r6_pending_ms=smm_now_ms();
                 if(!__atomic_compare_exchange_n(&s_r4_admission,&old,old|R6_PENDING,
@@ -155,8 +171,7 @@ static bool r4_ntp_enter(void)
         }
         if(__atomic_compare_exchange_n(&s_r4_admission,&old,
                  (old&~R6_PENDING)|R4_NTP,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
-            osd_log("NTP R4 FTP GUARD=%u FTP ACTIVE=%u",
-                    (unsigned)!!(old&R4_ISOLATE),(unsigned)!!(old&R4_FTP));
+            osd_log("NTP R7 AUTO GUARD ACTIVE");
             if(old&R6_PENDING)osd_log("NTP R6 HANDOFF GRANTED WAIT=%u",waits);
             return true;
         }
@@ -165,8 +180,8 @@ static bool r4_ntp_enter(void)
 static void r4_ntp_leave(void)
 {
     uint32_t old=__atomic_fetch_and(&s_r4_admission,~R4_NTP,__ATOMIC_ACQ_REL);
-    if((old&(R4_ISOLATE|R4_NTP))==(R4_ISOLATE|R4_NTP))
-        osd_log("NTP R4 FTP GUARD RELEASED");
+    if(old&R4_NTP)
+        osd_log("NTP R7 AUTO GUARD RELEASED");
 }
 #endif
 static uint8_t s_rx[MB_RX_CHUNK];
@@ -1038,7 +1053,7 @@ static uint8_t mb_handle_cmd(uint8_t cmd)
         s_m2_armed=false;
         if(!p || !p[0])return MEDIA_RESULT_M2_BAD_PATH;
         if(!r4_ntp_enter()){
-            osd_log("NTP R4 FTP BUSY: RETRY WHEN FTP COMMAND FINISHES");
+            osd_log("NTP R7 MEDIA BUSY: RETRY SAME SONG");
             return MEDIA_RESULT_SMM_BUSY;
         }
         if(!ntp_direct_begin(s_info.expected_len,p)){

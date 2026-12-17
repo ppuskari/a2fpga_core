@@ -21,6 +21,7 @@
 #include "third_party/hxcmod/hxcmod.h"
 #include "fpga_spi.h"
 #include "disk.h"
+#include "media_mailbox.h"
 #include "osd_console.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -259,12 +260,36 @@ static void player_release(void)
  * the 2-KiB MCU active-pattern cache replaces the old 99+KiB heap
  * allocation that caused the 3EDGES freeze. Samples retain their entire
  * independent 2-MiB SDRAM bank. The original file-read order is preserved. */
-static bool player_load(const char *path)
+static bool load_interrupted(void)
+{
+    return __atomic_load_n(&s_stop,__ATOMIC_ACQUIRE) ||
+           __atomic_load_n(&s_nav,__ATOMIC_ACQUIRE) ||
+           __atomic_load_n(&s_path_seq,__ATOMIC_ACQUIRE)!=s_seen_seq ||
+           __atomic_load_n(&s_juke_seq,__ATOMIC_ACQUIRE)!=s_juke_seen;
+}
+/* No FAT/SPI claim held while waiting for the existing FTP transaction.
+ * Bound the wait, yield to the socket/task, and retain the current track. */
+static bool mod_load_enter(void)
+{
+    const uint64_t start=bflb_mtimer_get_time_ms();
+    bool logged=false;
+    while(!load_interrupted()){
+        if(media_mailbox_mod_try_enter())return true;
+        if(!logged){osd_log("MOD R7 WAIT MEDIA GUARD");logged=true;}
+        if(bflb_mtimer_get_time_ms()-start>=6000u)break;
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    media_mailbox_mod_leave(); /* cancel pending reservation */
+    return false;
+}
+static bool player_load(const char *path,bool *invalid)
 {
     fs_req_t fs;
     mod_format_t fmt;
     uint32_t off;
     bool ok=false,opened=false;
+    *invalid=false;
+    if(load_interrupted())return false;
     memset(&fs,0,sizeof fs);
     fs.op=FSOP_MOD_OPEN;fs.path=path;
     if(disk_fs_request(&fs)!=0) {
@@ -276,6 +301,7 @@ static bool player_load(const char *path)
     if(file_size<MOD_HEADER_PROBE || file_size>MOD_FILE_LIMIT) {
         osd_log("MCU MOD: FILE SIZE %lu UNSUPPORTED",
                 (unsigned long)file_size);
+        *invalid=true;
         goto finish;
     }
     memset(&fs,0,sizeof fs);
@@ -288,6 +314,7 @@ static bool player_load(const char *path)
     }
     if(!mod_format_probe(s_mod_header,file_size,&fmt)) {
         osd_log("MCU MOD: BAD/UNSUPPORTED MOD FORMAT");
+        *invalid=true;
         goto finish;
     }
     if(!mod_store_begin(fmt.lengths) ||
@@ -317,6 +344,7 @@ static bool player_load(const char *path)
     }
     /* Continue reading sequentially from the exact current FAT offset. */
     for(;off<fmt.prefix_bytes;) {
+        if(load_interrupted())goto finish;
         const uint32_t rel=off-fmt.header_bytes;
         uint32_t len=fmt.prefix_bytes-off;
         if(len>MOD_STAGE_BYTES)len=MOD_STAGE_BYTES;
@@ -349,6 +377,7 @@ static bool player_load(const char *path)
     const uint16_t verify_len=(uint16_t)(fmt.sample_bytes<32u ?
                                             fmt.sample_bytes : 32u);
     for(off=0;off<fmt.sample_bytes;) {
+        if(load_interrupted())goto finish;
         uint32_t len=fmt.sample_bytes-off;
         if(len>MOD_STAGE_BYTES)len=MOD_STAGE_BYTES;
         memset(&fs,0,sizeof fs);
@@ -421,7 +450,7 @@ static bool player_load(const char *path)
     osd_log("MOD %uCH PATS=%u HDR=%lu",
             (unsigned)fmt.channels,(unsigned)fmt.pattern_count,
             (unsigned long)fmt.header_bytes);
-    ok=true;
+    ok=!load_interrupted();
 finish:
     if(opened) {
         memset(&fs,0,sizeof fs);
@@ -477,8 +506,24 @@ static bool start_song(const char *path,unsigned track,unsigned total)
         s_state=MOD_PCM_ERROR;
         return false;
     }
-    if(!player_load(path)) {
-        s_state=MOD_PCM_ERROR;
+    if(!mod_load_enter()){
+        s_state=MOD_PCM_STOPPED;
+        osd_log("MOD R7 PAUSED: MEDIA BUSY OR CANCELLED");
+        return false;
+    }
+    bool loaded=false,invalid=false;
+    /* Five restages at most after the initial attempt. Every failed load
+     * closes its FAT handle and releases partial pattern/sample storage. */
+    for(unsigned attempt=0;attempt<=5u && !load_interrupted();++attempt){
+        if(player_load(path,&invalid)){loaded=true;break;}
+        if(invalid || load_interrupted() || attempt==5u)break;
+        osd_log("MOD R7 RESTAGE SAME %u/5",attempt+1u);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    media_mailbox_mod_leave();
+    if(!loaded){
+        s_state=MOD_PCM_STOPPED;
+        osd_log(invalid?"MOD R7 PAUSED: INVALID FILE":"MOD R7 PAUSED: LOAD FAILED");
         return false;
     }
     memcpy(s_last_request,path,strlen(path)+1u);
@@ -495,16 +540,16 @@ static bool start_song(const char *path,unsigned track,unsigned total)
 static bool playlist_play(unsigned *idx,unsigned start)
 {
     const unsigned count=mod_jukebox_count();
-    for(unsigned i=start;i<count;i++) {
-        const char *path=mod_jukebox_track(i);
-        if(path && start_song(path,i+1u,count)) {
-            *idx=i;
-            __atomic_store_n(&s_juke_last_track_pub,i+1u,__ATOMIC_RELEASE);
-            osd_log("MCU JUKE: TRACK %u/%u",i+1u,count);
-            return true;
-        }
-        osd_log("MCU JUKE: SKIP TRACK %u",i+1u);
+    if(start>=count)return false;
+    *idx=start; /* resume retries the failed track, not last success */
+    const char *path=mod_jukebox_track(start);
+    if(path && start_song(path,start+1u,count)){
+        __atomic_store_n(&s_juke_last_track_pub,start+1u,__ATOMIC_RELEASE);
+        osd_log("MCU JUKE: TRACK %u/%u",start+1u,count);
+        return true;
     }
+    s_state=MOD_PCM_STOPPED;
+    osd_log("MOD R7 JUKE PAUSED TRACK %u/%u",start+1u,count);
     return false;
 }
 void mod_audio_task(void *arg)
@@ -563,7 +608,18 @@ void mod_audio_task(void *arg)
             __atomic_store_n(&s_juke_last_track_pub,0u,__ATOMIC_RELEASE);
             osd_log("MCU JUKE: SCAN %s %s",recursive?"TREE":"FOLDER",
                     jukedir[0]?jukedir:"/");
-            if(mod_jukebox_scan(jukedir,recursive)) {
+            bool scanned=false;
+            if(mod_load_enter()){
+                scanned=mod_jukebox_scan(jukedir,recursive);
+                media_mailbox_mod_leave();
+            }else{
+                mod_jukebox_clear();
+                juke_state(MOD_JUKE_SCAN_ERROR);
+                s_state=MOD_PCM_STOPPED;
+                osd_log("MOD R7 SCAN PAUSED: RETRY FOLDER");
+                continue;
+            }
+            if(scanned) {
                 __atomic_store_n(&s_juke_count_pub,mod_jukebox_count(),__ATOMIC_RELEASE);
                 juke_state(MOD_JUKE_READY);
                 int first=0;
@@ -620,15 +676,13 @@ void mod_audio_task(void *arg)
             target=(nav==1u)?(juke_index+1u)%count:
                               (juke_index?juke_index-1u:count-1u);
             juke_active=playlist_play(&juke_index,target);
-            /* NEXT wraps around if last items are unloadable. */
-            if(!juke_active && target!=0)
-                juke_active=playlist_play(&juke_index,0);
             playing=juke_active;
             blocks=window=0;
         }else if(replay && __atomic_load_n(&s_has_last,__ATOMIC_ACQUIRE)) {
             if(playing){player_release();playing=false;}
             mod_now_playing_clear();
             draining=false;
+            juke_active=false;
             playing=start_song(s_last_request,0u,0u);
             blocks=window=0;
         }
