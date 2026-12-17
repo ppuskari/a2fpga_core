@@ -1,0 +1,37 @@
+name: A7R1 player recovery disk
+on:
+  push:
+    branches: ['petar/m10-a7r1-disk-recovery']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y cc65
+      - run: python3 -m pip install py65
+      - name: Build and verify standalone clients
+        run: |
+          mkdir -p build/recovery
+          ca65 -g clients/a2radio-prodos/a2radio.s -o build/recovery/a2radio.o
+          ld65 -C clients/a2radio-prodos/prodos.cfg build/recovery/a2radio.o -o build/recovery/A2RADIO.SYSTEM
+          python3 clients/a2radio-prodos/test_client.py build/recovery/A2RADIO.SYSTEM
+          ca65 -g clients/player-recovery/a2media_m2.s -o build/recovery/a2mod.o
+          ld65 -C clients/player-recovery/prodos8-system.cfg build/recovery/a2mod.o -o build/recovery/A2MOD.SYSTEM
+          python3 clients/player-recovery/check_sys.py build/recovery/A2MOD.SYSTEM
+      - name: Assemble and verify 8 MiB volume
+        run: |
+          python3 clients/a2radio-prodos/add_to_disk.py deployment/M7-A6R4-R5.po build/recovery/A2RADIO.SYSTEM build/recovery/base.po
+          python3 clients/player-recovery/package.py build/recovery/base.po build/recovery/A2MOD.SYSTEM build/recovery/M10-A7R1-PLAYER-RECOVERY.po | tee build/recovery/CATALOG.txt
+          test "$(stat -c %s build/recovery/M10-A7R1-PLAYER-RECOVERY.po)" = 8388608
+          cd build/recovery && sha256sum M10-A7R1-PLAYER-RECOVERY.po > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: M10-A7R1-PLAYER-RECOVERY
+          path: |
+            build/recovery/M10-A7R1-PLAYER-RECOVERY.po
+            build/recovery/CATALOG.txt
+            build/recovery/SHA256SUMS.txt
+          if-no-files-found: error
