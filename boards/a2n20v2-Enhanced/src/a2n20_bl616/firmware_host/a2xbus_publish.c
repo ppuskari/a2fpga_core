@@ -1,4 +1,4 @@
-/* A7R1: manually enabled, reconnecting local-core PCM publication to the existing A6 registry.
+/* A7R2: selectable local-core or local MOD PCM publication to the existing A6 registry.
  * A single lower-priority owner task; no SPI lock held during networking.
  * No socket, capture, or polling while idle. Never touches receiver control.
  * Every immutable capture bank is verified against its FPGA CRC before POP. */
@@ -12,6 +12,7 @@
 #include "lwip/err.h"
 #include "lwip/netif.h"
 #include "lwip_alloc_guard.h"
+#include "mm.h"
 #include <FreeRTOS.h>
 #include "task.h"
 #include <errno.h>
@@ -37,6 +38,57 @@ enum { IDLE, WAIT_RETRY, FLUSH, CONNECTING, SEND_OPEN, ACK_HEADER, ACK_DATA, CAP
 static const uint8_t format[8]={0,0,0xac,0x44,2,16,1,0};
 static uint8_t status[10], packet[AXB_HEADER+AXB_MAX];
 static unsigned request, available;
+#define MOD_BANKS 4u
+static uint8_t *mod_ring;
+static unsigned mod_epoch, mod_wr, mod_rd, mod_drops, mod_inflight;
+static unsigned mod_tags[MOD_BANKS];
+static unsigned mod_drop_base;
+static bool mod_mode;
+/* A single producer (MOD task), single consumer (publisher). No blocking,
+ * no allocation/SPI/socket calls in the producer. The even/odd epoch
+ * prevents a late block from leaking across stop/reconnect/source changes.
+ * WRAM is allocated on demand and returned after the producer quiesces. */
+void axpub_mod_submit(const uint8_t *pcm,unsigned n){
+    unsigned epoch=__atomic_load_n(&mod_epoch,__ATOMIC_SEQ_CST);
+    if(!(epoch&1u)||n!=AXB_MAX)return;
+    __atomic_store_n(&mod_inflight,1u,__ATOMIC_SEQ_CST);
+    if(epoch!=__atomic_load_n(&mod_epoch,__ATOMIC_SEQ_CST))goto done;
+    unsigned w=__atomic_load_n(&mod_wr,__ATOMIC_RELAXED);
+    unsigned r=__atomic_load_n(&mod_rd,__ATOMIC_ACQUIRE);
+    if(w-r>=MOD_BANKS){__atomic_fetch_add(&mod_drops,1u,__ATOMIC_RELAXED);goto done;}
+    unsigned slot=w%MOD_BANKS;
+    memcpy(mod_ring+slot*AXB_MAX,pcm,AXB_MAX);
+    mod_tags[slot]=epoch;
+    __atomic_store_n(&mod_wr,w+1u,__ATOMIC_RELEASE);
+ done:
+    __atomic_store_n(&mod_inflight,0u,__ATOMIC_SEQ_CST);
+}
+static void mod_disable(void){
+    unsigned e=__atomic_load_n(&mod_epoch,__ATOMIC_RELAXED);
+    if(e&1u)__atomic_store_n(&mod_epoch,e+1u,__ATOMIC_SEQ_CST);
+}
+static void mod_release_idle(void){
+    if(mod_ring && !(__atomic_load_n(&mod_epoch,__ATOMIC_SEQ_CST)&1u) &&
+       !__atomic_load_n(&mod_inflight,__ATOMIC_SEQ_CST)){
+        kfree(mod_ring);mod_ring=NULL;
+    }
+}
+static void mod_enable(void){
+    unsigned e=__atomic_load_n(&mod_epoch,__ATOMIC_RELAXED);
+    __atomic_store_n(&mod_rd,__atomic_load_n(&mod_wr,__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+    mod_drop_base=__atomic_load_n(&mod_drops,__ATOMIC_RELAXED);
+    __atomic_store_n(&mod_epoch,(e|1u),__ATOMIC_SEQ_CST);
+}
+static bool mod_pop(uint8_t *pcm){
+    unsigned r=__atomic_load_n(&mod_rd,__ATOMIC_RELAXED);
+    unsigned w=__atomic_load_n(&mod_wr,__ATOMIC_ACQUIRE);
+    if(r==w)return false;
+    unsigned slot=r%MOD_BANKS;
+    bool live=mod_tags[slot]==__atomic_load_n(&mod_epoch,__ATOMIC_RELAXED);
+    if(live)memcpy(pcm,mod_ring+slot*AXB_MAX,AXB_MAX);
+    __atomic_store_n(&mod_rd,r+1u,__ATOMIC_RELEASE);
+    return live;
+}
 static unsigned state, pos;
 static int fd=-1;
 static uint32_t seq, last_ms, report_ms, blocks, dropped, alloc_base, spi_errors, spi_max;
@@ -69,17 +121,24 @@ bool axpub_request(bool start){
     __atomic_store_n(&request,start?1u:2u,__ATOMIC_RELEASE);
     return true;
 }
+bool axpub_request_mod(void){
+    if(!__atomic_load_n(&available,__ATOMIC_ACQUIRE))return false;
+    __atomic_store_n(&request,3u,__ATOMIC_RELEASE);return true;
+}
 static void stats(const char *why){
+    if(mod_mode)dropped=__atomic_load_n(&mod_drops,__ATOMIC_RELAXED)-mod_drop_base;
     osd_log("AXPUB %s BLK=%lu DROP=%lu CRC=%lu SPI=%lu us %s ALLOC+%u",
         why,(unsigned long)blocks,(unsigned long)dropped,(unsigned long)spi_errors,
-        (unsigned long)spi_max,bulk_ok?"BULK":"BYTE",
+        (unsigned long)spi_max,mod_mode?"MOD":(bulk_ok?"BULK":"BYTE"),
         lwip_alloc_failure_count()-alloc_base);
 }
 static void finish(const char *why,int err){
+    mod_disable();
     if(claimed)ctrl(CAP_STATUS,0);
     if(fd>=0){lwip_close(fd);fd=-1;}
     if(state!=IDLE && state!=WAIT_RETRY){stats("END");osd_log("AXPUB END %s ERR=%d",why,err);}
     state=IDLE;claimed=false;pos=0;
+    if(!wanted)mod_release_idle();
     if(wanted){
         retry_at=now_ms()+retry_ms;state=WAIT_RETRY;
         osd_log("AXPUB RETRY IN %lu MS",(unsigned long)retry_ms);
@@ -145,10 +204,18 @@ static bool read_bank(uint16_t want){
 }
 /* One bounded state step. Returns true when immediate progress is possible. */
 bool axpub_poll(void){
+    if(!wanted || !mod_mode)mod_release_idle();
     unsigned cmd=__atomic_exchange_n(&request,0u,__ATOMIC_ACQ_REL);
     if(cmd==2){wanted=false;if(state!=IDLE)finish("STOP",0);return false;}
-    if(cmd==1 && (state==IDLE || state==WAIT_RETRY)){
-        wanted=true;retry_ms=PUB_RETRY_MIN;reconnects=0;state=IDLE;
+    if(cmd==1 || cmd==3){
+        bool next_mod=cmd==3;
+        if(state!=IDLE && state!=WAIT_RETRY && next_mod!=mod_mode){
+            wanted=false;finish("SOURCE SWITCH",0);
+        }
+        if(state==IDLE || state==WAIT_RETRY){
+            mod_mode=next_mod;
+            wanted=true;retry_ms=PUB_RETRY_MIN;reconnects=0;state=IDLE;
+        }
     }
     if(state==WAIT_RETRY){
         if((int32_t)(now_ms()-retry_at)<0)return false;
@@ -156,6 +223,14 @@ bool axpub_poll(void){
         osd_log("AXPUB RECONNECT %lu",(unsigned long)reconnects);
     }
     if(state==IDLE && wanted){
+        if(mod_mode){
+            if(!mod_ring)mod_ring=kmalloc(MOD_BANKS*AXB_MAX,MM_FLAG_HEAP_WRAM_0|MM_FLAG_ALIGN_CACHE);
+            if(!mod_ring){wanted=false;osd_log("AXPUB MOD DISABLED: NO 4096 WRAM");return false;}
+            blocks=dropped=spi_errors=spi_max=0;
+            mod_drop_base=__atomic_load_n(&mod_drops,__ATOMIC_RELAXED);
+            alloc_base=lwip_alloc_failure_count();seq=2;connect_pub();
+            return state!=IDLE && state!=WAIT_RETRY;
+        }
         // Hardware capability/CRC faults require deliberate operator restart.
         if(!snapshot()){wanted=false;osd_log("AXPUB FPGA AC V1 REQUIRED");return false;}
         claimed=true;blocks=dropped=spi_errors=spi_max=0;bulk_ok=true;
@@ -188,9 +263,16 @@ bool axpub_poll(void){
     case ACK_DATA:
         if(recv_step(packet+AXB_HEADER,sizeof format)!=1)return false;
         if(memcmp(packet+AXB_HEADER,format,sizeof format)){wanted=false;finish("FORMAT",0);return false;}
-        ctrl(CAP_STATUS,1);retry_ms=PUB_RETRY_MIN;report_ms=now_ms();next(CAPTURE);
-        osd_log("AXPUB OPEN A7R1 44100 S16LE LOCAL CORE");return true;
+        if(mod_mode)mod_enable();else ctrl(CAP_STATUS,1);
+        retry_ms=PUB_RETRY_MIN;report_ms=now_ms();next(CAPTURE);
+        osd_log(mod_mode?"AXPUB OPEN A7R2 44100 S16LE LOCAL MOD":"AXPUB OPEN A7R2 44100 S16LE LOCAL CORE");return true;
     case CAPTURE:{
+        if(mod_mode){
+            if((uint32_t)(now_ms()-report_ms)>=5000u){stats("RUN");report_ms=now_ms();}
+            if(!mod_pop(packet+AXB_HEADER))return false;
+            axb_header(packet,PUB_PCM,seq,packet+AXB_HEADER,AXB_MAX);
+            next(SEND_PCM);return true;
+        }
         if(!snapshot()){wanted=false;finish("CAP LINK",0);return false;}
         unsigned n=le16(status+4);
         dropped+=(uint16_t)(n-last_drops);last_drops=(uint16_t)n;

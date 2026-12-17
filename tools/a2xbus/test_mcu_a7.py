@@ -12,7 +12,7 @@ HARNESS=r"""
 #include <stdarg.h>
 #include "a2xbus_publish.c"
 static uint64_t clock_us;
-static unsigned writes,pops,sockets,closes,frames,txlen,rxpos,rxlen;
+static unsigned writes,pops,sockets,closes,frames,txlen,rxpos,rxlen,spi_reads,expect_seq;
 static bool old_fpga,sim_enabled,sim_ready,corrupt_fast,corrupt_slow,network_fail;
 static uint8_t wire_tx[AXB_HEADER+AXB_MAX],ack[28],expected[AXB_MAX];
 void *netif_default=(void *)1;
@@ -27,7 +27,7 @@ void fpga_spi_xfer_write(uint8_t space,uint32_t a,const uint8_t *p,uint16_t n){
     else {assert(a==CAP_POP&&*p==0xa5&&sim_ready);sim_ready=false;++pops;}
 }
 void fpga_spi_xfer_read(uint8_t space,uint32_t a,uint8_t *p,uint16_t n){
-    assert(space==6&&a==CAP_STATUS&&n==10);memset(p,0,n);
+    assert(space==6&&a==CAP_STATUS&&n==10);++spi_reads;memset(p,0,n);
     p[0]=old_fpga?'P':'A';p[1]='C';p[2]=1;
     p[3]=(sim_enabled?6:0)|(sim_ready?1:0);
     unsigned crc=crc16(expected,sizeof expected);
@@ -68,9 +68,9 @@ int lwip_send(int f,const void *p,size_t n,int flags){
             if(wire_tx[5]==PUB_OPEN){
                 assert(len==8&&axb_get32(wire_tx+8)==1&&!memcmp(body,format,8));
                 axb_header(ack,PUB_OPEN,1,format,8);ack[7]=1;memcpy(ack+20,format,8);
-                rxpos=0;rxlen=28;
+                rxpos=0;rxlen=28;expect_seq=2;
             }else{
-                assert(wire_tx[5]==PUB_PCM&&len==AXB_MAX&&axb_get32(wire_tx+8)==2);
+                assert(wire_tx[5]==PUB_PCM&&len==AXB_MAX&&axb_get32(wire_tx+8)==expect_seq++);
                 assert(!memcmp(body,expected,AXB_MAX));++frames;
             }
             txlen=0;
@@ -108,6 +108,27 @@ int main(void){
     assert(axpub_request(false));ticks(6000);
     assert(state==IDLE&&!wanted&&sockets==4);
     puts("PASS A7R1 disconnect, backoff reconnect and cancellation");
+    old_fpga=true;
+    unsigned w0=writes,rd0=spi_reads,f0=frames;
+    axpub_mod_submit(expected,AXB_MAX);assert(!mod_ring);
+    assert(axpub_request_mod());ticks(100);
+    assert(state==CAPTURE&&mod_mode&&mod_ring&&writes==w0&&spi_reads==rd0);
+    for(unsigned i=0;i<MOD_BANKS+1;i++)axpub_mod_submit(expected,AXB_MAX);
+    assert(mod_wr-mod_rd==MOD_BANKS&&mod_drops==1);
+    ticks(100);assert(frames==f0+MOD_BANKS&&writes==w0&&spi_reads==rd0);
+    axpub_mod_submit(expected,AXB_MAX);
+    network_fail=true;ticks(10);assert(state==WAIT_RETRY);
+    network_fail=false;ticks(1500);assert(state==CAPTURE);
+    ticks(20);assert(frames==f0+MOD_BANKS); /* no stale queued block */
+    axpub_mod_submit(expected,AXB_MAX);ticks(30);
+    assert(frames==f0+MOD_BANKS+1);
+    assert(axpub_request(false));ticks(2);
+    assert(state==IDLE&&!mod_ring&&!wanted&&writes==w0&&spi_reads==rd0);
+    assert(axpub_request_mod());ticks(50);assert(state==CAPTURE&&mod_ring);
+    old_fpga=false;
+    assert(axpub_request(true));ticks(100);assert(!mod_mode&&claimed&&!mod_ring);
+    assert(axpub_request(false));ticks(2);assert(state==IDLE);
+    puts("PASS A7R2 MOD SPSC queue, overflow, no SPI, reconnect, source switch and WRAM release");
     puts("PASS A7 native publisher: old FPGA gate, stale bank flush, partial TCP, CRC fallback, stop and bad bank fail-closed");
     return 0;
 }
@@ -119,6 +140,7 @@ def run():
         stubs=dict(STUBS)
         stubs["fpga_spi.h"] += "\n#include <stdbool.h>\n#define FPGA_SPACE_PCM 6\nvoid fpga_spi_capture_chunk(uint16_t,uint8_t *,bool);\n"
         stubs["FreeRTOS.h"]="#pragma once\n"
+        stubs["mm.h"]="#pragma once\n#include <stdlib.h>\n#define MM_FLAG_HEAP_WRAM_0 1\n#define MM_FLAG_ALIGN_CACHE 2\nstatic inline void *kmalloc(size_t n,unsigned f){(void)f;return malloc(n);}\nstatic inline void kfree(void *p){free(p);}\n"
         stubs["task.h"]="#pragma once\nvoid vTaskDelay(unsigned);\n"
         for name,body in stubs.items():
             p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(body)

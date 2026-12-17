@@ -368,7 +368,7 @@ static void session(int fd)
                 "SPI lab: 8=10MHz 9=20MHz; 7=toggle FTP load isolation\r\n"
                 "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
                 "A2XBus radio: r=start R=stop (stop MOD first)\r\n"
-                "A7 local PCM publish: v=start V=stop (no network PCM feedback)\r\n"
+                "A7R2 publish: v=core w=MOD V=stop (no network PCM feedback)\r\n"
                 "A5R2 diagnostic: z=OFF Z=ON u=UDP U=TCP (PCM unchanged)\r\n"
                 "menu: up/down move, right/enter=ok, left/esc/b=back,\r\n"
                 "      y=view, s=select, [ ]=+/-16\r\n\r\n");
@@ -461,10 +461,10 @@ static void session(int fd)
                        "\r\n-- A5R2 ROUTE POLL OFF; PCM UNCHANGED --\r\n");
                 continue;
             }
-            if (esc_st == 0 && !menu_mode && (ch=='v' || ch=='V')) {
-                bool ok=axpub_request(ch=='v');
+            if (esc_st == 0 && !menu_mode && (ch=='v' || ch=='V' || ch=='w')) {
+                bool ok=ch=='w'?axpub_request_mod():axpub_request(ch=='v');
                 tn_puts(fd,!ok?"\r\n-- AXPUB TASK UNAVAILABLE --\r\n":
-                    ch=='v'?"\r\n-- AXPUB START REQUESTED --\r\n":"\r\n-- AXPUB STOP REQUESTED --\r\n");
+                    ch=='w'?"\r\n-- AXPUB MOD REQUESTED --\r\n":ch=='v'?"\r\n-- AXPUB CORE REQUESTED --\r\n":"\r\n-- AXPUB STOP REQUESTED --\r\n");
                 continue;
             }
             if (esc_st == 0 && !menu_mode && (ch=='r' || ch=='R')) {

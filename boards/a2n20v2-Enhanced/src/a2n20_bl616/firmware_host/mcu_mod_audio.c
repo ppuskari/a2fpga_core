@@ -15,6 +15,7 @@
 #include "mcu_mod_sample_store.h"
 #include "mcu_mod_pattern_store.h"
 #include "mcu_mod_gain.h"
+#include "a2xbus_publish.h"
 #include "mcu_hdmi_meter.h"
 #include "mcu_mod_now_playing.h"
 #include "third_party/hxcmod/hxcmod.h"
@@ -458,6 +459,8 @@ static bool pcm_send_block(bool one_pass)
     const uint64_t t2=bflb_mtimer_get_time_us();
     fpga_spi_xfer_write(PCM_SPACE,0,(const uint8_t*)s_pcm,PCM_BLOCK_BYTES);
     const uint64_t t3=bflb_mtimer_get_time_us();
+    /* Tap only the post-limiter local MOD block, never the shared radio buffer. */
+    axpub_mod_submit((const uint8_t*)s_pcm,PCM_BLOCK_BYTES);
     const uint32_t r=(uint32_t)(t1-t0),g=(uint32_t)(t2-t1),spi=(uint32_t)(t3-t2);
     const uint32_t misses=mod_store_misses()-miss_before;
     if(r>s_rmax_us)s_rmax_us=r;

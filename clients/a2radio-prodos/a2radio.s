@@ -112,7 +112,21 @@ resetpage:
     sta offset
     sta offset+1
 browse:
-    lda offset
+    lda $bf98
+    bpl :+
+    lda #$8c
+    jsr out
+    PRINT banner
+    PRINT gateway
+    ldx #0
+@show_gateway:
+    lda identity,x
+    jsr out
+    inx
+    cpx #32
+    bne @show_gateway
+    jsr nl
+:   lda offset
     sta screen_base
     lda offset+1
     sta screen_base+1
@@ -1023,7 +1037,7 @@ out:
     pha
     tsx
     lda $0103,x
-    jsr COUT
+    jsr native_out
     pla
     tay
     pla
@@ -1070,7 +1084,7 @@ qp: .byte 4,0
     .word 0
 slotmsg: .byte 13,"A2RADIO A5 - MAILBOX SLOT (1-7)? ",0
 missing: .byte 13,"M10 RESOURCE MAILBOX NOT FOUND.",13,0
-banner: .byte 13,"A2RADIO A5 / A2XBUS RESOURCE CLIENT",13,0
+banner: .byte 13,"A2RADIO A7R2 / A2XBUS RESOURCE CLIENT",13,0
 gateway: .byte "GATEWAY: ",0
 listmsg: .byte 13,"STATION                                  GENRE",13,0
 menumsg: .byte "1-9 PLAY S SEARCH C CATALOG F/G PAGE I INFO K STOP Q QUIT",13,"B RADIO BROWSER E INTERNET-RADIO U REFRESH",13,"V FAVORITES H HISTORY A ADD FAVORITE D REMOVE FAVORITE",13,0
@@ -1155,3 +1169,5 @@ close_pb: .byte 1
 close_ref: .byte 0
 .align $100
 io_buffer: .res 1024,0
+
+.include "native_text.inc"
