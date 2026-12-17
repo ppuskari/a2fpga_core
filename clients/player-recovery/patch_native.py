@@ -23,7 +23,7 @@ def assemble(name, spec, directory):
     if overlay:
         src+=(HERE/"radio_browse.inc").read_text(); names.append("radio_browse")
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
-        src+=(HERE/"ntp_juke_pause.inc").read_text(); names.append("ntp_juke_pause")
+        src+=(HERE/"ntp_juke_pause.inc").read_text(); names.extend(("ntp_juke_pause","ntp_start_result"))
     tmp=directory/"shim.s"; obj=directory/"shim.o"; out=directory/"shim.bin"
     cfg=directory/"shim.cfg"; labels=directory/"shim.lbl"
     tmp.write_text('.setcpu "6502"\n.segment "CODE"\n.export '+','.join(names)+'\n'+src)
@@ -101,6 +101,10 @@ def patch_ntp_pause(name,new,labels):
     new[off:off+len(old)]=msg.ljust(len(old),b"\0")
     addr=labels["ntp_juke_pause"]
     new[site:site+7]=bytes([0x20,addr&255,addr>>8,0xea,0xea,0xea,0xea])
+    off=0x5fce-0x2000
+    assert new[off:off+4]==bytes.fromhex("c900d008")
+    addr=labels["ntp_start_result"]
+    new[off:off+4]=bytes([0x4c,addr&255,addr>>8,0xea])
 def test_ntp_pause(name,new):
     site={"NTPDIAG.SYSTEM":0x29aa,"A2NTP.BIN":0x2918}[name]
     for success in (False,True):
@@ -122,6 +126,18 @@ def test_ntp_pause(name,new):
             assert mem[0x658e]==0 and mem[0x6589]==4 and printed==[0x65f0]
         assert m.sp==0xff
     print("PASS NTP failure retains selector; successful playback advances",name)
+    for result,attempt,expected in ((0xf0,0,1),(0xf0,4,1),(0xf0,5,0),(0xf1,0,0),(0,0,0)):
+        mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
+        mem[0x6595]=attempt
+        m=MPU(memory=mem);m.pc=0x5fce;m.sp=0xff;m.a=result;m.stPushWord(0x1ffe)
+        for _ in range(50):
+            if m.pc in (0x1fff,0x5fd2):break
+            m.step()
+        else:raise AssertionError("NTP start result failed to return")
+        assert mem[0x6594]==expected
+        assert m.pc==(0x5fd2 if result==0 else 0x1fff)
+        if result:assert m.p&1 and m.sp==0xff
+    print("PASS NTP busy respects same-song retry ceiling",name)
 def patch(name,old,tmp):
     spec=MANIFEST[name]
     assert sha(old)==spec["sha"],name+" unexpected input"

@@ -221,6 +221,11 @@ function Get-Verified-Binary-Hash {
             if(-not $txt.Contains($marker)){Fail "Expected A7R1 diagnostic marker '$marker' absent from Stage2."}
         }
     }
+    if((& git -C $root branch --show-current | Out-String).Trim() -eq 'petar/m10-a2audio-a7r3') {
+        foreach($marker in @('NTP R7 AUTO GUARD ACTIVE','MOD R7 JUKE PAUSED TRACK','MOD R7 RESTAGE SAME')) {
+            if(-not $txt.Contains($marker)){Fail "Expected A7R3 recovery marker '$marker' absent from Stage2."}
+        }
+    }
     return (Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash
 }
 

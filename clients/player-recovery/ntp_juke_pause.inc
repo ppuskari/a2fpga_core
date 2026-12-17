@@ -7,3 +7,21 @@ ntp_juke_pause:
     ldx #$65
     jsr $652a
     rts
+
+; Direct-start F0 denotes busy, not an invalid file. It has the same
+; bounded restage allowance as F2 verification failure.
+ntp_start_result:
+    cmp #0
+    beq start_ok
+    cmp #$f0
+    bne start_error
+    lda $6595
+    cmp #5
+    bcs start_error
+    lda #1
+    sta $6594
+start_error:
+    sec
+    rts
+start_ok:
+    jmp $5fd2
