@@ -24,12 +24,9 @@ jobs:
             test "$(stat -c %s deployment/A2MEDIA-UNIVERSAL-V1.po)" = 8388608
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.input.outputs.ready == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y cc65
-      - if: steps.input.outputs.ready == 'true'
-        run: python3 -m pip install py65
+      - run: sudo apt-get update -qq && sudo apt-get install -y cc65
+      - run: python3 -m pip install py65
       - name: Compile and test standalone clients
-        if: steps.input.outputs.ready == 'true'
         run: |
           mkdir -p build/universal
           ca65 -g clients/a2radio-prodos/a2radio.s -o build/universal/a2radio.o
@@ -38,6 +35,10 @@ jobs:
           ca65 -g clients/player-recovery/a2media_m2.s -o build/universal/a2mod.o
           ld65 -C clients/player-recovery/prodos8-system.cfg build/universal/a2mod.o -o build/universal/A2MOD.SYSTEM
           python3 clients/player-recovery/check_sys.py build/universal/A2MOD.SYSTEM
+      - name: Always test merge on the pinned R5 control volume
+        run: |
+          set -o pipefail
+          python3 clients/player-recovery/merge_universal.py deployment/M7-A6R4-R5.po deployment/M7-A6R4-R5.po build/universal/A2MOD.SYSTEM build/universal/A2RADIO.SYSTEM build/universal/CONTROL.po | tee build/universal/CONTROL-CATALOG.txt
       - name: Merge and verify
         if: steps.input.outputs.ready == 'true'
         run: |
