@@ -63,6 +63,7 @@ bool g_slots_applied_early = false;
 #include "fwupdate.h"
 #include "fpgaupdate.h"
 #include "telnetd.h"
+#include "a2xbus_publish.h"
 #include "sscbridge.h"
 #include "ftpd.h"           /* FTP server */
 #include "lwip_alloc_guard.h"
@@ -1256,6 +1257,23 @@ static void create_media_task(void)
     usb_osal_thread_create("media",4096,CONFIG_USBHOST_PSC_PRIO-2,
                            media_mailbox_task,NULL);
 }
+/* A7 has its own WRAM-backed low-priority task. If unavailable, leave
+ * publication disabled rather than consume scarce OCRAM or disrupt playback. */
+#define A7_PUBLISH_STACK_BYTES 6144u
+static StaticTask_t s_publish_tcb;
+static void create_publish_task(void)
+{
+    StackType_t *stack=kmalloc(A7_PUBLISH_STACK_BYTES,
+        MM_FLAG_HEAP_WRAM_0|MM_FLAG_ALIGN_CACHE);
+    if(stack){
+        TaskHandle_t h=xTaskCreateStatic(axpub_task,"axpub",
+            A7_PUBLISH_STACK_BYTES/sizeof(StackType_t),NULL,
+            CONFIG_USBHOST_PSC_PRIO-2,stack,&s_publish_tcb);
+        if(h){osd_log("AXPUB A7 WRAM STACK=%u",(unsigned)A7_PUBLISH_STACK_BYTES);return;}
+        kfree(stack);
+    }
+    osd_log("AXPUB A7 DISABLED: NO WRAM TASK");
+}
 int main(void)
 {
     board_init();
@@ -1394,6 +1412,7 @@ int main(void)
     /* Romless Apple IIe/IIgs slot3 $C0B0-BF mailbox, SPI XFER7.
      * No mouse/GLU/SSI263 ownership. Lower priority than audio servicing. */
     create_media_task();
+    create_publish_task();
 
     /* R8: keep speech below BOTH the USB PSC host-service task (28)
      * and the HID/menu poll task (29). R7 accidentally ran the hot

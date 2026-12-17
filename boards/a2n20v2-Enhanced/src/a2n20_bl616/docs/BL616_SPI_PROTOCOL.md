@@ -331,3 +331,35 @@ CS# deassert at any point returns to IDLE.
 - XFER READ requires one dummy byte before first data.
 - SDRAM access latency is variable; 0xFF padding used until data ready.
 - Bus event FIFO entries are 32-bit; bulk read delivers 4 bytes per entry.
+
+
+### M10 A7 — local-core audio capture (SPACE 6, high nibble 9)
+
+Independent opt-in capture of calibrated local DOC/AY/SSI core PCM at the HDMI
+44.1 kHz strobe (16-bit signed stereo, little-endian L then R). Incoming MCU
+PCM, including radio/MOD, is explicitly excluded. The old receive FIFO and
+0x800000 control window are unchanged.
+
+| Address | Direction | Value |
+|---|---|---|
+| 900000 | R | 'A', starts status snapshot |
+| 900001 | R | 'C' |
+| 900002 | R | version 1 |
+| 900003 | R | bit0 ready, bit1 enable request, bit2 running |
+| 900004..5 | R | dropped frames, LE16 wrapping |
+| 900006..7 | R | oldest complete bank CRC16-CCITT, LE16 |
+| 900008 | R | snapshot ready bank count 0..4 |
+| 900009 | R | capacity 4 banks |
+| 900000 | W | bit0 capture enable |
+| 900001 | W | A5 acknowledge/pop one available bank |
+| 901000..9013FF | R | immutable oldest bank: 256 stereo frames (1024 B) |
+
+Do not write until AC v1 and capacity are verified. Read entire status snapshot
+starting at 900000. On stop, disable and wait for running=0; drain stale complete
+banks via POP before the next enable. Never POP incomplete/bad banks during a
+session. CRC16-CCITT init FFFF, poly 1021, no final XOR. Data read is non-destructive
+and can retry bytewise if fast 128-byte SPI chunks fail CRC; acknowledge only after
+a verified private copy. Four complete banks provide ~23.2 ms of storage,
+additional MCU packet ~5.8 ms; no backpressure toward the audio engine. Full
+drops newest samples, reports modulo-65536 drop count. No use of SDRAM or DOC
+registers by the capture interface.

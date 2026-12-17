@@ -86,6 +86,11 @@ void fpga_spi_smm_burst_read(uint32_t addr,uint8_t *data,uint16_t len);
 void fpga_spi_sd_burst_buffer_read(uint8_t data[512]);
 bool fpga_spi_sd_burst_bulk_ok(void);
 
+/* A7 capture: read exactly 128 bytes of an immutable completed PCM bank.
+ * Fast payload transfer is independently CRC-checked by the publish task.
+ * SPI bus lock is released between chunks; never use on a destructive FIFO. */
+void fpga_spi_capture_chunk(uint16_t offset, uint8_t *data, bool bulk);
+
 /* XFER fill: write repeating byte to FPGA memory space */
 void fpga_spi_xfer_fill(uint8_t space, uint32_t addr, uint8_t val, uint16_t len);
 

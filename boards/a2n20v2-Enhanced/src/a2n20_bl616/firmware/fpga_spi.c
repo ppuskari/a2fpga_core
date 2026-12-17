@@ -515,6 +515,28 @@ bool fpga_spi_sd_burst_bulk_ok(void)
     return s_sd_portal_checked && s_sd_portal_fast_ok;
 }
 
+/* A7 dedicated bounded block portal. Maintain bytewise header/dummy pacing;
+ * only exchange the payload in bulk. No change to SDRAM or incoming PCM. */
+void fpga_spi_capture_chunk(uint16_t offset,uint8_t *data,bool bulk)
+{
+    const uint16_t n=128u;
+    if(!data || offset>896u || (offset&127u))return;
+    const uint32_t addr=0x901000u+offset;
+    if(!bulk){fpga_spi_xfer_read(FPGA_SPACE_PCM,addr,data,n);return;}
+    spi_lock_take();
+    build_xfer_header(FPGA_SPACE_PCM,addr,n,1);
+    const unsigned start=XFER_HDR_LEN+XFER_DUMMY_LEN;
+    memset(spi_tx_scratch+start,0xff,n);
+    cs_assert();
+    for(unsigned i=0;i<XFER_HDR_LEN;i++)(void)spi_xchg_byte(spi_tx_scratch[i]);
+    (void)spi_xchg_byte(0xff);
+    bflb_spi_poll_exchange(spi0,spi_tx_scratch+start,spi_rx_scratch+start,n);
+    memcpy(data,spi_rx_scratch+start,n);
+    bflb_mtimer_delay_us(FPGA_SPI_BULK_CS_HOLD_US);
+    cs_deassert();
+    spi_lock_give();
+}
+
 void fpga_spi_xfer_fill(uint8_t space, uint32_t addr, uint8_t val, uint16_t len)
 {
     uint16_t remaining = len;

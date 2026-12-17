@@ -160,7 +160,7 @@ target_sources(app PRIVATE
     fpgaupdate.c
     telnetd.c
     a2xbus_client.c
-    a2xbus_radio.c a2xbus_control.c
+    a2xbus_radio.c a2xbus_control.c a2xbus_publish.c
     sscbridge.c
     ftpd.c
     lwip_alloc_guard.c
@@ -245,6 +245,23 @@ if("$ENV{A2XBUS_REMOTE_ROUTE}" STREQUAL "1")
 endif()
 target_compile_definitions(app PRIVATE A2XBUS_REMOTE_ROUTE=${A2XBUS_REMOTE_ROUTE})
 message(STATUS "A3 remote route polling: ${A2XBUS_REMOTE_ROUTE}")
+# A7 opt-in independent publication. No auto-connect.
+set(A2XBUS_PUBLISH_IP "${A2XBUS_RADIO_IP}" CACHE STRING "A6 publishing gateway IPv4")
+set(A2XBUS_PUBLISH_PORT "48725" CACHE STRING "A6 publishing TCP port")
+if(DEFINED ENV{A2XBUS_PUBLISH_IP})
+    set(A2XBUS_PUBLISH_IP "$ENV{A2XBUS_PUBLISH_IP}")
+endif()
+if(DEFINED ENV{A2XBUS_PUBLISH_PORT})
+    set(A2XBUS_PUBLISH_PORT "$ENV{A2XBUS_PUBLISH_PORT}")
+endif()
+if(NOT A2XBUS_PUBLISH_IP MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "A7 publishing endpoint must be dotted IPv4")
+endif()
+if(NOT A2XBUS_PUBLISH_PORT MATCHES "^[1-9][0-9]*$" OR A2XBUS_PUBLISH_PORT GREATER 65535)
+    message(FATAL_ERROR "A7 publication TCP port must be 1..65535")
+endif()
+target_compile_definitions(app PRIVATE A2XBUS_PUBLISH_IP="${A2XBUS_PUBLISH_IP}" A2XBUS_PUBLISH_PORT=${A2XBUS_PUBLISH_PORT})
+message(STATUS "A7 local-core publication ${A2XBUS_PUBLISH_IP}:${A2XBUS_PUBLISH_PORT} (manual only)")
 sdk_set_main_file(main.c)
 
 project(a2n20_bl616_host)

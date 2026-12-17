@@ -659,6 +659,13 @@ module top #(
     wire pcm_spi_wr_w, pcm_spi_rd_w, pcm_spi_rd_valid_w;
     wire [23:0] pcm_spi_wr_addr_w, pcm_spi_rd_addr_w;
     wire [7:0] pcm_spi_wr_data_w, pcm_spi_rd_data_w;
+    // A7 capture owns only high nibble 9 of SPACE6; receiver remains unchanged.
+    wire capture_pcm_wr_w, capture_pcm_rd_w, capture_pcm_valid_w, playback_pcm_valid_w;
+    wire [7:0] capture_pcm_data_w, playback_pcm_data_w;
+    assign capture_pcm_wr_w = pcm_spi_wr_w && pcm_spi_wr_addr_w[23:20]==4'h9;
+    assign capture_pcm_rd_w = pcm_spi_rd_w && pcm_spi_rd_addr_w[23:20]==4'h9;
+    assign pcm_spi_rd_valid_w = capture_pcm_valid_w | playback_pcm_valid_w;
+    assign pcm_spi_rd_data_w = capture_pcm_valid_w ? capture_pcm_data_w : playback_pcm_data_w;
     wire signed [15:0] pcm_audio_l_w, pcm_audio_r_w;
     wire [15:0] pcm_audio_l_pixel_w, pcm_audio_r_pixel_w;
     wire [15:0] hdmi_meter_peak_l_w, hdmi_meter_peak_r_w;
@@ -1883,13 +1890,13 @@ wire [7:0] doc_128k_status_w;
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
         .audio_tick_pixel_i(clk_audio_w),
-        .spi_wr_i(pcm_spi_wr_w),
+        .spi_wr_i(pcm_spi_wr_w && !capture_pcm_wr_w),
         .spi_wr_addr_i(pcm_spi_wr_addr_w),
         .spi_wr_data_i(pcm_spi_wr_data_w),
-        .spi_rd_i(pcm_spi_rd_w),
+        .spi_rd_i(pcm_spi_rd_w && !capture_pcm_rd_w),
         .spi_rd_addr_i(pcm_spi_rd_addr_w),
-        .spi_rd_valid_o(pcm_spi_rd_valid_w),
-        .spi_rd_data_o(pcm_spi_rd_data_w),
+        .spi_rd_valid_o(playback_pcm_valid_w),
+        .spi_rd_data_o(playback_pcm_data_w),
         .pcm_left_o(pcm_audio_l_w),
         .pcm_right_o(pcm_audio_r_w),
         .hdmi_peak_left_i(hdmi_meter_peak_l_w),
@@ -3163,6 +3170,15 @@ wire [15:0] audio_sample_word[1:0];
             end
         end
     end
+    // Capture the calibrated local core path only, before adding MCU PCM.
+    // It includes DOC/AY/SSI but excludes incoming radio and MCU MOD audio.
+    mcu_audio_capture a7_capture (
+        .pixel_clk(clk_pixel_w), .logic_clk(clk_logic_w), .rst_n(device_reset_n_w),
+        .sample_valid_i(hdmi_tick_stage_r), .sample_l_i(hdmi_gain_l_r), .sample_r_i(hdmi_gain_r_r),
+        .spi_wr_i(capture_pcm_wr_w), .spi_wr_addr_i(pcm_spi_wr_addr_w), .spi_wr_data_i(pcm_spi_wr_data_w),
+        .spi_rd_i(capture_pcm_rd_w), .spi_rd_addr_i(pcm_spi_rd_addr_w),
+        .spi_rd_valid_o(capture_pcm_valid_w), .spi_rd_data_o(capture_pcm_data_w)
+    );
     assign audio_sample_word[0] = hdmi_final_l_r;
     assign audio_sample_word[1] = hdmi_final_r_r;
 
