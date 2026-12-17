@@ -7,6 +7,7 @@ MOD overlay and older R5 rollback are preserved. No blanket binary search.
 import json, subprocess, sys, tempfile
 from pathlib import Path
 from package import root,extract,sha,add,u16,p16,B,N
+from merge_universal import read_small
 from py65.devices.mpu6502 import MPU
 
 HERE=Path(__file__).resolve().parent
@@ -143,7 +144,7 @@ def main():
         if name not in MANIFEST:
             assert img[p:p+39]==original[p:p+39]
             if original[p]>>4 in (1,2) and original[p+16] in (6,255):
-                assert extract(img,p)==extract(original,p)
+                assert read_small(img,p)==read_small(original,p)
         else:
             assert img[p:p+19]==original[p:p+19] and img[p+24:p+39]==original[p+24:p+39]
     assert len(img)==8388608
