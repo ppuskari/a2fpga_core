@@ -56,9 +56,19 @@ module video_doc_diag_tb;
         snap(0);
         for(k=4;k<40;k=k+1) if (b[k]!=0) $fatal(1,"clear byte %0d",k);
         // Saturation check (no wrap when long failure persists).
-        fault=5'b00010; repeat(65540) step; fault=0;
+        fault=5'b00010; repeat(260) step; fault=0;
         snap(0);
-        if (u16(8)!=16'hffff) $fatal(1,"counter did not saturate");
+        if (u16(8)!=16'h00ff) $fatal(1,"counter did not saturate");
+        // Long outstanding requests saturate the compact 12-bit age.
+        ar=1; dr=1; step; ar=0; dr=0;
+        repeat(4100) step;
+        snap(0);
+        if (u16(24)!=16'h0fff || u16(34)!=16'h0fff ||
+            b[3][6:5]!=2'b11) $fatal(1,"age saturation or pending flags");
+        dd=1; ad=1; step; dd=0; ad=0;
+        snap(0);
+        if (u16(24)!=16'h0fff || u16(34)!=16'h0fff ||
+            b[3][6:5]!=0) $fatal(1,"latency history/pending completion");
         $display("PASS VDIAG coherent snapshot, independent events, ownership, latency, clear and saturation");
         $finish;
     end
