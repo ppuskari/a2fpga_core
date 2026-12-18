@@ -664,21 +664,8 @@ module top #(
     wire [7:0] capture_pcm_data_w, playback_pcm_data_w;
     assign capture_pcm_wr_w = pcm_spi_wr_w && pcm_spi_wr_addr_w[23:20]==4'h9;
     assign capture_pcm_rd_w = pcm_spi_rd_w && pcm_spi_rd_addr_w[23:20]==4'h9;
-    // A7R5-VDIAG owns SPACE6 high nibble A only on framebuffer builds.
-    wire video_diag_wr_w, video_diag_rd_w, video_diag_valid_w;
-    wire [7:0] video_diag_data_w;
-`ifdef VIDEO_FRAMEBUFFER
-    assign video_diag_wr_w = pcm_spi_wr_w && pcm_spi_wr_addr_w[23:20]==4'ha;
-    assign video_diag_rd_w = pcm_spi_rd_w && pcm_spi_rd_addr_w[23:20]==4'ha;
-`else
-    assign video_diag_wr_w = 1'b0;
-    assign video_diag_rd_w = 1'b0;
-    assign video_diag_valid_w = 1'b0;
-    assign video_diag_data_w = 8'd0;
-`endif
-    assign pcm_spi_rd_valid_w = video_diag_valid_w | capture_pcm_valid_w | playback_pcm_valid_w;
-    assign pcm_spi_rd_data_w = video_diag_valid_w ? video_diag_data_w :
-        capture_pcm_valid_w ? capture_pcm_data_w : playback_pcm_data_w;
+    assign pcm_spi_rd_valid_w = capture_pcm_valid_w | playback_pcm_valid_w;
+    assign pcm_spi_rd_data_w = capture_pcm_valid_w ? capture_pcm_data_w : playback_pcm_data_w;
     wire signed [15:0] pcm_audio_l_w, pcm_audio_r_w;
     wire [15:0] pcm_audio_l_pixel_w, pcm_audio_r_pixel_w;
     wire [15:0] hdmi_meter_peak_l_w, hdmi_meter_peak_r_w;
@@ -1217,7 +1204,6 @@ module top #(
     wire        vgc_fb_vsync_w;
 
     pixel_stream_if apple_ps();
-    wire apple_chunk_not_ready_w;
 
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
@@ -1236,8 +1222,7 @@ module top #(
         .video_bank_o(video_bank_w),
         .video_rd_o(video_rd_w),
         .video_data_i(video_data_w),
-        .video_ready_i(video_ready_w),
-        .dbg_chunk_not_ready_o(apple_chunk_not_ready_w)
+        .video_ready_i(video_ready_w)
     );
 
     framebuffer_writer #(
@@ -1456,8 +1441,6 @@ module top #(
     wire [7:0] fb_dbg_late_line_w;
     wire [7:0] fb_dbg_line_not_ready_w;
     wire [7:0] fb_dbg_line_lag_max_w;
-    wire [4:0] fb_diag_fault_w;
-    wire fb_diag_frame_w;
 
     // Blank the display until there is meaningful content. The first frame
     // is rendered immediately from power-up SDRAM noise, so gating on the
@@ -1519,27 +1502,7 @@ module top #(
         .dbg_fifo_overflow_o(fb_dbg_fifo_overflow_w),
         .dbg_late_line_o(fb_dbg_late_line_w),
         .dbg_line_not_ready_o(fb_dbg_line_not_ready_w),
-        .dbg_line_lag_max_o(fb_dbg_line_lag_max_w),
-        .dbg_fault_event_o(fb_diag_fault_w),
-        .dbg_frame_event_o(fb_diag_frame_w)
-    );
-
-    // Passive client-clock observers. No new memory port, no change to SDRAM
-    // arbitration or renderer timing. A snapshot is latched only on request.
-    video_doc_diag vdiag (
-        .clk(clk_logic_w), .rst_n(device_reset_n_w),
-        .frame_i(fb_diag_frame_w), .fb_fault_i(fb_diag_fault_w),
-        .apple_chunk_miss_i(apple_chunk_not_ready_w && !use_videx_r && !use_vgc_r),
-        .apple_req_i(video_rd_w), .apple_ready_i(video_ready_w),
-        .doc_req_i(mem_ports[DOC_MEM_PORT].rd),
-        .doc_ready_i(mem_ports[DOC_MEM_PORT].ready),
-        .doc_available_i(mem_ports[DOC_MEM_PORT].available),
-        .mode_i({video_control_if.col80(a2mem_if.COL80),video_control_if.enable,
-                 use_vgc_r,use_videx_r,stream_lease_w}),
-        .spi_wr_i(video_diag_wr_w), .spi_wr_addr_i(pcm_spi_wr_addr_w),
-        .spi_wr_data_i(pcm_spi_wr_data_w), .spi_rd_i(video_diag_rd_w),
-        .spi_rd_addr_i(pcm_spi_rd_addr_w), .spi_rd_valid_o(video_diag_valid_w),
-        .spi_rd_data_o(video_diag_data_w)
+        .dbg_line_lag_max_o(fb_dbg_line_lag_max_w)
     );
 
 `else
@@ -1930,10 +1893,10 @@ wire [7:0] doc_128k_status_w;
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
         .audio_tick_pixel_i(clk_audio_w),
-        .spi_wr_i(pcm_spi_wr_w && !capture_pcm_wr_w && !video_diag_wr_w),
+        .spi_wr_i(pcm_spi_wr_w && !capture_pcm_wr_w),
         .spi_wr_addr_i(pcm_spi_wr_addr_w),
         .spi_wr_data_i(pcm_spi_wr_data_w),
-        .spi_rd_i(pcm_spi_rd_w && !capture_pcm_rd_w && !video_diag_rd_w),
+        .spi_rd_i(pcm_spi_rd_w && !capture_pcm_rd_w),
         .spi_rd_addr_i(pcm_spi_rd_addr_w),
         .spi_rd_valid_o(playback_pcm_valid_w),
         .spi_rd_data_o(playback_pcm_data_w),

@@ -122,7 +122,6 @@
         <File path="hdl/ssi263_voice.mem" type="file.other" enable="1"/>
         <File path="hdl/mcu_stereo_pcm_bridge.sv" type="file.verilog" enable="1"/>
         <File path="hdl/mcu_audio_capture.sv" type="file.verilog" enable="1"/>
-        <File path="hdl/video_doc_diag.sv" type="file.verilog" enable="1"/>
         <File path="hdl/mcu_pcm_hdmi_mix.sv" type="file.verilog" enable="1"/>
         <File path="hdl/hdmi_mix_meter.sv" type="file.verilog" enable="1"/>
         <File path="hdl/media_mailbox_slot3.sv" type="file.verilog" enable="1"/>

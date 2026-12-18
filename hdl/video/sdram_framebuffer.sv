@@ -99,9 +99,7 @@ module sdram_framebuffer #(
     output logic [7:0]  dbg_ready_phase_err_o, // Read ready pulses outside FETCH_WAIT
     output logic [7:0]  dbg_vsync_raw_o,       // Raw fb_vsync pulses seen in this frame
     output logic [7:0]  dbg_frame_start_accept_o, // Accepted frame starts in this frame
-    output logic [7:0]  dbg_frame_start_reject_o, // Rejected fb_vsync pulses in this frame
-    output wire [4:0] dbg_fault_event_o, // passive cumulative monitor taps
-    output wire dbg_frame_event_o
+    output logic [7:0]  dbg_frame_start_reject_o  // Rejected fb_vsync pulses in this frame
 );
 
     // =========================================================================
@@ -714,10 +712,6 @@ module sdram_framebuffer #(
     reg        rd_pixel_idx_r;      // 0 = even pixel [15:0], 1 = odd pixel [31:16]
     reg        rd_pixel_active_r;
     wire rd_fifo_push = lb_wr_w && !rd_fifo_count[RD_FIFO_ADDR_BITS];
-    assign dbg_fault_event_o = {ready_phase_err_w,
-        display_line_step_w && !line_ready_w, late_line_w && !late_line_prev_r,
-        lb_wr_w && rd_fifo_count[RD_FIFO_ADDR_BITS], wr_drop_w};
-    assign dbg_frame_event_o = frame_start_w;
     wire px_empty = rd_fifo_empty && !rd_pixel_active_r;
     reg [10:0] lb_wr_pixel_x;
 
