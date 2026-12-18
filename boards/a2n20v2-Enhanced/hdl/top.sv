@@ -1888,12 +1888,15 @@ wire [7:0] doc_128k_status_w;
     wire        mb_bridge_ready_w;
     wire [2:0]  mb_active_voice_w;
 
-    // Virtual slot's C0n0-C0nF device space; C0n0..3 are the GS-like GLU.
-    // The MB occupies Cn00..CnFF, so Shared uses nonoverlapping addresses.
+    // Virtual DOC slot C0n0..F: keep II/IIe decode unchanged. On IIgs,
+    // require the same external-device cycle qualification as the mailbox.
+    // The built-in GS sound registers C03C..F are not in this address range.
     wire native_doc_slot_w = AUDIO_MODE_MB_DOC && audio_native_doc_w &&
         (active_audio_mode_r == mcu_audio_mode_w) &&
-        !a2bus_if.sw_gs && !slot_if.dev_select_n &&
-        (slot_if.card_id == MOCKINGBOARD_ID) && a2bus_if.phi0;
+        !slot_if.dev_select_n && (slot_if.card_id == MOCKINGBOARD_ID) &&
+        a2bus_if.phi0 && (!a2bus_if.sw_gs ||
+            (!a2bus_if.m2sel_n && (a2bus_if.addr[15:7] == 9'b110000001) &&
+             slot_if.config_select_n && (slot_if.slot != 3'd0)));
 
     // ROMless mailbox on any selected DEVSEL slot 1..7. No slot ROM,
     // expansion ROM or IRQ. Retain IIgs M2SEL qualification.

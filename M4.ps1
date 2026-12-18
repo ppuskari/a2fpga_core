@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k','petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')
+$requiredBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a1','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-split-slots-a2r2-heap','petar/m8-split-slots-a2r3-heap-diag','petar/m8-split-slots-a2r4-packed-picker','petar/m8-split-slots-a2r5-wram','petar/m8-split-slots-a2r6-net-diag','petar/m8-split-slots-a2r7-net-memory','petar/m4-instrument-128k-a3-turbo2k','petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')
 $root=$PSScriptRoot
 $board=Join-Path $root 'boards\a2n20v2-Enhanced\src\a2n20_bl616'
 $hostDir=Join-Path $board 'firmware_host'
@@ -190,43 +190,43 @@ function Get-Verified-Binary-Hash {
             Fail "Expected compact dual-catalog firmware marker '$marker' absent. Inspect merged source and build log."
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m8-smm2-shared-sdram-a1','petar/m8-smm-stream-a1','petar/m6d-direct-ntp-a1','petar/m6d-direct-picker-a2','petar/m6d-direct-preflight-a3','petar/m6d-resident-copy-a4','petar/m6d-resident-copy-a4r2','petar/m6d-spi-rate-a4r3','petar/m6d-concurrency-a4r4','petar/m6d-read-diag-a4r5','petar/m6d-storage-qos-a4r6','petar/m6d-stack-hardening-a4r6a','petar/m7-ntp-eight-resident-a1','petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('SMM T=','SMM NTP BEGIN','SMM NTP VERIFIED')) {
             if(-not $txt.Contains($marker)) { Fail "Expected SMM diagnostic '$marker' absent from Stage2." }
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('AXB A1.2','AXB HELLO OK','AXB ECHO')) {
             if(-not $txt.Contains($marker)) { Fail "Expected A2XBus diagnostic '$marker' absent from Stage2." }
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('AXR A1','AXR OPEN 44100','AXR PLAY PREFILL')) {
             if(-not $txt.Contains($marker)) { Fail "Expected A2XBus radio marker '$marker' absent from Stage2." }
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('AXR A1 A5R2 DIAG','AXRB N=','AXP RTT=','AXP MODE=','A5R2 ROUTE UDP','A5R2 ROUTE POLL ON')) {
             if(-not $txt.Contains($marker)) { Fail "Expected A5R2 diagnostic marker '$marker' absent from Stage2." }
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('AXPUB OPEN A7','AXPUB FPGA AC V1 REQUIRED','AXPUB SPI CRC RETRY BYTEWISE')) {
             if(-not $txt.Contains($marker)){Fail "Expected A7 publisher marker '$marker' absent from Stage2."}
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
-        $pubMarker=if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')){'AXPUB OPEN A7R2'}else{'AXPUB OPEN A7R1'}
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
+        $pubMarker=if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')){'AXPUB OPEN A7R2'}else{'AXPUB OPEN A7R1'}
         foreach($marker in @($pubMarker,'AXPUB RECONNECT','SMM R1 LAB START','SMM R1 FULL PREFIX')) {
             if(-not $txt.Contains($marker)){Fail "Expected A7R1 diagnostic marker '$marker' absent from Stage2."}
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         foreach($marker in @('NTP R7 AUTO GUARD ACTIVE','MOD R7 JUKE PAUSED TRACK','MOD R7 RESTAGE SAME')) {
             if(-not $txt.Contains($marker)){Fail "Expected A7R3 recovery marker '$marker' absent from Stage2."}
         }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -eq 'petar/m10-a2audio-a7r5-vdiag') {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         if(-not $txt.Contains('VDIAG FPGA V1 REQUIRED')) { Fail 'VDIAG firmware marker missing.' }
     }
     return (Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash
@@ -259,10 +259,10 @@ function Build-Stage2 {
     $unmerged=@(& git -C $root diff --name-only --diff-filter=U)
     if($LASTEXITCODE -ne 0 -or $unmerged.Count -ne 0) { Fail 'Unresolved Git merge conflicts or Git failure.' }
     $sourceBefore=Show-Tracked-Source-State
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         if($env:A2XBUS_REMOTE_ROUTE -ne '1' -or -not $env:A2XBUS_RADIO_IP -or $env:A2XBUS_RADIO_IP -eq '0.0.0.0') { Fail 'A5R2 requires A2XBUS_REMOTE_ROUTE=1 and fixed A2XBUS_RADIO_IP before Build.' }
     }
-    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if((& git -C $root branch --show-current | Out-String).Trim() -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         if(-not $env:A2XBUS_PUBLISH_IP -or $env:A2XBUS_PUBLISH_IP -eq '0.0.0.0'){Fail 'A7 requires explicit fixed A2XBUS_PUBLISH_IP.'}
     }
     Configure-Toolchain
@@ -319,16 +319,16 @@ function Build-Stage2 {
         $record['networkProfile']=($profileLine[0].Line -split '=',2)[1]
         Write-Host "A2R7 network profile: $($record.networkProfile)"
     }
-    if($record.branch -in @('petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if($record.branch -in @('petar/m9-a2xbus-a1','petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         $record['a2xbusEndpoint']=if($env:A2XBUS_SERVER_IP){$env:A2XBUS_SERVER_IP}else{'0.0.0.0'}
         $record['a2xbusPort']=if($env:A2XBUS_SERVER_PORT){$env:A2XBUS_SERVER_PORT}else{'48721'}
     }
-    if($record.branch -in @('petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if($record.branch -in @('petar/m9-a2xbus-radio-a1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         $record['radioEndpoint']=if($env:A2XBUS_RADIO_IP){$env:A2XBUS_RADIO_IP}else{$record['a2xbusEndpoint']}
         $record['radioPort']=if($env:A2XBUS_RADIO_PORT){$env:A2XBUS_RADIO_PORT}else{'48722'}
     }
-    if($record.branch -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) { $record['remoteRoute']=$env:A2XBUS_REMOTE_ROUTE }
-    if($record.branch -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag')) {
+    if($record.branch -in @('petar/m10-a2radio-a5r2','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) { $record['remoteRoute']=$env:A2XBUS_REMOTE_ROUTE }
+    if($record.branch -in @('petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs')) {
         $record['publishEndpoint']=$env:A2XBUS_PUBLISH_IP
         $record['publishPort']=if($env:A2XBUS_PUBLISH_PORT){$env:A2XBUS_PUBLISH_PORT}else{'48725'}
     }

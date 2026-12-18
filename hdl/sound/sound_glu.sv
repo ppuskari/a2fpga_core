@@ -147,7 +147,11 @@ output [7:0] debug_128k_status_o,
     reg [7:0] sound_ptr_lo_r;       // Sound Pointer Lo Register
     reg [7:0] sound_ptr_hi_r;       // Sound Pointer Hi Register
 
-    wire slot_direct_w = MB_DOC_MODE && !USE_BSRAM && !a2bus_if.sw_gs;
+    // A IIgs retains the existing native GS snoop until an explicit slot
+    // GLU/transport write claims the virtual DOC. Merely probing DOC V1
+    // must not disturb the native path. Non-GS timing is unchanged.
+    wire slot_direct_cap_w = MB_DOC_MODE && !USE_BSRAM;
+    logic gs_slot_session_r;
     wire [7:0] native_status_w, native_read_w, native_drops_w;
     wire [15:0] native_done_w;
     wire native_queue_busy_w;
@@ -176,12 +180,28 @@ output [7:0] debug_128k_status_o,
     // Native and Shared use native CPU GLU accesses. Original leaves DOC idle.
     wire mb_owner_w = MB_DOC_MODE && (audio_mode_i == 2'd0);
     wire native_owner_w = !MB_DOC_MODE || (audio_mode_i[1]);
-    // Preserve original $C03C-$C03F decoding for other native GS boards.
+    // IIgs slot owner: claim on a selected writable GLU/transport register,
+    // including the first write itself. Release on Apple reset or leaving
+    // Native/Shared. The physical IIgs DOC is not intercepted by this logic.
+    wire gs_slot_claim_w = ENABLE && slot_direct_cap_w && native_owner_w &&
+        a2bus_if.sw_gs && native_slot_sel_i &&
+        a2bus_if.data_in_strobe && !a2bus_if.rw_n &&
+        ((a2bus_if.addr[3:2] == 2'b00) || (a2bus_if.addr[3:0] == 4'hA));
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        if (!a2bus_if.system_reset_n || !a2bus_if.sw_gs || !native_owner_w)
+            gs_slot_session_r <= 1'b0;
+        else if (gs_slot_claim_w)
+            gs_slot_session_r <= 1'b1;
+    end
+    wire slot_direct_w = slot_direct_cap_w &&
+        (!a2bus_if.sw_gs || gs_slot_session_r || gs_slot_claim_w);
+    // Preserve original $C03C-$C03F decoding unless a IIgs slot session
+    // owns the FPGA DOC. GS sound register reads never drive the FPGA bus.
     wire native_gs_sel_w = ENABLE && native_owner_w &&
-        (!MB_DOC_MODE || a2bus_if.sw_gs) &&
+        (!MB_DOC_MODE || (a2bus_if.sw_gs && !gs_slot_session_r)) &&
         a2bus_if.phi0 && !a2bus_if.m2sel_n &&
         (a2bus_if.addr[15:2] == SOUND_CONTROL_ADDR[15:2]);
-    // Apple IIe/II+ access through the current MB virtual slot's $C0n0-$C0n3.
+    // All hosts can access the selected MB virtual slot's $C0n0-$C0n3.
     wire native_slot_glu_sel_w = ENABLE && MB_DOC_MODE && native_owner_w &&
         native_slot_sel_i && (a2bus_if.addr[3:2] == 2'b00);
     wire glu_sel_w = native_gs_sel_w || native_slot_glu_sel_w;
@@ -281,13 +301,13 @@ assign debug_sound_control_o =
          a2bus_if.addr[3:0] == 4'h7 ? 8'h11 :   // v1, register mirror
          a2bus_if.addr[3:0] == 4'h8 ? {6'b101000, audio_mode_i} :
          a2bus_if.addr[3:0] == 4'h9 ? (debug_128k_status_o |
-            (slot_direct_w ? {1'b1,native_stream_enable_r,1'b1,1'b0,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hD ? 8'hD1 :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hE ? native_done_w[7:0] :
-         slot_direct_w && a2bus_if.addr[3:0] == 4'hF ? native_done_w[15:8] : 8'h00) :
+            (slot_direct_cap_w ? {1'b1,native_stream_enable_r,1'b1,1'b0,native_pair_assist_r,1'b1,2'b00} : 8'h00)) :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hA ? native_status_w :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hB ? native_read_w :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hC ? native_drops_w :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hD ? 8'hD1 :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hE ? native_done_w[7:0] :
+         slot_direct_cap_w && a2bus_if.addr[3:0] == 4'hF ? native_done_w[15:8] : 8'h00) :
         glu_reg_data_w;
 
     // write only for a2fpga, will need to implement reads at alternate address
