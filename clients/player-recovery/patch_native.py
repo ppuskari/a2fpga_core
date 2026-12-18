@@ -33,8 +33,17 @@ def assemble(name, spec, directory):
         src=src.replace(before,after)
         restart,stop=(0x2180,0x299b) if name=="NTPDIAG.SYSTEM" else (0x20ee,0x2909)
         src+=f"NTP_RESTART = ${restart:04x}\nNTP_STOP_TO_PICKER = ${stop:04x}\n"
-        src+=(HERE/"ntp_juke_pause.inc").read_text()
-        names.extend(("ntp_juke_pause","ntp_start_result","ntp_cache_retry"))
+        # The compact N handler lives in the unused tail of the original
+        # failed-song message, leaving the NTP header boundary unchanged.
+        pause=(HERE/"ntp_juke_pause.inc").read_text()
+        before="@key:\n    jsr $4901"
+        assert pause.count(before)==1
+        pause=pause.replace(before,"ntp_pause_key:\n    jsr $4901")
+        before="    cmp #$1b\n    bne @key\n    jmp NTP_STOP_TO_PICKER"
+        after="    cmp #$1b\n    beq @exit\n    jmp $6608\n@exit:\n    jmp NTP_STOP_TO_PICKER"
+        assert pause.count(before)==1
+        src+=pause.replace(before,after)
+        names.extend(("ntp_juke_pause","ntp_pause_key","ntp_start_result","ntp_cache_retry"))
     tmp=directory/"shim.s"; obj=directory/"shim.o"; out=directory/"shim.bin"
     cfg=directory/"shim.cfg"; labels=directory/"shim.lbl"
     tmp.write_text('.setcpu "6502"\n.segment "CODE"\n.export '+','.join(names)+'\n'+src)
@@ -106,10 +115,16 @@ def patch_ntp_pause(name,new,labels):
         off=address-0x2000
         assert new[off:off+5]==bytes([0xad,counter,0x65,0xc9,5])
     old=b"SKIP FAILED SONG. CHECK FTP GUARD.\r\0"
-    msg=b"JUKE PAUSED. ENTER RETRY ESC EXIT\r\0"
+    msg=b"ENTER RETRY N NEXT ESC\r\0"
     off=0x65f0-0x2000
-    assert new[off:off+len(old)]==old and len(msg)<=len(old)
-    new[off:off+len(old)]=msg.ljust(len(old),b"\0")
+    assert new[off:off+len(old)]==old and len(msg)==24
+    assert new[0x6b1a-0x2000:0x6b2f-0x2000]==bytes.fromhex("ad8e65f00dee8965ad8965c90c900320e06a4c0d68")
+    key=labels["ntp_pause_key"]
+    # AND #$DF / CMP #'N' / BNE loopjump / JMP existing juke advance /
+    # JMP original pause key reader. No automatic skip on repeated errors.
+    next_code=bytes([0x29,0xdf,0xc9,0x4e,0xd0,0x03,0x4c,0x1a,0x6b,0x4c,key&255,key>>8])
+    assert len(msg)+len(next_code)==len(old) and 0x65f0+len(msg)==0x6608
+    new[off:off+len(old)]=msg+next_code
     addr=labels["ntp_juke_pause"]
     new[site:site+7]=bytes([0xa9,0xf0,0xa2,0x65,0x4c,addr&255,addr>>8])
     off=0x5fce-0x2000
@@ -134,7 +149,7 @@ def test_ntp_pause(name,new):
     restart,stop=(0x2180,0x299b) if name=="NTPDIAG.SYSTEM" else (0x20ee,0x2909)
     assert new[restart-0x2000:restart-0x2000+8]==bytes.fromhex("a9008d95658d9665")
     assert new[stop-0x2000:stop-0x2000+5]==bytes.fromhex("a9008d8e65")
-    for success,keys in ((False,[0x0d]),(False,[0x1b]),(False,[0x41,0x0d]),(True,[])):
+    for success,keys in ((False,[0x0d]),(False,[0x1b]),(False,[0x41,0x0d]),(False,[0x4e]),(False,[0x6e]),(True,[])):
         mem=[0]*65536
         mem[0x2000:0x2000+len(new)]=new
         mem[0x658e]=1;mem[0x6589]=4;mem[0x6592]=int(success)
@@ -151,13 +166,16 @@ def test_ntp_pause(name,new):
         else:raise AssertionError("NTP recovery never returned")
         if success:
             assert m.pc==0x680d and mem[0x658e]==1 and mem[0x6589]==5 and not printed
+        elif keys[-1] in (0x4e,0x6e):
+            assert m.pc==0x680d and mem[0x658e]==1 and mem[0x6589]==5
+            assert printed==[0x65f0]
         elif keys[-1]==0x0d:
             assert m.pc==restart and mem[0x658e]==1 and mem[0x6589]==4
             assert printed==[0x65f0]
         else:
             assert m.pc==0x680d and mem[0x658e]==0 and mem[0x6589]==4
         assert m.sp==0xff
-    print("PASS NTP paused retry retains jukebox; escape exits; success advances",name)
+    print("PASS NTP paused retry retains jukebox; N advances; escape exits; success advances",name)
     for result,attempt,expected in ((0xf0,0,1),(0xf0,4,1),(0xf0,5,0),(0xf1,0,0),(0,0,0)):
         mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
         mem[0x6595]=attempt
