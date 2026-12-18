@@ -204,6 +204,111 @@ def test_runtime_cache(name,new):
         assert mem[0x6421]==int(prior_fault) and bool(m.p&1)==prior_fault
         assert (m.x,m.y,m.sp)==(0x33,0x44,0xff)
     print("PASS NTP demand retries and nonfatal prefetch miss",name)
+def patch_ntp_play_ui(name,new,labels,tmp):
+    # Exact assembly input and both sites are pinned by the original SHA.
+    # Reuse ONLY the old playback message storage: new title, then a short
+    # ca65 routine. No extension into $6e00 (NTP header) or playback tables.
+    play_site,play_text=(0x2476,0x2daa) if name=="NTPDIAG.SYSTEM" else (0x23e4,0x2d0b)
+    old=b"PLAYING. ESC/S STOP, N NEXT (JUKE).\r\0"
+    title=b"NOW PLAYING 0CH\r\0"
+    start=play_text+len(title)
+    off=play_text-0x2000
+    assert new[off:off+len(old)]==old
+    assert new[0x6714-0x2000:0x671f-0x2000]==b"\rLOADING /\0"
+    # Header byte +5 is explicitly validated as 4 or 8 by the native parser.
+    assert new[0x4a15-0x2000:0x4a23-0x2000]==bytes.fromhex("ad056ec904f007c908f0034c1a4b")
+    assert new[play_site-0x2000:play_site-0x2000+7]==bytes([0xa9,play_text&255,0xa2,play_text>>8,0x20,0x2a,0x65])
+    # Verified common NTP routines: $652a prints ASCIIZ A/X; $6bea
+    # emits the length-prefixed selected path at $4fcf and a newline.
+    assert new[0x652a-0x2000:0x6535-0x2000]==bytes.fromhex("8d33658e3465a200bdffff")
+    assert new[0x6bea-0x2000:0x6bf5-0x2000]==bytes.fromhex("a9008d9165ae9165eccf4f")
+    src=tmp/"play-ui.s"; obj=tmp/"play-ui.o"; out=tmp/"play-ui.bin"; cfg=tmp/"play-ui.cfg"
+    src.write_text(f""".setcpu "6502"
+.segment "CODE"
+    jsr ${labels["native_out"]:04x}
+    lda $6e05
+    ora #$30
+    sta ${play_text+12:04x}
+    lda #${play_text&255:02x}
+    jsr $652a
+    jmp $6bea
+""")
+    cfg.write_text(f"MEMORY {{ RAM: start=${start:04X}, size=${len(old)-len(title):04X}, file=%O; }}\nSEGMENTS {{ CODE: load=RAM, type=ro; }}\n")
+    subprocess.run(["ca65",str(src),"-o",str(obj)],check=True)
+    subprocess.run(["ld65","-C",str(cfg),str(obj),"-o",str(out)],check=True)
+    code=out.read_bytes()
+    assert len(title)+len(code)<=len(old)
+    new[off:off+len(old)]=(title+code).ljust(len(old),b"\0")
+    # Start each stage/re-stage with a clean, bounded screen; after a
+    # successful load replace it with the stable title + actual song path.
+    # Existing keyboard handlers, timing and path buffer are unchanged.
+    new[0x6714-0x2000]=0x0c
+    off=play_site-0x2000
+    new[off:off+7]=bytes([0xa2,play_text>>8,0xa9,0x8c,0x20,start&255,start>>8])
+    return play_site
+
+def test_ntp_play_ui(name,new,site):
+    for native in (False,True):
+        for channels in (4,8):
+            mem=[0]*65536
+            mem[0x2000:0x2000+len(new)]=new
+            mem[0xbf98]=0x80 if native else 0
+            mem[0x6e05]=channels
+            song=b"Music/NTPMUSIC/1993.ntp"
+            mem[0x4fcf]=len(song)
+            mem[0x4fd0:0x4fd0+len(song)]=song
+            m=MPU(memory=mem);m.pc=site;m.sp=0xff
+            printed=[]
+            for _ in range(20000):
+                if m.pc==site+7:break
+                if m.pc==0xfded:
+                    printed.append(m.a&127)
+                    # Real firmware can change index registers.
+                    m.x=0x55;m.y=0xaa
+                    m.pc=(m.stPopWord()+1)&0xffff
+                else:m.step()
+            else:raise AssertionError("NTP play UI failed to return")
+            assert m.sp==0xff and printed[0]==12
+            plain=bytes(x for x in printed if 32<=x<127)
+            assert plain==f"NOW PLAYING {channels}CH".encode()+song,plain
+            assert bytes(mem[0x4fd0:0x4fd0+len(song)])==song
+    print("PASS NTP fixed Now Playing title and actual 4/8 channels",name)
+
+def test_ntp_large_catalog(name,new):
+    # Execute the ORIGINAL 16-bit 12-entry page advance and seek argument
+    # generation, including index carry through 255, for a 500-entry folder.
+    mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
+    m=MPU(memory=mem)
+    def call(pc,until=0x1fff):
+        m.pc=pc;m.sp=0xff;m.stPushWord(0x1ffe)
+        for _ in range(100):
+            if m.pc==until:return
+            m.step()
+        raise AssertionError("NTP page helper did not return")
+    for page in range(1,42):
+        call(0x6ae0)
+        assert mem[0x6587]+256*mem[0x6588]==page*12
+    assert mem[0x6587]+256*mem[0x6588]==492
+    # The original seek sends the two low/high bytes to the mailbox.
+    mem[0xc0b3]=2
+    m.pc=0x67e0;m.sp=0xff;m.stPushWord(0x1ffe)
+    commands=[];args=[]
+    for _ in range(100):
+        if m.pc==0x1fff:break
+        if m.pc==0x6136:
+            commands.append(m.a);m.a=0;m.p&=0xfe
+            m.pc=(m.stPopWord()+1)&0xffff
+        else:
+            if m.pc in (0x67f5,0x6802):args.append(m.a)
+            m.step()
+    else:raise AssertionError("NTP seek helper did not return")
+    assert commands==[0x21,0x2b] and args==[0xec,1]
+    # Back one page crosses the same 16-bit boundary in reverse.
+    for page in range(40,0,-1):
+        call(0x6aae,0x680d)
+        assert mem[0x6587]+256*mem[0x6588]==page*12
+    print("PASS NTP original 16-bit paging to entry 492 and back",name)
+
 def patch(name,old,tmp):
     spec=MANIFEST[name]
     assert sha(old)==spec["sha"],name+" unexpected input"
@@ -224,10 +329,13 @@ def patch(name,old,tmp):
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
         patch_ntp_pause(name,new,labels)
         patch_ntp_arrows(name,new)
+        play_site=patch_ntp_play_ui(name,new,labels,tmp)
     new+=data
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
         test_ntp_pause(name,new)
         test_runtime_cache(name,new)
+        test_ntp_play_ui(name,new,play_site)
+        test_ntp_large_catalog(name,new)
     print("PATCH",name,len(old),"->",len(new),"sha256",sha(new))
     return bytes(new)
 def replace_sapling(img,name,data):
