@@ -90,6 +90,50 @@ static void tn_puts(int fd, const char *s)
     tn_send(fd, s, (int)strlen(s));
 }
 
+/* A7R5-VDIAG: manual snapshot only. No background SPI reads or OSD log
+ * writes, so the measurement doesn't continually compete with audio. */
+#define VDIAG_ADDR 0xA00000u
+static unsigned vdiag_u16(const uint8_t *p)
+{
+    return (unsigned)p[0] | ((unsigned)p[1] << 8);
+}
+static unsigned long vdiag_u32(const uint8_t *p)
+{
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+        ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+static void vdiag_report(int fd, bool reset)
+{
+    uint8_t b[40];
+    char line[160];
+    fpga_spi_xfer_read(FPGA_SPACE_PCM, VDIAG_ADDR, b, sizeof(b));
+    if (b[0] != 'V' || b[1] != 'D' || b[2] != 1) {
+        tn_puts(fd,"\r\nVDIAG FPGA V1 REQUIRED\r\n");
+        return;
+    }
+    if (reset) {
+        const uint8_t cmd=0xa5;
+        fpga_spi_xfer_write(FPGA_SPACE_PCM, VDIAG_ADDR, &cmd, 1);
+        tn_puts(fd,"\r\nVDIAG COUNTERS CLEARED (in-flight ownership retained)\r\n");
+        return;
+    }
+    snprintf(line,sizeof(line),"\r\nVDIAG V1 SPI=%lu FRAME=%u LEASE=%u VIDEX=%u VGC=%u OSD=%u COL80=%u\r\n",
+        (unsigned long)fpga_spi_clock_hz(),vdiag_u16(b+4),
+        (unsigned)(b[3]&1),(unsigned)((b[3]>>1)&1),(unsigned)((b[3]>>2)&1),
+        (unsigned)((b[3]>>3)&1),(unsigned)((b[3]>>4)&1));
+    tn_puts(fd,line);
+    snprintf(line,sizeof(line),"VDIAG FB WRDROP=%u RDDROP=%u LATE=%u NOTREADY=%u UNEXPECTED=%u\r\n",
+        vdiag_u16(b+6),vdiag_u16(b+8),vdiag_u16(b+10),vdiag_u16(b+12),vdiag_u16(b+14));
+    tn_puts(fd,line);
+    snprintf(line,sizeof(line),"VDIAG DOC REQ=%lu READY=%lu MAXCLK=%u OVERLAP=%u ORPHAN=%u BUSY=%u PEND=%u\r\n",
+        vdiag_u32(b+16),vdiag_u32(b+20),vdiag_u16(b+24),vdiag_u16(b+26),
+        vdiag_u16(b+28),vdiag_u16(b+30),(unsigned)((b[3]>>5)&1));
+    tn_puts(fd,line);
+    snprintf(line,sizeof(line),"VDIAG APPLE CHUNKMISS=%u MAXCLK=%u OVERLAP=%u ORPHAN=%u PEND=%u\r\n",
+        vdiag_u16(b+32),vdiag_u16(b+34),vdiag_u16(b+36),vdiag_u16(b+38),(unsigned)((b[3]>>6)&1));
+    tn_puts(fd,line);
+}
+
 /* ---- bus-event FIFO snapshot (diagnostic; 'd' in the console) -------------
  * The gateware samples every Apple II bus cycle into a 512-deep event FIFO
  * (packet bytes = ctrl, data, addr_lo, addr_hi; ctrl = full control-line set
@@ -365,6 +409,7 @@ static void session(int fd)
     tn_puts(fd, "\r\nA2FPGA a2n20v2-Enhanced remote console\r\n"
                 "keys: c=console m=menu p/P=media test, j/J=jukebox folder/tree, n/N=next/prev, 1/0=once/repeat, k=stop\r\n"
                 "other: d/D=bus snapshot/dump s=scope t=trigger o=oneshot b=boot-timeline q=quit\r\n"
+                "Video/DOC lab: g=snapshot G=clear counters (manual only)\r\n"
                 "SPI lab: 8=10MHz 9=20MHz; 7=toggle extra SDRAM lab flag (media guard automatic)\r\n"
                 "A2XBus lab: x=4 echoes X=1000 echoes (console only)\r\n"
                 "A2XBus radio: r=start R=stop (stop MOD first)\r\n"
@@ -479,6 +524,10 @@ static void session(int fd)
                 }
                 tn_puts(fd,"\r\n-- AXB PROBE RUNNING; RESULTS IN CONSOLE --\r\n");
                 a2xbus_probe(ch=='x'?4u:1000u);
+                continue;
+            }
+            if (esc_st == 0 && !menu_mode && (ch=='g' || ch=='G')) {
+                vdiag_report(fd,ch=='G');
                 continue;
             }
             if (esc_st == 0 && !menu_mode && ch=='7') {

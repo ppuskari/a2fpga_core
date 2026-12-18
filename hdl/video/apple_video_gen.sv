@@ -56,7 +56,8 @@ module apple_video_gen #(
     output reg video_bank_o,
     output reg video_rd_o,
     input [31:0] video_data_i,
-    input wire video_ready_i       // VRAM data ready (active-high, tie 1 for BSRAM)
+    input wire video_ready_i,      // VRAM data ready (active-high, tie 1 for BSRAM)
+    output wire dbg_chunk_not_ready_o // next chunk consumed before it is ready
 );
 
     localparam FORCE_NIBBLE_COLORS = 1;
@@ -782,4 +783,10 @@ module apple_video_gen #(
         end
     end
 
+    // The existing renderer loads next_pix_buffer_r at the 28-pixel boundary
+    // even if the next fetch/ROM expansion has not completed. Observe only;
+    // do not change pixel timing or the data path in this diagnostic build.
+    assign dbg_chunk_not_ready_o = (state_r == ST_ACTIVE) && primed_r &&
+        pixel_stream.pixel_clk_en && pixel_start_ok_w &&
+        (pix_cnt_r == STEP_LENGTH - 1) && (chunk_r + 5'd1 < NUM_CHUNKS) && !fe_done_r;
 endmodule

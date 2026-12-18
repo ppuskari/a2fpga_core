@@ -1,7 +1,7 @@
-name: M10 A2AUDIO A7R4-KEYS
+name: M10 A2AUDIO A7R5-VDIAG
 on:
   push:
-    branches: ['petar/m10-a2audio-a7r4-keys']
+    branches: ['petar/m10-a2audio-a7r5-vdiag']
   workflow_dispatch:
 jobs:
   build:
@@ -35,6 +35,10 @@ jobs:
       - run: |
           iverilog -g2012 -s a7_audio_capture_tb -o /tmp/a7_capture boards/a2n20v2-Enhanced/hdl/mcu_audio_capture.sv tests/a7_audio_capture_tb.sv
           vvp /tmp/a7_capture
+      - name: Passive video/DOC diagnostic snapshot
+        run: |
+          iverilog -g2012 -s video_doc_diag_tb -o /tmp/vdiag boards/a2n20v2-Enhanced/hdl/video_doc_diag.sv tests/video_doc_diag_tb.sv
+          vvp /tmp/vdiag
       - run: |
           mkdir -p build/a2radio
           ca65 -g -I clients/player-recovery clients/a2radio-prodos/a2radio.s -o build/a2radio/a2radio.o
@@ -43,19 +47,19 @@ jobs:
           ca65 -g clients/player-recovery/a2media_m2.s -o build/a2radio/a2mod.o
           ld65 -C clients/player-recovery/prodos8-system.cfg build/a2radio/a2mod.o -o build/a2radio/A2MOD.SYSTEM
           python3 clients/player-recovery/check_sys.py build/a2radio/A2MOD.SYSTEM
-          python3 clients/player-recovery/patch_native.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/a2radio/A2MOD.SYSTEM build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R4-KEYS.po
-          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R4-KEYS.po
+          python3 clients/player-recovery/patch_native.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/a2radio/A2MOD.SYSTEM build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R5-VDIAG.po
+          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R5-VDIAG.po
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
           cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_publish.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
-          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7R4-KEYS-desktop.zip *.py *.json
+          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7R5-VDIAG-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2AUDIO-A7R4-KEYS
+          name: M10-A2AUDIO-A7R5-VDIAG
           path: |
             build/a2radio/A2RADIO.SYSTEM
             build/a2radio/A2RADIO.map
-            build/a2radio/M10-A2AUDIO-A7R4-KEYS.po
-            build/a2radio/M10-A2AUDIO-A7R4-KEYS-desktop.zip
+            build/a2radio/M10-A2AUDIO-A7R5-VDIAG.po
+            build/a2radio/M10-A2AUDIO-A7R5-VDIAG-desktop.zip
           if-no-files-found: error
