@@ -5,9 +5,10 @@
  * M3 heap fix: keep each directory prefix ONCE and store only its filenames.
  * A 500-track folder no longer allocates 500 duplicated copies of its path.
  * Sorted entries have compact 4-byte indices into 1-KiB filename chunks.
- * The playlist stays independent from the resident M2 Apple browser catalog.
+ * The playlist has independent indices; completed same-folder M2 names can be shared.
  */
 #include "mcu_mod_jukebox.h"
+#include "media_mailbox.h"
 #include "mod_filename.h"
 #include "disk.h"
 #include "osd_console.h"
@@ -30,11 +31,8 @@
 #define JUKE_TRACK_CHUNK_LIMIT 256u
 #define JUKE_TRACK_MIN_CHUNK 256u
 
-typedef struct {
-    uint16_t offset;
-    uint8_t chunk_id;
-    uint8_t dir_id;
-} juke_track_t;
+typedef catalog_track_ref_t juke_track_t;
+static bool s_shared_names;
 
 static juke_track_t s_tracks[MOD_JUKE_MAX_TRACKS];
 static char *s_dirs[JUKE_DIR_LIMIT]; /* interned full relative directory paths */
@@ -151,13 +149,15 @@ void mod_jukebox_clear(void)
 {
     const bool had_catalog=s_track_chunk_count!=0u || s_dir_count!=0u;
     for(unsigned i=0;i<s_track_chunk_count;i++) {
-        juke_free(s_track_chunks[i]);
+        if(s_shared_names)media_mailbox_mod_catalog_release(s_track_chunks[i]);
+        else juke_free(s_track_chunks[i]);
         s_track_chunks[i]=NULL;
     }
     for(unsigned i=0;i<s_dir_count;i++) {
         juke_free(s_dirs[i]);
         s_dirs[i]=NULL;
     }
+    s_shared_names=false;
     s_dir_count=s_track_chunk_count=s_track_chunk_used=0u;
     s_track_chunk_capacity=s_track_alloc_bytes=s_name_bytes=0u;
     s_dir_alloc_bytes=s_chunk_fallbacks=0u;
@@ -186,7 +186,7 @@ int mod_jukebox_find(const char *relative_file)
 bool mod_jukebox_truncated(void){return s_truncated;}
 bool mod_jukebox_last_error(void){return s_last_error;}
 
-bool mod_jukebox_scan(const char *root,bool recursive)
+bool mod_jukebox_scan_selected(const char *root,bool recursive,bool allow_shared)
 {
     unsigned head=0,tail=0;
     bool failed=false;
@@ -208,6 +208,16 @@ bool mod_jukebox_scan(const char *root,bool recursive)
     }
     ++tail;
     s_dir_count=tail;
+    if(allow_shared && !recursive &&
+       media_mailbox_mod_catalog_borrow(root,s_tracks,MOD_JUKE_MAX_TRACKS,
+        s_track_chunks,JUKE_TRACK_CHUNK_LIMIT,&s_count,&s_track_chunk_count)){
+        s_shared_names=true;
+        for(unsigned i=0;i<s_count;i++)s_name_bytes+=(unsigned)strlen(track_name(&s_tracks[i]))+1u;
+        osd_log("MCU JUKE: SHARED M2 TRACKS=%u CHUNKS=%u NAMES=%uB NEW_DIR=%uB",
+                s_count,s_track_chunk_count,s_name_bytes,s_dir_alloc_bytes);
+        heap_diag_snapshot("JUKE SHARED READY");
+        return true;
+    }
     while(head<tail && !failed) {
         fs_req_t r;
         bool opened=false;
@@ -307,4 +317,9 @@ bool mod_jukebox_scan(const char *root,bool recursive)
             entries,nonmod,dir_entries,longpath);
     heap_diag_snapshot("JUKE READY");
     return s_count!=0;
+}
+
+bool mod_jukebox_scan(const char *root,bool recursive)
+{
+    return mod_jukebox_scan_selected(root,recursive,false);
 }

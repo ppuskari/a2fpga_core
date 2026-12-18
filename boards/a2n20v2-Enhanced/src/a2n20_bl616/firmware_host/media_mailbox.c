@@ -16,6 +16,7 @@
 
 #include "FreeRTOS.h"
 #include "catalog_heap_probe.h"
+#include "catalog_shared.h"
 #include "task.h"
 #include "bflb_mtimer.h"
 #include "fpga_spi.h"
@@ -280,12 +281,8 @@ static const char *m2_path(void)
 #define M2_CHUNK_LIMIT 136u
 /* RV32: pointer + bool was padded to 8 bytes. Four-byte references retain
  * the complete 512-entry catalog, sort in RAM, and save 2048 B of BSS.
- * The chunks stay owned by this task until m2_catalog_clear(). */
-typedef struct {
-    uint16_t offset;
-    uint8_t chunk_id;
-    uint8_t is_dir;
-} m2_browser_entry_t;
+ * Chunks are immutable after publish and lifetime is shared with MOD. */
+typedef catalog_browser_ref_t m2_browser_entry_t;
 _Static_assert(sizeof(m2_browser_entry_t)==4u, "M2 compact catalog index");
 _Static_assert(M2_CHUNK_LIMIT<=256u && M2_CHUNK_BYTES<=65536u,
                "M2 chunk reference capacity");
@@ -298,14 +295,18 @@ static unsigned s_m2_catalog_count,s_m2_catalog_next;
 /* A2R5: CPU-only browser names prefer WRAM, with recoverable fallback. */
 static void *m2_try_alloc(size_t n)
 {
-    return heap_diag_catalog_alloc(HEAP_DIAG_M2,n);
+    return catalog_chunk_init(heap_diag_catalog_alloc(HEAP_DIAG_M2,n+sizeof(catalog_chunk_t)));
 }
 static void m2_try_free(void *ptr)
 {
-    heap_diag_catalog_free(HEAP_DIAG_M2,ptr);
+    heap_diag_catalog_free(HEAP_DIAG_M2,catalog_chunk_release(ptr));
 }
 static void m2_catalog_clear(void)
 {
+    /* Invalidate under the same scheduler exclusion as the borrower. */
+    vTaskSuspendAll();
+    s_m2_directory_open=false;
+    (void)xTaskResumeAll();
     const bool had_catalog=s_m2_chunk_count!=0u;
     for(unsigned i=0;i<s_m2_chunk_count;i++) {
         m2_try_free(s_m2_chunks[i]);
@@ -317,7 +318,6 @@ static void m2_catalog_clear(void)
     s_m2_name_bytes=s_m2_alloc_bytes=s_m2_chunk_fallbacks=0u;
     s_m2_catalog_count=0u;
     s_m2_catalog_next=0u;
-    s_m2_directory_open=false;
     heap_diag_catalog(HEAP_DIAG_M2,0u);
     if(had_catalog)heap_diag_snapshot("M2 CLEAR");
 }
@@ -374,10 +374,35 @@ static bool s_m2_restart_requested;
 static char s_m2_scan_path[M2_PATH_MAX], s_m2_restart_path[M2_PATH_MAX];
 static unsigned s_m2_scan_raw, s_m2_scan_filtered, s_m2_scan_long;
 
+/* Only borrow a completed MOD folder. The names are immutable until both
+ * owners release; browser paging and later directory changes remain independent. */
+bool media_mailbox_mod_catalog_borrow(const char *root,catalog_track_ref_t *tracks,
+    unsigned track_cap,char **chunks,unsigned chunk_cap,
+    unsigned *out_tracks,unsigned *out_chunks)
+{
+    bool ok=false;
+    vTaskSuspendAll();
+    if(s_m2_directory_open && !s_m2_ntp_catalog &&
+       !s_m2_scan_active && !s_m2_abort_requested &&
+       m2_name_icmp(root,s_m2_scan_path)==0) {
+        ok=catalog_share_mod(s_m2_catalog,s_m2_catalog_count,
+            s_m2_chunks,s_m2_chunk_count,tracks,track_cap,
+            chunks,chunk_cap,out_tracks);
+        if(ok)*out_chunks=s_m2_chunk_count;
+    }
+    (void)xTaskResumeAll();
+    return ok;
+}
+void media_mailbox_mod_catalog_release(char *chunk)
+{
+    m2_try_free(chunk);
+}
+
 static void m2_scan_start(const char *path)
 {
     m2_catalog_clear();
     s_m2_ntp_catalog=s_m2_ntp_restart;
+    if(s_m2_ntp_catalog)mod_audio_request_idle_catalog_release();
     snprintf(s_m2_scan_path,sizeof(s_m2_scan_path),"%s",path);
     s_m2_scan_raw=s_m2_scan_filtered=s_m2_scan_long=0u;
     s_m2_scan_failed=false;
@@ -433,7 +458,9 @@ static void m2_scan_finalize(void)
     if(s_m2_catalog_count>1u)
         qsort(s_m2_catalog,s_m2_catalog_count,
               sizeof(s_m2_catalog[0]),m2_catalog_cmp);
+    vTaskSuspendAll();
     s_m2_directory_open=true;
+    (void)xTaskResumeAll();
     heap_diag_snapshot("M2 READY");
     osd_log("M2 FAT DIR: /%s visible=%u raw=%u skip=%u long=%u",
             s_m2_scan_path,s_m2_catalog_count,s_m2_scan_raw,
@@ -577,6 +604,8 @@ static void m2_scan_step(void)
     }
 
     if(!s_m2_scan_active)return;
+    /* Reclaim a stopped MOD playlist before allocating an NTP browser. */
+    if(s_m2_ntp_catalog && mod_audio_idle_catalog_release_pending())return;
     if(s_m2_scan_finishing) {
         if(!s_m2_scan_opened) {
             m2_scan_finalize();
@@ -667,12 +696,19 @@ static uint8_t m2_now_playing(void)
         const char *slash=strrchr(now.path,'/');
         if(slash)basename=slash+1;
     }
+    char prefix[12];
+    unsigned prefix_len=0u;
+    if(now.active && now.channels>0u && now.channels<=99u) {
+        const int len=snprintf(prefix,sizeof(prefix),"[%uCH] ",now.channels);
+        if(len>0 && (unsigned)len<sizeof(prefix))prefix_len=(unsigned)len;
+    }
     size_t n=0u;
     if(now.active)
-        while(n<M2_NOWPLAY_MAX && basename[n])++n;
+        while(n+prefix_len<M2_NOWPLAY_MAX && basename[n])++n;
     m2_reply_reset();
-    m2_reply_byte((uint8_t)(n+1u)); /* 1 active byte + n filename bytes */
+    m2_reply_byte((uint8_t)(n+prefix_len+1u)); /* unchanged frame ABI */
     m2_reply_byte(now.active?1u:0u);
+    for(unsigned i=0;i<prefix_len;i++)m2_reply_byte((uint8_t)prefix[i]);
     for(size_t i=0;i<n;i++) {
         const unsigned char c=(unsigned char)basename[i];
         m2_reply_byte(c>=32u && c<=126u ? c:(uint8_t)'?');
