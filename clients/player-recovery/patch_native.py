@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A7R3 candidate: hash-pinned native display shims on the exact Universal V1.
+"""A7R4 candidate: hash-pinned native display shims on the exact Universal V1.
 The original source for the launcher/NTP/overlay is not available in git.
 Audited display and NTP jukebox failure edits; R5 rollback unchanged.
 MOD overlay and older R5 rollback are preserved. No blanket binary search.
@@ -23,7 +23,17 @@ def assemble(name, spec, directory):
     if overlay:
         src+=(HERE/"radio_browse.inc").read_text(); names.append("radio_browse")
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
-        src+=(HERE/"ntp_juke_pause.inc").read_text(); names.extend(("ntp_juke_pause","ntp_start_result"))
+        # Same native_out register preservation, smaller NTP entry sequence:
+        # STA does not affect flags; capture A before TXA/TYA instead of
+        # reading the saved A back off the stack. Frees four bytes for R4.
+        before="    php\n    pha\n    txa\n    pha\n    tya\n    pha\n    tsx\n    lda $0103,x\n    sta nt_char"
+        after="    php\n    sta nt_char\n    pha\n    txa\n    pha\n    tya\n    pha"
+        assert src.count(before)==1
+        src=src.replace(before,after)
+        restart,stop=(0x2180,0x299b) if name=="NTPDIAG.SYSTEM" else (0x20ee,0x2909)
+        src+=f"NTP_RESTART = ${restart:04x}\nNTP_STOP_TO_PICKER = ${stop:04x}\n"
+        src+=(HERE/"ntp_juke_pause.inc").read_text()
+        names.extend(("ntp_juke_pause","ntp_start_result","ntp_cache_retry"))
     tmp=directory/"shim.s"; obj=directory/"shim.o"; out=directory/"shim.bin"
     cfg=directory/"shim.cfg"; labels=directory/"shim.lbl"
     tmp.write_text('.setcpu "6502"\n.segment "CODE"\n.export '+','.join(names)+'\n'+src)
@@ -95,37 +105,58 @@ def patch_ntp_pause(name,new,labels):
         off=address-0x2000
         assert new[off:off+5]==bytes([0xad,counter,0x65,0xc9,5])
     old=b"SKIP FAILED SONG. CHECK FTP GUARD.\r\0"
-    msg=b"JUKE PAUSED. RETRY SAME SONG.\r\0"
+    msg=b"JUKE PAUSED. ENTER RETRY ESC EXIT\r\0"
     off=0x65f0-0x2000
     assert new[off:off+len(old)]==old and len(msg)<=len(old)
     new[off:off+len(old)]=msg.ljust(len(old),b"\0")
     addr=labels["ntp_juke_pause"]
-    new[site:site+7]=bytes([0x20,addr&255,addr>>8,0xea,0xea,0xea,0xea])
+    new[site:site+7]=bytes([0xa9,0xf0,0xa2,0x65,0x4c,addr&255,addr>>8])
     off=0x5fce-0x2000
     assert new[off:off+4]==bytes.fromhex("c900d008")
     addr=labels["ntp_start_result"]
     new[off:off+4]=bytes([0x4c,addr&255,addr>>8,0xea])
+    # Both initial and subsequent demand pattern lookups get bounded retries.
+    sites=(0x246e,0x27dc) if name=="NTPDIAG.SYSTEM" else (0x23dc,0x274a)
+    for site in sites:
+        off=site-0x2000
+        assert new[off:off+5]==bytes.fromhex("20584f9003")
+        p16(new,off+1,labels["ntp_cache_retry"])
+    # A failed speculative 128-byte prefetch must never publish a cache tag
+    # or latch a fatal playback fault. Invalidate the pending prefetch instead.
+    # The original code increments $596d and publishes the tag only on success.
+    off=0x58a4-0x2000
+    assert new[off-5:off+5]==bytes.fromhex("20c6589005a9018d2164")
+    assert new[0x5877-0x2000:0x5880-0x2000]==bytes.fromhex("8e6c59a9ff9d7c59a9")
+    new[off:off+5]=bytes.fromhex("a9ff8d6b59")
 def test_ntp_pause(name,new):
     site={"NTPDIAG.SYSTEM":0x29aa,"A2NTP.BIN":0x2918}[name]
-    for success in (False,True):
+    restart,stop=(0x2180,0x299b) if name=="NTPDIAG.SYSTEM" else (0x20ee,0x2909)
+    assert new[restart-0x2000:restart-0x2000+8]==bytes.fromhex("a9008d95658d9665")
+    assert new[stop-0x2000:stop-0x2000+5]==bytes.fromhex("a9008d8e65")
+    for success,keys in ((False,[0x0d]),(False,[0x1b]),(False,[0x41,0x0d]),(True,[])):
         mem=[0]*65536
         mem[0x2000:0x2000+len(new)]=new
         mem[0x658e]=1;mem[0x6589]=4;mem[0x6592]=int(success)
         m=MPU(memory=mem);m.pc=site-10;m.sp=0xff
-        printed=[]
+        printed=[];key_iter=iter(keys)
         for _ in range(100):
-            if m.pc==0x680d:break
+            if m.pc in (0x680d,restart):break
             if m.pc==0x652a:
                 printed.append(m.a+256*m.x)
                 m.pc=(m.stPopWord()+1)&0xffff
+            elif m.pc==0x4901:
+                m.a=next(key_iter);m.pc=(m.stPopWord()+1)&0xffff
             else:m.step()
-        else:raise AssertionError("NTP recovery never returned to picker")
+        else:raise AssertionError("NTP recovery never returned")
         if success:
-            assert mem[0x658e]==1 and mem[0x6589]==5 and not printed
+            assert m.pc==0x680d and mem[0x658e]==1 and mem[0x6589]==5 and not printed
+        elif keys[-1]==0x0d:
+            assert m.pc==restart and mem[0x658e]==1 and mem[0x6589]==4
+            assert printed==[0x65f0]
         else:
-            assert mem[0x658e]==0 and mem[0x6589]==4 and printed==[0x65f0]
+            assert m.pc==0x680d and mem[0x658e]==0 and mem[0x6589]==4
         assert m.sp==0xff
-    print("PASS NTP failure retains selector; successful playback advances",name)
+    print("PASS NTP paused retry retains jukebox; escape exits; success advances",name)
     for result,attempt,expected in ((0xf0,0,1),(0xf0,4,1),(0xf0,5,0),(0xf1,0,0),(0,0,0)):
         mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
         mem[0x6595]=attempt
@@ -138,6 +169,40 @@ def test_ntp_pause(name,new):
         assert m.pc==(0x5fd2 if result==0 else 0x1fff)
         if result:assert m.p&1 and m.sp==0xff
     print("PASS NTP busy respects same-song retry ceiling",name)
+def test_runtime_cache(name,new):
+    sites=(0x246e,0x27dc) if name=="NTPDIAG.SYSTEM" else (0x23dc,0x274a)
+    for site in sites:
+        for fail in (0,1,5,6):
+            mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
+            m=MPU(memory=mem);m.pc=site;m.sp=0xff
+            attempts=0
+            for _ in range(200):
+                if m.pc==site+3:break
+                if m.pc==0x4f58:
+                    attempts+=1
+                    m.p=(m.p|1) if attempts<=fail else (m.p&0xfe)
+                    m.pc=(m.stPopWord()+1)&0xffff
+                else:m.step()
+            else:raise AssertionError("demand cache retry never returned")
+            assert attempts==min(fail+1,6) and bool(m.p&1)==(fail==6)
+            assert m.sp==0xff
+    # Test the actual prefetch caller and its register save/restore and error exit.
+    for failed,prior_fault in ((False,False),(True,False),(True,True)):
+        mem=[0]*65536;mem[0x2000:0x2000+len(new)]=new
+        mem[0x596b]=0x42;mem[0x6421]=int(prior_fault)
+        m=MPU(memory=mem);m.pc=0x588b;m.sp=0xff;m.x=0x33;m.y=0x44
+        m.stPushWord(0x1ffe)
+        for _ in range(100):
+            if m.pc==0x1fff:break
+            if m.pc==0x58c6:
+                m.p=(m.p|1) if failed else (m.p&0xfe)
+                m.pc=(m.stPopWord()+1)&0xffff
+            else:m.step()
+        else:raise AssertionError("prefetch caller failed to return")
+        assert mem[0x596b]==(0xff if failed else 0x42)
+        assert mem[0x6421]==int(prior_fault) and bool(m.p&1)==prior_fault
+        assert (m.x,m.y,m.sp)==(0x33,0x44,0xff)
+    print("PASS NTP demand retries and nonfatal prefetch miss",name)
 def patch(name,old,tmp):
     spec=MANIFEST[name]
     assert sha(old)==spec["sha"],name+" unexpected input"
@@ -160,6 +225,7 @@ def patch(name,old,tmp):
     new+=data
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
         test_ntp_pause(name,new)
+        test_runtime_cache(name,new)
     print("PATCH",name,len(old),"->",len(new),"sha256",sha(new))
     return bytes(new)
 def replace_sapling(img,name,data):
@@ -187,7 +253,7 @@ def main():
     original=uni.read_bytes()
     assert sha(original)=="db8516b00ae9aa64ad2fb4e3ba03cd64e47a3f4d3c960314c6f9f6590faaeed9"
     img=bytearray(original);_,_,before,_,_=root(img)
-    with tempfile.TemporaryDirectory(prefix="a7r3-") as td:
+    with tempfile.TemporaryDirectory(prefix="a7r4-") as td:
         for name in MANIFEST:
             replace_sapling(img,name,patch(name,extract(original,before[name]),Path(td)))
     r5img=r5.read_bytes();_,_,entries,_,_=root(r5img)

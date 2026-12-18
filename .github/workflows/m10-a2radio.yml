@@ -1,7 +1,7 @@
-name: M10 A2AUDIO A7R3
+name: M10 A2AUDIO A7R4
 on:
   push:
-    branches: ['petar/m10-a2audio-a7r3']
+    branches: ['petar/m10-a2audio-a7r4']
   workflow_dispatch:
 jobs:
   build:
@@ -43,19 +43,19 @@ jobs:
           ca65 -g clients/player-recovery/a2media_m2.s -o build/a2radio/a2mod.o
           ld65 -C clients/player-recovery/prodos8-system.cfg build/a2radio/a2mod.o -o build/a2radio/A2MOD.SYSTEM
           python3 clients/player-recovery/check_sys.py build/a2radio/A2MOD.SYSTEM
-          python3 clients/player-recovery/patch_native.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/a2radio/A2MOD.SYSTEM build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R3.po
-          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R3.po
+          python3 clients/player-recovery/patch_native.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/a2radio/A2MOD.SYSTEM build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R4.po
+          sha256sum build/a2radio/A2RADIO.SYSTEM build/a2radio/M10-A2AUDIO-A7R4.po
       - name: Package desktop and gateway scripts
         run: |
           mkdir -p build/a2radio/desktop
           cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_publish.py,a2xbus_radio_gateway.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2radio/desktop/
-          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7R3-desktop.zip *.py *.json
+          cd build/a2radio/desktop && python3 -m zipfile -c ../M10-A2AUDIO-A7R4-desktop.zip *.py *.json
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2AUDIO-A7R3
+          name: M10-A2AUDIO-A7R4
           path: |
             build/a2radio/A2RADIO.SYSTEM
             build/a2radio/A2RADIO.map
-            build/a2radio/M10-A2AUDIO-A7R3.po
-            build/a2radio/M10-A2AUDIO-A7R3-desktop.zip
+            build/a2radio/M10-A2AUDIO-A7R4.po
+            build/a2radio/M10-A2AUDIO-A7R4-desktop.zip
           if-no-files-found: error
