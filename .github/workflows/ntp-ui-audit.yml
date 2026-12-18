@@ -1,0 +1,24 @@
+name: NTP UI binary audit
+on:
+  push:
+    branches: ['petar/m10-a7r6-ntp-ui-audit']
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract pinned NTP and MOD inputs for address audit
+        run: |
+          PYTHONPATH=clients/player-recovery python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          from package import root,extract,sha
+          x=Path("deployment/A2MEDIA-UNIVERSAL-V1.po").read_bytes()
+          _,_,e,_,_=root(x)
+          for name in ("NTPDIAG.SYSTEM","A2NTP.BIN","A2MOD.BIN"):
+              b=extract(x,e[name])
+              print("AUDIT",name,len(b),sha(b),flush=True)
+              # Small fixed chunks to avoid action-log line truncation.
+              for i in range(0,len(b),768):
+                  print("AUDIT64",name,i,base64.b64encode(b[i:i+768]).decode(),flush=True)
+          PY
