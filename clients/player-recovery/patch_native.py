@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A7R4 candidate: hash-pinned native display shims on the exact Universal V1.
+"""A7R4-KEYS candidate: hash-pinned native display shims on the exact Universal V1.
 The original source for the launcher/NTP/overlay is not available in git.
 Audited display and NTP jukebox failure edits; R5 rollback unchanged.
 MOD overlay and older R5 rollback are preserved. No blanket binary search.
@@ -9,6 +9,7 @@ from pathlib import Path
 from package import root,extract,sha,add,u16,p16,B,N
 from merge_universal import read_small
 from py65.devices.mpu6502 import MPU
+from picker_arrows import patch_ntp_arrows, patch_mod_arrows
 
 HERE=Path(__file__).resolve().parent
 MANIFEST=json.loads((HERE/"native_patch_manifest.json").read_text())
@@ -222,6 +223,7 @@ def patch(name,old,tmp):
             p16(new,off+1,addr)
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
         patch_ntp_pause(name,new,labels)
+        patch_ntp_arrows(name,new)
     new+=data
     if name in ("NTPDIAG.SYSTEM","A2NTP.BIN"):
         test_ntp_pause(name,new)
@@ -256,15 +258,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="a7r4-") as td:
         for name in MANIFEST:
             replace_sapling(img,name,patch(name,extract(original,before[name]),Path(td)))
+    replace_sapling(img,"A2MOD.BIN",patch_mod_arrows("A2MOD.BIN",extract(original,before["A2MOD.BIN"])))
     r5img=r5.read_bytes();_,_,entries,_,_=root(r5img)
     ntp=extract(r5img,entries["NTPDIAG.SYSTEM"]);mod=m8.read_bytes()
     assert sha(ntp)==R5_HASH and sha(mod)==MOD_HASH
-    add(img,"NTPR5.SYSTEM",ntp);add(img,"A2MOD.SYSTEM",mod);add(img,"A2RADIO.SYSTEM",radio.read_bytes())
+    add(img,"NTPR5.SYSTEM",ntp);add(img,"A2MOD.SYSTEM",patch_mod_arrows("A2MOD.SYSTEM",mod));add(img,"A2RADIO.SYSTEM",radio.read_bytes())
     _,_,after,_,_=root(img)
     assert img[:1024]==original[:1024]
     for name,p in before.items():
         assert p==after[name]
-        if name not in MANIFEST:
+        if name not in MANIFEST and name!="A2MOD.BIN":
             assert img[p:p+39]==original[p:p+39]
             if original[p]>>4 in (1,2) and original[p+16] in (6,255):
                 assert read_small(img,p)==read_small(original,p)
