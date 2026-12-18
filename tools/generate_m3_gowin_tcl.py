@@ -36,7 +36,12 @@ def tcl_literal(value: str) -> str:
     return "{" + value + "}"
 
 
-def generate(project_path: Path, output_path: Path, flow: str) -> dict:
+def generate(project_path: Path, output_path: Path, flow: str,
+             place_option: int | None = None, route_option: int | None = None) -> dict:
+    if place_option not in (None, 0, 1):
+        raise ValueError("Legacy Gowin placement option must be 0 or 1")
+    if route_option not in (None, 0, 1, 2):
+        raise ValueError("Legacy Gowin routing option must be 0, 1 or 2")
     project_path = project_path.resolve()
     board_dir = project_path.parent
     root = ET.parse(project_path).getroot()
@@ -140,6 +145,12 @@ def generate(project_path: Path, output_path: Path, flow: str) -> dict:
     # defaults to dedicated SSPI pins and cannot place Apple bus I/O.
     for key, option in pin_reuse:
         tcl.append(f"    set_option {option} {int(cfg[key])}")
+    # Use only the documented legacy options. When omitted, preserve the
+    # original Tcl exactly; do not alter HDL, constraints or timing checks.
+    if place_option is not None:
+        tcl.append(f"    set_option -place_option {place_option}")
+    if route_option is not None:
+        tcl.append(f"    set_option -route_option {route_option}")
     tcl += [
         f"    run {flow}",
         "} m3_tcl_error m3_tcl_options]} {",
@@ -155,7 +166,8 @@ def generate(project_path: Path, output_path: Path, flow: str) -> dict:
     output_path.write_text("\n".join(tcl), encoding="utf-8")
     return {"device": part_number, "top": top, "flow": flow,
             "sources": enabled_count, "data_files": other_count,
-            "script": str(output_path)}
+            "script": str(output_path), "place_option": place_option,
+            "route_option": route_option}
 
 
 def main() -> int:
@@ -163,9 +175,11 @@ def main() -> int:
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--flow", choices=("syn", "all"), default="all")
+    parser.add_argument("--place-option", type=int, choices=(0, 1))
+    parser.add_argument("--route-option", type=int, choices=(0, 1, 2))
     args = parser.parse_args()
     try:
-        info = generate(args.project, args.out, args.flow)
+        info = generate(args.project, args.out, args.flow, args.place_option, args.route_option)
     except (OSError, ValueError, RuntimeError, ET.ParseError) as exc:
         print(f"M3 Gowin script generation FAILED: {exc}", file=sys.stderr)
         return 1

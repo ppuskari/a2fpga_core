@@ -35,6 +35,8 @@ jobs:
       - run: |
           iverilog -g2012 -s a7_audio_capture_tb -o /tmp/a7_capture boards/a2n20v2-Enhanced/hdl/mcu_audio_capture.sv tests/a7_audio_capture_tb.sv
           vvp /tmp/a7_capture
+      - name: Legacy Gowin placement/routing strategy generation
+        run: python3 tests/test_gowin_route_options.py
       - name: Passive video/DOC diagnostic snapshot
         run: |
           iverilog -g2012 -s video_doc_diag_tb -o /tmp/vdiag boards/a2n20v2-Enhanced/hdl/video_doc_diag.sv tests/video_doc_diag_tb.sv

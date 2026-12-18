@@ -19,7 +19,11 @@ param(
     [string] $Action='Prepare',
     [string] $GowinCli='',
     [string] $SynthLABDisk='',
-    [switch] $Offline
+    [switch] $Offline,
+    [ValidateRange(-1,1)]
+    [int] $PlaceOption=-1,
+    [ValidateRange(-1,2)]
+    [int] $RouteOption=-1
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -76,7 +80,11 @@ if(-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
     throw "Missing Gowin 1.9.9 Tcl generator: $generator"
 }
 $flow=if($Action -eq 'Synthesize'){'syn'}else{'all'}
-& $python @pyArgs $generator --project (Join-Path $board $project) --out $tclScript --flow $flow
+# -1 means leave the installed Gowin tool's default alone.
+$pnrArgs=@()
+if($PlaceOption -ge 0){$pnrArgs+=@('--place-option',"$PlaceOption")}
+if($RouteOption -ge 0){$pnrArgs+=@('--route-option',"$RouteOption")}
+& $python @pyArgs $generator --project (Join-Path $board $project) --out $tclScript --flow $flow @pnrArgs
 if($LASTEXITCODE -ne 0) {
     throw 'Cannot generate complete headless Tcl: inspect missing project files.'
 }
