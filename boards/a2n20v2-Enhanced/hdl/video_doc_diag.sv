@@ -1,9 +1,9 @@
-// A7R5 video/DOC observer: passive taps only, no SDRAM/renderer backpressure.
-// Compact V1-compatible observer for the nearly full GW2AR-18.
-// All inputs and counters live in the 54 MHz client clock domain.
-// Fault counters saturate at 255, latency at 4095 clocks. Frames and
-// DOC traffic counts retain their original widths. Snapshot is still atomic.
-// SPACE6:A00000 read captures one immutable snapshot; write A5 clears stats.
+// A7R5 MICRO: exceptionally small passive observer for GW2AR-18.
+// Wire layout V1, mode bit 7 marks presence-only/bucketed telemetry.
+// FRAME retains its exact 16-bit saturating counter. All fault/traffic
+// fields are occurrence latches, 0=no event, 1=one or more since clear.
+// MAXCLK is a lower-bound power-of-two-ish age bucket, not exact.
+// No observer outputs affect the framebuffer, DOC or SDRAM datapaths.
 module video_doc_diag (
     input wire clk, rst_n,
     input wire frame_i,
@@ -18,61 +18,53 @@ module video_doc_diag (
     output reg spi_rd_valid_o,
     output reg [7:0] spi_rd_data_o
 );
-    function automatic [15:0] inc16(input [15:0] x);
-        inc16 = (&x) ? x : x + 16'd1;
-    endfunction
-    function automatic [31:0] inc32(input [31:0] x);
-        inc32 = (&x) ? x : x + 32'd1;
-    endfunction
-
-    function automatic [7:0] inc8(input [7:0] x);
-        inc8 = (&x) ? x : x + 8'd1;
-    endfunction
-    function automatic [11:0] inc12(input [11:0] x);
-        inc12 = (&x) ? x : x + 12'd1;
-    endfunction
+    wire clear_w = spi_wr_i && spi_wr_addr_i == 24'hA00000 && spi_wr_data_i == 8'ha5;
+    wire capture_w = spi_rd_i && spi_rd_addr_i == 24'hA00000;
 
     reg [15:0] frames_r;
-    reg [7:0] wr_drop_r, rd_drop_r, late_r, notready_r, unexpected_r;
-    reg [7:0] chunk_miss_r, doc_overlap_r, doc_orphan_r, doc_busy_r;
-    reg [7:0] apple_overlap_r, apple_orphan_r;
-    reg [31:0] doc_req_r, doc_ready_r;
+    reg [12:0] seen_r, snap_seen_r;
     reg doc_pending_r, apple_pending_r;
-    reg [11:0] doc_age_r, apple_age_r, doc_max_r, apple_max_r;
-    wire [11:0] doc_age_next_w = inc12(doc_age_r);
-    wire [11:0] apple_age_next_w = inc12(apple_age_r);
-    // No wide variable-index barrel mux and no reset mux on every saved bit.
-    // Snapshot-valid masks the uninitialized fields before the first capture.
-    reg snap_valid_r;
-    reg [6:0] snap_mode_r;
+    reg [11:0] doc_age_r, apple_age_r;
+    reg [6:0] doc_age_seen_r, apple_age_seen_r;
+    reg [6:0] snap_doc_age_r, snap_apple_age_r, snap_mode_r;
     reg [15:0] snap_frames_r;
-    reg [7:0] snap_wr_drop_r, snap_rd_drop_r, snap_late_r, snap_notready_r, snap_unexpected_r;
-    reg [7:0] snap_chunk_miss_r, snap_doc_overlap_r, snap_doc_orphan_r, snap_doc_busy_r;
-    reg [7:0] snap_apple_overlap_r, snap_apple_orphan_r;
-    reg [31:0] snap_doc_req_r, snap_doc_ready_r;
-    reg [11:0] snap_doc_max_r, snap_apple_max_r;
-    wire clear_w = spi_wr_i && spi_wr_addr_i == 24'hA00000 &&
-                   spi_wr_data_i == 8'ha5;
+    reg snap_valid_r;
 
-    // Track oldest uncompleted request; if overlap occurs the owner is
-    // ambiguous, flagged separately. Max is outstanding age in client clocks,
-    // including a request that never completes. Clear does not cancel ownership.
+    wire [12:0] events_w = {
+        apple_ready_i && !apple_pending_r && !apple_req_i,
+        apple_req_i && apple_pending_r && !apple_ready_i,
+        doc_req_i && !doc_available_i,
+        doc_ready_i && !doc_pending_r && !doc_req_i,
+        doc_req_i && doc_pending_r && !doc_ready_i,
+        doc_ready_i, doc_req_i, apple_chunk_miss_i, fb_fault_i};
+
+    // The sticky threshold bits replace two full max comparators. Each
+    // observed threshold means the oldest request lasted at least 1, 8,
+    // 32, 128, 512, 2048 or 4095 client clocks. Pending tracking continues
+    // even across G/clear. Simultaneous ready/request hands off ownership.
+    wire [6:0] doc_threshold_w = doc_pending_r ?
+        {&doc_age_r, doc_age_r[11], doc_age_r[9], doc_age_r[7],
+         doc_age_r[5], doc_age_r[3], 1'b1} : 7'b0;
+    wire [6:0] apple_threshold_w = apple_pending_r ?
+        {&apple_age_r, apple_age_r[11], apple_age_r[9], apple_age_r[7],
+         apple_age_r[5], apple_age_r[3], 1'b1} : 7'b0;
+
     always @(posedge clk) begin
         if (!rst_n) begin
-            doc_pending_r <= 0; doc_age_r <= 0;
-            apple_pending_r <= 0; apple_age_r <= 0;
+            doc_pending_r <= 0; apple_pending_r <= 0;
+            doc_age_r <= 0; apple_age_r <= 0;
         end else begin
             if (doc_pending_r) begin
                 if (doc_ready_i) begin
                     doc_pending_r <= doc_req_i; doc_age_r <= 0;
-                end else doc_age_r <= doc_age_next_w;
+                end else if (!(&doc_age_r)) doc_age_r <= doc_age_r + 12'd1;
             end else if (doc_req_i && !doc_ready_i) begin
                 doc_pending_r <= 1; doc_age_r <= 0;
             end
             if (apple_pending_r) begin
                 if (apple_ready_i) begin
                     apple_pending_r <= apple_req_i; apple_age_r <= 0;
-                end else apple_age_r <= apple_age_next_w;
+                end else if (!(&apple_age_r)) apple_age_r <= apple_age_r + 12'd1;
             end else if (apple_req_i && !apple_ready_i) begin
                 apple_pending_r <= 1; apple_age_r <= 0;
             end
@@ -81,49 +73,34 @@ module video_doc_diag (
 
     always @(posedge clk) begin
         if (!rst_n || clear_w) begin
-            frames_r <= 0; wr_drop_r <= 0; rd_drop_r <= 0;
-            late_r <= 0; notready_r <= 0; unexpected_r <= 0;
-            chunk_miss_r <= 0; doc_req_r <= 0; doc_ready_r <= 0;
-            doc_max_r <= 0; doc_overlap_r <= 0; doc_orphan_r <= 0; doc_busy_r <= 0;
-            apple_max_r <= 0; apple_overlap_r <= 0; apple_orphan_r <= 0;
+            frames_r <= 0; seen_r <= 0;
+            doc_age_seen_r <= 0; apple_age_seen_r <= 0;
         end else begin
-            if (frame_i) frames_r <= inc16(frames_r);
-            if (fb_fault_i[0]) wr_drop_r <= inc8(wr_drop_r);
-            if (fb_fault_i[1]) rd_drop_r <= inc8(rd_drop_r);
-            if (fb_fault_i[2]) late_r <= inc8(late_r);
-            if (fb_fault_i[3]) notready_r <= inc8(notready_r);
-            if (fb_fault_i[4]) unexpected_r <= inc8(unexpected_r);
-            if (apple_chunk_miss_i) chunk_miss_r <= inc8(chunk_miss_r);
-            if (doc_req_i) doc_req_r <= inc32(doc_req_r);
-            if (doc_ready_i) doc_ready_r <= inc32(doc_ready_r);
-            if (doc_pending_r && doc_age_next_w > doc_max_r) doc_max_r <= doc_age_next_w;
-            if (apple_pending_r && apple_age_next_w > apple_max_r) apple_max_r <= apple_age_next_w;
-            if (doc_req_i && doc_pending_r && !doc_ready_i) doc_overlap_r <= inc8(doc_overlap_r);
-            if (doc_ready_i && !doc_pending_r && !doc_req_i) doc_orphan_r <= inc8(doc_orphan_r);
-            if (doc_req_i && !doc_available_i) doc_busy_r <= inc8(doc_busy_r);
-            if (apple_req_i && apple_pending_r && !apple_ready_i) apple_overlap_r <= inc8(apple_overlap_r);
-            if (apple_ready_i && !apple_pending_r && !apple_req_i) apple_orphan_r <= inc8(apple_orphan_r);
+            if (frame_i && !(&frames_r)) frames_r <= frames_r + 16'd1;
+            seen_r <= seen_r | events_w;
+            doc_age_seen_r <= doc_age_seen_r | doc_threshold_w;
+            apple_age_seen_r <= apple_age_seen_r | apple_threshold_w;
         end
     end
 
-    // V1 wire layout unchanged. High bytes of compact fault counters are
-    // zero; the high nibble of each maximum latency field is zero.
-    // Capture all fields on one edge; no live events lost while MCU reads.
-    wire snap_capture_w = spi_rd_i && spi_rd_addr_i == 24'hA00000;
-    always @(posedge clk) begin
-        if (snap_capture_w) begin
-            snap_mode_r <= {apple_pending_r,doc_pending_r,mode_i};
-            snap_frames_r <= frames_r;
-            snap_wr_drop_r <= wr_drop_r; snap_rd_drop_r <= rd_drop_r;
-            snap_late_r <= late_r; snap_notready_r <= notready_r;
-            snap_unexpected_r <= unexpected_r;
-            snap_doc_req_r <= doc_req_r; snap_doc_ready_r <= doc_ready_r;
-            snap_doc_max_r <= doc_max_r; snap_doc_overlap_r <= doc_overlap_r;
-            snap_doc_orphan_r <= doc_orphan_r; snap_doc_busy_r <= doc_busy_r;
-            snap_chunk_miss_r <= chunk_miss_r; snap_apple_max_r <= apple_max_r;
-            snap_apple_overlap_r <= apple_overlap_r; snap_apple_orphan_r <= apple_orphan_r;
-        end
+    // Atomic and non-destructive capture: only 50 data bits instead of
+    // several hundred. No reset mux on stored data: validity guards reads.
+    always @(posedge clk) if (capture_w) begin
+        snap_seen_r <= seen_r;
+        snap_frames_r <= frames_r;
+        snap_doc_age_r <= doc_age_seen_r;
+        snap_apple_age_r <= apple_age_seen_r;
+        snap_mode_r <= {apple_pending_r,doc_pending_r,mode_i};
     end
+
+    function automatic [15:0] age_bucket(input [6:0] bits);
+        age_bucket = bits[6] ? 16'd4095 : bits[5] ? 16'd2048 :
+                     bits[4] ? 16'd512 : bits[3] ? 16'd128 :
+                     bits[2] ? 16'd32 : bits[1] ? 16'd8 :
+                     bits[0] ? 16'd1 : 16'd0;
+    endfunction
+    wire [15:0] doc_bucket_w = age_bucket(snap_doc_age_r);
+    wire [15:0] apple_bucket_w = age_bucket(snap_apple_age_r);
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -131,39 +108,33 @@ module video_doc_diag (
         end else begin
             spi_rd_valid_o <= spi_rd_i;
             spi_rd_data_o <= 0;
-            if (snap_capture_w) begin
+            if (capture_w) begin
                 snap_valid_r <= 1;
                 spi_rd_data_o <= 8'h56;
             end else if (spi_rd_i && snap_valid_r && spi_rd_addr_i[23:6] == 18'h28000) begin
                 case (spi_rd_addr_i[5:0])
                     6'd1: spi_rd_data_o <= 8'h44;
                     6'd2: spi_rd_data_o <= 8'h01;
-                    6'd3: spi_rd_data_o <= {1'b0,snap_mode_r};
+                    6'd3: spi_rd_data_o <= {1'b1,snap_mode_r};
                     6'd4: spi_rd_data_o <= snap_frames_r[7:0];
                     6'd5: spi_rd_data_o <= snap_frames_r[15:8];
-                    6'd6: spi_rd_data_o <= snap_wr_drop_r;
-                    6'd8: spi_rd_data_o <= snap_rd_drop_r;
-                    6'd10: spi_rd_data_o <= snap_late_r;
-                    6'd12: spi_rd_data_o <= snap_notready_r;
-                    6'd14: spi_rd_data_o <= snap_unexpected_r;
-                    6'd16: spi_rd_data_o <= snap_doc_req_r[7:0];
-                    6'd17: spi_rd_data_o <= snap_doc_req_r[15:8];
-                    6'd18: spi_rd_data_o <= snap_doc_req_r[23:16];
-                    6'd19: spi_rd_data_o <= snap_doc_req_r[31:24];
-                    6'd20: spi_rd_data_o <= snap_doc_ready_r[7:0];
-                    6'd21: spi_rd_data_o <= snap_doc_ready_r[15:8];
-                    6'd22: spi_rd_data_o <= snap_doc_ready_r[23:16];
-                    6'd23: spi_rd_data_o <= snap_doc_ready_r[31:24];
-                    6'd24: spi_rd_data_o <= snap_doc_max_r[7:0];
-                    6'd25: spi_rd_data_o <= {4'b0,snap_doc_max_r[11:8]};
-                    6'd26: spi_rd_data_o <= snap_doc_overlap_r;
-                    6'd28: spi_rd_data_o <= snap_doc_orphan_r;
-                    6'd30: spi_rd_data_o <= snap_doc_busy_r;
-                    6'd32: spi_rd_data_o <= snap_chunk_miss_r;
-                    6'd34: spi_rd_data_o <= snap_apple_max_r[7:0];
-                    6'd35: spi_rd_data_o <= {4'b0,snap_apple_max_r[11:8]};
-                    6'd36: spi_rd_data_o <= snap_apple_overlap_r;
-                    6'd38: spi_rd_data_o <= snap_apple_orphan_r;
+                    6'd6: spi_rd_data_o <= {7'b0,snap_seen_r[0]};
+                    6'd8: spi_rd_data_o <= {7'b0,snap_seen_r[1]};
+                    6'd10: spi_rd_data_o <= {7'b0,snap_seen_r[2]};
+                    6'd12: spi_rd_data_o <= {7'b0,snap_seen_r[3]};
+                    6'd14: spi_rd_data_o <= {7'b0,snap_seen_r[4]};
+                    6'd16: spi_rd_data_o <= {7'b0,snap_seen_r[6]};
+                    6'd20: spi_rd_data_o <= {7'b0,snap_seen_r[7]};
+                    6'd24: spi_rd_data_o <= doc_bucket_w[7:0];
+                    6'd25: spi_rd_data_o <= doc_bucket_w[15:8];
+                    6'd26: spi_rd_data_o <= {7'b0,snap_seen_r[8]};
+                    6'd28: spi_rd_data_o <= {7'b0,snap_seen_r[9]};
+                    6'd30: spi_rd_data_o <= {7'b0,snap_seen_r[10]};
+                    6'd32: spi_rd_data_o <= {7'b0,snap_seen_r[5]};
+                    6'd34: spi_rd_data_o <= apple_bucket_w[7:0];
+                    6'd35: spi_rd_data_o <= apple_bucket_w[15:8];
+                    6'd36: spi_rd_data_o <= {7'b0,snap_seen_r[11]};
+                    6'd38: spi_rd_data_o <= {7'b0,snap_seen_r[12]};
                     default: spi_rd_data_o <= 8'h00;
                 endcase
             end

@@ -34,42 +34,44 @@ module video_doc_diag_tb;
     function automatic [31:0] u32(input integer i); u32={b[i+3],b[i+2],b[i+1],b[i]}; endfunction
     initial begin
         step; rst_n=1;
-        frame=1; fault=5'h1f; chunk_miss=1; dr=1; ar=1; avail=0;
+        // All faults except RDDROP; inject RDDROP during snapshot read.
+        frame=1; fault=5'b11101; chunk_miss=1; dr=1; ar=1; avail=0;
         step;
         frame=0; fault=0; chunk_miss=0; ar=0; avail=1;
-        // second DOC read while prior request remains outstanding
         step; dr=0;
-        repeat(3) step;
+        repeat(15) step;
         dd=1; ad=1; step;
-        // orphan ready pulse on each port
         step; dd=0; ad=0;
         snap(1);
-        if (u16(4)!=1 || u16(6)!=1 || u16(8)!=1 || u16(10)!=1 ||
-            u16(12)!=1 || u16(14)!=1 || u16(32)!=1) $fatal(1,"fault counts");
-        if (u32(16)!=2 || u32(20)!=2 || u16(26)!=1 ||
+        if (u16(4)!=1 || u16(6)!=1 || u16(8)!=0 || u16(10)!=1 ||
+            u16(12)!=1 || u16(14)!=1 || u16(32)!=1) $fatal(1,"fault latches/snapshot");
+        if (u32(16)!=1 || u32(20)!=1 || u16(26)!=1 ||
             u16(28)!=1 || u16(30)!=1 || u16(38)!=1 || u16(36)!=0)
-            $fatal(1,"ownership counts");
-        if (u16(24)<4 || u16(34)<4 || b[3][4:0]!=mode) $fatal(1,"latency/mode");
+            $fatal(1,"ownership/activity latches");
+        if (u16(24)!=8 || u16(34)!=8 || b[3][4:0]!=mode || !b[3][7])
+            $fatal(1,"latency bucket/micro marker");
         snap(0);
-        if (u16(8)!=40) $fatal(1,"snapshot not isolated");
+        if (u16(8)!=1) $fatal(1,"live fault missing");
         wa=24'ha00000; wd=8'ha5; wr=1; step; wr=0;
         snap(0);
         for(k=4;k<40;k=k+1) if (b[k]!=0) $fatal(1,"clear byte %0d",k);
-        // Saturation check (no wrap when long failure persists).
         fault=5'b00010; repeat(260) step; fault=0;
         snap(0);
-        if (u16(8)!=16'h00ff) $fatal(1,"counter did not saturate");
-        // Long outstanding requests saturate the compact 12-bit age.
+        if (u16(8)!=1) $fatal(1,"sticky fault did not saturate at 1");
         ar=1; dr=1; step; ar=0; dr=0;
         repeat(4100) step;
         snap(0);
-        if (u16(24)!=16'h0fff || u16(34)!=16'h0fff ||
-            b[3][6:5]!=2'b11) $fatal(1,"age saturation or pending flags");
+        if (u16(24)!=4095 || u16(34)!=4095 || b[3][6:5]!=2'b11)
+            $fatal(1,"long age bucket/pending");
+        wr=1; step; wr=0; step;
+        snap(0);
+        if (u16(24)!=4095 || u16(34)!=4095 || b[3][6:5]!=2'b11)
+            $fatal(1,"clear must retain in-flight ownership");
         dd=1; ad=1; step; dd=0; ad=0;
         snap(0);
-        if (u16(24)!=16'h0fff || u16(34)!=16'h0fff ||
-            b[3][6:5]!=0) $fatal(1,"latency history/pending completion");
-        $display("PASS VDIAG coherent snapshot, independent events, ownership, latency, clear and saturation");
+        if (u16(24)!=4095 || u16(34)!=4095 || b[3][6:5]!=0)
+            $fatal(1,"history/pending completion");
+        $display("PASS VDIAG MICRO sticky faults, atomic snapshot, ownership, age buckets and clear");
         $finish;
     end
 endmodule
