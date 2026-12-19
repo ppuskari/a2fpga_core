@@ -6,12 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from a2xbus_resource import ResourceClient, discover
 from a2xbus_capture import devices, upload, QueueRate
+from a2xbus_receiver import ReceiverPanel
 VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
 
 class App:
     def __init__(self,root,host,view=None,query=None):
         self.root=root;self.initial_view=view;self.initial_query=query
-        root.title("A2RADIO A5R4 — A2XBus");root.geometry("1060x680")
+        root.title("A2XBus Control Center — Windows");root.geometry("1060x740")
         self.host=tk.StringVar(value=host);self.query=tk.StringVar();self.destination=tk.StringVar(value="local")
         self.view=tk.StringVar(value="catalog");self.filter=tk.StringVar()
         self.status=tk.StringVar(value="Discover or enter a gateway address");self.audio=tk.StringVar(value="Stopped")
@@ -23,47 +24,51 @@ class App:
         self.active_destination=None;self.closing=False
         self.capture_thread=None;self.capture_stop=None;self.capture_devices={};self.capture_device=tk.StringVar()
         self.capture_servo=QueueRate();self.capture_gain=1.0;self.capture_volume=tk.StringVar(value='100%')
-        top=ttk.Frame(root,padding=8);top.pack(fill="x")
+        tabs=ttk.Notebook(root);tabs.pack(fill="both",expand=True)
+        radio=ttk.Frame(tabs);receivers=ttk.Frame(tabs)
+        tabs.add(radio,text="Radio / Publisher");tabs.add(receivers,text="Receivers")
+        self.receiver=ReceiverPanel(receivers,root,host,lambda:not (self.player or self.capture_thread or self.active_destination or self.busy))
+        top=ttk.Frame(radio,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
         self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
         ttk.Button(top,text="Discover",command=self.find).pack(side="left");ttk.Button(top,text="Connect",command=self.connect).pack(side="left")
-        bar=ttk.Frame(root,padding=(8,0,8,8));bar.pack(fill="x")
+        bar=ttk.Frame(radio,padding=(8,0,8,8));bar.pack(fill="x")
         source=ttk.Combobox(bar,textvariable=self.view,values=VIEWS,state="readonly",width=17);source.pack(side="left")
         source.bind("<<ComboboxSelected>>",lambda _:self.source_changed())
         field=ttk.Entry(bar,textvariable=self.query);field.pack(side="left",fill="x",expand=True,padx=4);field.bind("<Return>",lambda _:self.search())
         ttk.Button(bar,text="Search / Browse",command=self.search).pack(side="left")
         ttk.Button(bar,text="Cancel",command=self.cancel).pack(side="left")
-        filt=ttk.Frame(root,padding=(8,0,8,8));filt.pack(fill="x")
+        filt=ttk.Frame(radio,padding=(8,0,8,8));filt.pack(fill="x")
         ttk.Label(filt,text="Filter loaded stations").pack(side="left")
         ttk.Entry(filt,textvariable=self.filter).pack(side="left",fill="x",expand=True,padx=5)
         ttk.Button(filt,text="Clear",command=lambda:self.filter.set("")).pack(side="left")
         self.filter.trace_add("write",lambda *_:self.render())
-        dest=ttk.Frame(root,padding=(8,0,8,8));dest.pack(fill="x")
+        dest=ttk.Frame(radio,padding=(8,0,8,8));dest.pack(fill="x")
         ttk.Label(dest,text="Destination (local or authorized sink IPv4)").pack(side="left")
         ttk.Entry(dest,textvariable=self.destination,width=24).pack(side="left",padx=5)
-        capture=ttk.Frame(root,padding=(8,0,8,8));capture.pack(fill="x")
+        capture=ttk.Frame(radio,padding=(8,0,8,8));capture.pack(fill="x")
         ttk.Label(capture,text="Live audio source").pack(side="left")
         self.capture_list=ttk.Combobox(capture,textvariable=self.capture_device,state="readonly",width=54)
         self.capture_list.pack(side="left",fill="x",expand=True,padx=5)
         ttk.Button(capture,text="Scan inputs",command=self.scan_inputs).pack(side="left")
         ttk.Button(capture,text="Stream to destination",command=self.start_capture).pack(side="left",padx=4)
-        levels=ttk.Frame(root,padding=(8,0,8,8));levels.pack(fill='x')
+        levels=ttk.Frame(radio,padding=(8,0,8,8));levels.pack(fill='x')
         ttk.Label(levels,text='Capture destination volume').pack(side='left')
         slider=ttk.Scale(levels,from_=0,to=100,command=self.set_capture_gain);slider.set(100);slider.pack(side='left',padx=5,fill='x',expand=True)
         ttk.Label(levels,textvariable=self.capture_volume,width=6).pack(side='left')
-        body=ttk.Frame(root);body.pack(fill="both",expand=True,padx=8)
+        body=ttk.Frame(radio);body.pack(fill="both",expand=True,padx=8)
         self.table=ttk.Treeview(body,columns=("name","genre","bitrate","view"),show="headings",selectmode="browse")
         for key,title,w in (("name","Station",400),("genre","Genre",280),("bitrate","kbps",75),("view","Directory",150)):
             self.table.heading(key,text=title,command=lambda k=key:self.sort(k));self.table.column(key,width=w)
         scroll=ttk.Scrollbar(body,orient="vertical",command=self.table.yview);self.table.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right",fill="y");self.table.pack(side="left",fill="both",expand=True)
         self.table.bind("<Double-1>",lambda _:self.play())
-        buttons=ttk.Frame(root,padding=8);buttons.pack(fill="x")
+        buttons=ttk.Frame(radio,padding=8);buttons.pack(fill="x")
         for title,fn in (("Previous station",lambda:self.step(-1)),("Next station",lambda:self.step(1)),("Add favorite",lambda:self.favorite(True)),("Remove favorite",lambda:self.favorite(False)),("Play",self.play),("Stop",self.stop),("Status",self.info)):
             ttk.Button(buttons,text=title,command=fn).pack(side="left",padx=2)
-        ttk.Label(root,textvariable=self.status,wraplength=1000,padding=(8,0)).pack(fill="x")
-        ttk.Label(root,textvariable=self.audio,wraplength=1000,padding=(8,4)).pack(fill="x")
-        ttk.Label(root,textvariable=self.track,wraplength=1000,padding=(8,0,8,8)).pack(fill="x")
+        ttk.Label(radio,textvariable=self.status,wraplength=1000,padding=(8,0)).pack(fill="x")
+        ttk.Label(radio,textvariable=self.audio,wraplength=1000,padding=(8,4)).pack(fill="x")
+        ttk.Label(radio,textvariable=self.track,wraplength=1000,padding=(8,0,8,8)).pack(fill="x")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(50,self.drain)
         root.after(3000,self.poll_track)
         if host:self.connect()
@@ -175,6 +180,8 @@ class App:
         if not 0<=i<len(ids):return
         self.table.selection_set(str(ids[i]));self.table.see(str(ids[i]));self.play()
     def play(self):
+        if self.receiver.active():
+            self.status.set("Stop the receiver before starting radio playback");return
         if self.capture_thread:
             self.status.set("Stop live audio capture before tuning radio");return
         sid=self.sid();c=self.client
@@ -235,6 +242,8 @@ class App:
         self.capture_gain=float(value)/100
         self.capture_volume.set(f'{float(value):.0f}%')
     def start_capture(self):
+        if self.receiver.active():
+            self.status.set("Stop the receiver to avoid an audio feedback loop");return
         if self.capture_thread or self.player or self.active_destination:
             self.status.set("Stop the current playback before starting capture");return
         if not self.client:return
@@ -289,6 +298,7 @@ class App:
             self.job(lambda:c.route(destination,stop=True),done)
         elif self.stop_event:self.stop_event.set();self.audio.set("Stopping…")
     def close(self):
+        self.receiver.close()
         self.save_settings();self.closing=True;self.cancel();self.next_id=None
         if self.stop_event:self.stop_event.set()
         if self.capture_stop:self.capture_stop.set()
