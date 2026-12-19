@@ -138,10 +138,10 @@ browser_blank:
         ('BAD/UNSUPPORTED NTP.','BAD/UNSUPPORTED NTP.')]:
         s=s.replace(a,b)
     # Compact length-prefixed paths use the register-preserving COUT wrapper.
-    s=replace(s,'    lda #0\\n    sta browser_pos\\nbrowser_print_dir:\\n    ldx browser_pos','    ldx #0\\nbrowser_print_dir:')
-    s=replace(s,'    inx\\n    stx browser_pos\\n    lda browser_dir,x','    inx\\n    lda browser_dir,x')
-    s=replace(s,'print_path:\\n    lda #0\\n    sta browser_pos\\nprint_path_loop:\\n    ldx browser_pos','print_path:\\n    ldx #0\\nprint_path_loop:')
-    s=replace(s,'    inx\\n    stx browser_pos\\n    lda path,x','    inx\\n    lda path,x')
+    s=replace(s,'    lda #0\n    sta browser_pos\nbrowser_print_dir:\n    ldx browser_pos','    ldx #0\nbrowser_print_dir:')
+    s=replace(s,'    inx\n    stx browser_pos\n    lda browser_dir,x','    inx\n    lda browser_dir,x')
+    s=replace(s,'print_path:\n    lda #0\n    sta browser_pos\nprint_path_loop:\n    ldx browser_pos','print_path:\n    ldx #0\nprint_path_loop:')
+    s=replace(s,'    inx\n    stx browser_pos\n    lda path,x','    inx\n    lda path,x')
     # Keep the actionable part of diagnostics and the full byte fields.
     for a,b in [
         ('IIE ONLY. BANK ZERO AT ENTRY; NO AUX RAMDISKS.','IIE ONLY. BANK 0; NO AUX RAMDISKS.'),
