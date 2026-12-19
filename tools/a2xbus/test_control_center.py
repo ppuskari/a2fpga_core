@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import a2xbus_receiver as receiver
+import a2radio_desktop as desktop
 if os.name != "nt":
     import a2xbus_host_console as host
 
@@ -32,6 +33,25 @@ class HostTests(unittest.TestCase):
             host.save_config(p,host.DEFAULTS)
             self.assertEqual(host.load_config(p),host.DEFAULTS)
 
+    def test_dual_homed_and_persisted_directories(self):
+        c=copy.deepcopy(host.DEFAULTS)
+        c["allow"].remove("192.168.7.61");c["route"].remove("192.168.7.61:192.168.7.72")
+        c["subscribe"].remove("192.168.7.61:192.168.7.72")
+        for _ in range(2):host.add_controller(c,"192.168.7.61")
+        self.assertEqual(c["allow"].count("192.168.7.61"),1)
+        self.assertIn("192.168.7.61:192.168.7.72",c["route"])
+        self.assertIn("192.168.7.61:192.168.7.72",c["subscribe"])
+        with self.assertRaises(ValueError):host.enable_live_directories(c)
+        host.enable_live_directories(c,True)
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"host.json";host.save_config(p,c)
+            loaded=host.load_config(p);self.assertEqual(loaded,c)
+            argv=host.commands(loaded)["Radio/Capture"]
+            self.assertIn("--isolated-egress",argv)
+            self.assertEqual(argv.count("--live-directory"),2)
+            self.assertIn("internet-radio",argv)
+            self.assertIn("radio-browser",argv)
+
     def test_service_lifecycle(self):
         s=host.Service("test")
         s.start([sys.executable,"-u","-c","import time; print('AXA6 LISTEN test', flush=True); time.sleep(30)"])
@@ -49,6 +69,23 @@ class HostTests(unittest.TestCase):
             self.assertTrue(s.state().startswith("EXIT "))
         finally:
             if s.proc and s.proc.poll() is None:s.proc.kill();s.proc.wait()
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_known_gateway_without_local_broadcast(self):
+        item=dict(name="A2XBUS-01",pcm_port=48722,control_port=48723)
+        with patch.object(desktop,"ResourceClient") as client,patch.object(desktop,"discover",return_value=[]):
+            client.return_value.describe.return_value=item
+            rows,_=desktop.discover_known_gateway("192.168.7.74")
+            self.assertEqual(rows,[dict(item,host="192.168.7.74")])
+            client.assert_called_once_with("192.168.7.74",48723,timeout=2)
+    def test_closed_gateway_and_broadcast_error(self):
+        with patch.object(desktop,"ResourceClient") as client,patch.object(desktop,"discover",side_effect=OSError("broadcast unavailable")):
+            client.return_value.describe.side_effect=EOFError("client closed")
+            rows,detail=desktop.discover_known_gateway("192.168.7.74")
+            self.assertEqual(rows,[])
+            self.assertIn("allowlist",detail)
+            self.assertIn("broadcast unavailable",detail)
 
 
 class ReceiverTests(unittest.TestCase):
