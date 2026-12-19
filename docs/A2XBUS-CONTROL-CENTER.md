@@ -13,9 +13,9 @@ at least 80x24 (wider recommended). From tools/a2xbus:
     python3 -u a2xbus_host_console.py --show-commands
     python3 -u a2xbus_host_console.py --start
 
-Defaults: bind 192.168.7.74, card 192.168.7.72, Windows 192.168.5.235. Port 48722
+Defaults: bind 192.168.7.74, card 192.168.7.72, Windows 192.168.5.235 and 192.168.7.61 (dual-homed). Port 48722
 radio PCM; TCP/UDP 48723 control/discovery; 48724 capture; 48725 publication.
-Default allowlist is card, Windows, Debian itself; routes from Windows or Debian
+Default allowlist is card, both Windows interfaces, Debian itself; routes from Windows or Debian
 to card; publish from card and subscribe from Windows to card. Explicit permissions
 only; trusted LAN, no WAN exposure. No network or firewall changes made.
 Capture, metadata and timing on; two radio streams; gain .8. Live directories are
@@ -70,3 +70,17 @@ CI checks existing radio/capture/publish protocol tests, host command validation
 supervisor lifecycle, mocked receiver PCM and reconnect behavior, native command
 construction and desktop startup/close. Real audio devices, live native GS receiver,
 SSH terminal rendering and physical card coexistence need lab validation.
+
+## Routed discovery / persistent live directories (R2)
+
+Discover checks the configured gateway over TCP as well as local UDP broadcast.
+If Windows uses its second NIC, explicitly authorize it in any previously saved config:
+
+    python3 -u a2xbus_host_console.py --add-controller 192.168.7.61 --start
+
+After verifying that directory/decoder network egress is isolated from private/internal networks, enable and permanently save both providers:
+
+    python3 -u a2xbus_host_console.py --add-controller 192.168.7.61 --enable-live-directories --confirm-isolated-egress --start
+
+This confirmation is not a firewall command. Do not use it without actual isolation.
+The next ordinary --start retains both directories and controller addresses.
