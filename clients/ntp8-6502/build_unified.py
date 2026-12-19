@@ -123,8 +123,8 @@ browser_blank:
     s=replace(s,'chosen_msg: .byte 13,"LOADING /",0','chosen_msg: .byte "LOADING: /",0')
     s=replace(s,'playing_msg: .byte "PLAYING. ESC/S STOP, N NEXT (JUKE).",13,0','playing_msg: .byte "NOW PLAYING: ",0')
     s=replace(s,'juke_skip_msg: .byte "SKIP FAILED SONG. CHECK FTP GUARD.",13,0','juke_skip_msg: .byte "JUKE PAUSED: ENTER RETRY N NEXT ESC",13,0')
-    s=replace(s,'copy_retry_msg: .byte "COPY VERIFY FAILED. RESTAGING ",0','copy_retry_msg: .byte "COPY RETRY ",0')
-    s=replace(s,'stage_retry_msg: .byte "STAGING RETRY ",0','stage_retry_msg: .byte "STAGE RETRY ",0')
+    s=replace(s,'copy_retry_msg: .byte "COPY VERIFY FAILED. RESTAGING ",0','copy_retry_msg: .byte "RETRY COPY ",0')
+    s=replace(s,'stage_retry_msg: .byte "STAGING RETRY ",0','stage_retry_msg: .byte "/5 STAGE ",0')
     # Shorten verbose prose, retaining numeric diagnostic fields and outcomes.
     for a,b in [
         ('NTP A6R6 SETUP','NTP SETUP'),('DOC REPLACED','DOC'),('T1 OVERRIDE: TIMER FREE ONLY.','T1 FREE ONLY.'),
@@ -136,6 +136,33 @@ browser_blank:
         ('LEGACY DOC: NO VERIFY.','LEGACY DOC NO VERIFY.'),
         ('MEDIA MCU CHECK FAILED.','MEDIA CHECK FAILED.'),
         ('BAD/UNSUPPORTED NTP.','BAD/UNSUPPORTED NTP.')]:
+        s=s.replace(a,b)
+    # Compact length-prefixed paths use the register-preserving COUT wrapper.
+    s=replace(s,'    lda #0\\n    sta browser_pos\\nbrowser_print_dir:\\n    ldx browser_pos','    ldx #0\\nbrowser_print_dir:')
+    s=replace(s,'    inx\\n    stx browser_pos\\n    lda browser_dir,x','    inx\\n    lda browser_dir,x')
+    s=replace(s,'print_path:\\n    lda #0\\n    sta browser_pos\\nprint_path_loop:\\n    ldx browser_pos','print_path:\\n    ldx #0\\nprint_path_loop:')
+    s=replace(s,'    inx\\n    stx browser_pos\\n    lda path,x','    inx\\n    lda path,x')
+    # Keep the actionable part of diagnostics and the full byte fields.
+    for a,b in [
+        ('IIE ONLY. BANK ZERO AT ENTRY; NO AUX RAMDISKS.','IIE ONLY. BANK 0; NO AUX RAMDISKS.'),
+        ('BANKS 1-8 MAY BE OVERWRITTEN. Y TO ENABLE: ','BANKS 1-8 OVERWRITTEN. Y=ENABLE: '),
+        ('AUX PROBE FAIL; USE DISK.','AUX FAIL; USE DISK.'),
+        ('VERIFYING AUX PATTERNS.','VERIFY AUX.'),
+        ('NEEDS DOC DIRECT A2.','NEED DOC DIRECT.'),
+        ('DOC RETARGET FAILED.','DOC RETARGET FAIL.'),
+        ('STREAMING NEEDS M6C.','NEED M6C STREAM.'),
+        ('CACHE READ FAILED.','CACHE READ FAIL.'),
+        ('DOC READBACK PASS.','DOC VERIFY PASS.'),
+        ('MAIN RAM NOT FREE.','MAIN RAM BUSY.'),
+        ('LAST ERROR STAGE/RC: ','STAGE/RC: '),
+        ('DIR ERROR. L RELOAD / B PARENT.','DIR ERROR. L/B RETRY/BACK.'),
+        ('(NO NTP FILES/FOLDERS)','(EMPTY)'),
+        ('READING DIRECTORY...','READ DIR...'),
+        ('RELEASE FAIL. R RETRY OR RESET.','RELEASE FAIL: R/RESET.'),
+        ('RETRY SOURCE CHANGED.','SOURCE CHANGED.'),
+        ('DOC STREAM READY.','STREAM READY.'),
+        ('U/D OR ARROWS  RETURN PLAY/OPEN','U/D ARROWS  RETURN PLAY/OPEN'),
+        ('B PARENT  L RELOAD  Q MENU','B PARENT  L RELOAD  Q EXIT')]:
         s=s.replace(a,b)
     # More compact rule, and fixed presentation before the timer is armed.
     return s+shim+'''
@@ -150,6 +177,7 @@ select_pattern_retry:
 @done:
     rts
 retry_left: .byte 0
+.export browser_draw,browser_keys,ui_play,path,browser_count,browser_sel,browser_dir,browser_juke,browser_page,browser_resume,pause_key,play_selected,select_pattern_retry,select_pattern,pf_idle,pf_slice,pf_target,stream_fault,play_finished,song_cancelled,cleanup_timeout,no_copy_retry
 
 ui_head:
     lda #$8c
@@ -181,27 +209,24 @@ ui_play:
     PRINT ui_juke
 @done:
     rts
-ui_ch: .byte " CHANNEL",13,"/",0
+ui_ch: .byte "CH",13,"/",0
 ui_controls: .byte "ESC/S STOP  N NEXT (JUKE)",13,0
-ui_juke: .byte " JUKE (1 ONCE / 2 LOOP)",13,0
+ui_juke: .byte " JUKE (1 ONCE 2 LOOP)",13,0
 ui_retry:
     lda copy_retry_used
-    beq @stage
+    ora stage_retry_used
+    beq @done
     PRINT copy_retry_msg
     lda copy_retry_used
-    jsr @count
-@stage:
-    lda stage_retry_used
-    beq @done
+    ora #$b0
+    jsr COUT
     PRINT stage_retry_msg
     lda stage_retry_used
-    jsr @count
-@done:
-    rts
-@count:
     ora #$b0
     jsr COUT
     PRINT retry_suffix
+    rts
+@done:
     rts
 '''
 def assemble(work,s,stem,cfg):
