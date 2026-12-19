@@ -1,0 +1,40 @@
+name: A2XBus Control Center
+on:
+  push:
+    branches: ['petar/m10-a2xbus-control-center']
+  workflow_dispatch:
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y python3-tk xvfb xauth
+      - name: Existing protocols and new supervisor/receiver
+        working-directory: tools/a2xbus
+        run: |
+          python3 -m py_compile *.py
+          python3 -m unittest -v test_radio_control test_resource test_resource_a2 test_live_directory test_a5 test_capture test_a5r1 test_a5r2 test_a5r3 test_a5r4 test_a6_publish test_control_center
+      - name: Desktop creation and teardown (no real audio device)
+        working-directory: tools/a2xbus
+        run: |
+          xvfb-run -a python3 -c "import tkinter as tk; from a2radio_desktop import App; r=tk.Tk(); a=App(r,''); r.after(500,a.close); r.mainloop(); print('Desktop startup/close OK')"
+      - name: Package portable host and desktop
+        run: |
+          mkdir -p build/a2xbus-control-center
+          cp tools/a2xbus/{a2xbus_radio.py,a2xbus_capture.py,a2xbus_publish.py,a2xbus_radio_gateway.py,a2xbus_radio_ctl.py,a2xbus_resource.py,a2radio_profiles.py,a2radio_desktop.py,a2xbus_host_console.py,a2xbus_receiver.py,import_radio_browser.py,import_internet_radio.py,internet_radio_adapter.py,live_directory.py,radio_catalog.json} build/a2xbus-control-center/
+          cp docs/A2XBUS-CONTROL-CENTER.md build/a2xbus-control-center/README.md
+          cd build/a2xbus-control-center && python3 -m zipfile -c ../A2XBUS-CONTROL-CENTER.zip *.py *.json README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: A2XBUS-CONTROL-CENTER
+          path: build/A2XBUS-CONTROL-CENTER.zip
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: tools/a2xbus
+        run: python -m unittest -v test_control_center test_a6_publish
