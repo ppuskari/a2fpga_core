@@ -14,9 +14,9 @@ import threading
 import time
 
 HERE = Path(__file__).resolve().parent
-DEFAULTS = dict(bind="192.168.7.74", allow=["192.168.7.72", "192.168.5.235", "192.168.7.74"],
-                route=["192.168.5.235:192.168.7.72", "192.168.7.74:192.168.7.72"],
-                publish=["192.168.7.72"], subscribe=["192.168.5.235:192.168.7.72"],
+DEFAULTS = dict(bind="192.168.7.74", allow=["192.168.7.72", "192.168.5.235", "192.168.7.61", "192.168.7.74"],
+                route=["192.168.5.235:192.168.7.72", "192.168.7.61:192.168.7.72", "192.168.7.74:192.168.7.72"],
+                publish=["192.168.7.72"], subscribe=["192.168.5.235:192.168.7.72", "192.168.7.61:192.168.7.72"],
                 catalog="radio_catalog.json", default=1, gain=0.8, max_streams=2,
                 port=48722, control_port=48723, capture_port=48724, publish_port=48725,
                 name="A2XBUS-01", capture=True, metadata=True, timing=True,
@@ -83,12 +83,32 @@ def commands(c):
 
 
 def load_config(path):
-    c = dict(DEFAULTS)
+    c = {k:(list(v) if isinstance(v,list) else v) for k,v in DEFAULTS.items()}
     if path.exists():
         changes = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(changes, dict) or set(changes) - set(DEFAULTS):
             raise ValueError("Invalid or unknown host settings")
         c.update(changes)
+    return validate(c)
+
+
+def add_controller(c, address):
+    """Enroll an explicitly named LAN controller for configured card sources."""
+    address=str(ipaddress.IPv4Address(address))
+    if address not in c["allow"]:c["allow"].append(address)
+    for publisher in c["publish"]:
+        pair=address+":"+publisher
+        if pair not in c["subscribe"]:c["subscribe"].append(pair)
+        if publisher in c["allow"] and pair not in c["route"]:c["route"].append(pair)
+    return validate(c)
+
+
+def enable_live_directories(c, confirm=False):
+    """Persistent operator confirmation, not a network isolation mechanism."""
+    if not (c["isolated_egress"] or confirm):
+        raise ValueError("Verify network egress isolation before --confirm-isolated-egress")
+    c["isolated_egress"]=True
+    c["live_directory"]=["radio-browser","internet-radio"]
     return validate(c)
 
 
@@ -247,7 +267,7 @@ def screen(win, c, config_path, autostart):
                 for i,s in enumerate(services):
                     put(3+i,0,("> " if i==active else "  ")+s.name.ljust(18)+s.state(),curses.A_BOLD if i==active else 0)
                 put(6,0,"Capture: "+str(c["capture"])+"  Metadata: "+str(c["metadata"])+"  Timing: "+str(c["timing"])+"  Gain: "+str(c["gain"]))
-                put(7,0,"Live: "+(", ".join(c["live_directory"]) or "off")+" | Publishers: "+", ".join(c["publish"]))
+                put(7,0,"Live: "+(", ".join(c["live_directory"]) or "OFF (requires egress isolation)")+" | Publishers: "+", ".join(c["publish"]))
                 put(8,0,"-"*(w-1))
                 logs, latest=services[active].snapshot()
                 status=next((v for k,v in reversed(list(latest.items())) if k not in ("AXR A5","AXA6 LISTEN")), "")
@@ -325,7 +345,20 @@ def main():
     p.add_argument("--config",type=Path,default=Path.home()/".config/a2xbus/host.json")
     p.add_argument("--start",action="store_true",help="Start both services immediately")
     p.add_argument("--show-commands",action="store_true",help="Print configured commands without starting")
+    p.add_argument("--add-controller",action="append",default=[],metavar="IP",
+                   help="persist an explicit controller IP for discovery, route and subscriptions")
+    p.add_argument("--enable-live-directories",action="store_true",
+                   help="persist both live directory sources; requires verified isolated egress")
+    p.add_argument("--confirm-isolated-egress",action="store_true",
+                   help="affirm existing network-level egress isolation (does not configure it)")
     a=p.parse_args();c=load_config(a.config)
+    if a.confirm_isolated_egress and not a.enable_live_directories:
+        p.error("--confirm-isolated-egress requires --enable-live-directories")
+    try:
+        for address in a.add_controller:add_controller(c,address)
+        if a.enable_live_directories:enable_live_directories(c,a.confirm_isolated_egress)
+        if a.add_controller or a.enable_live_directories:save_config(a.config,c)
+    except ValueError as exc:p.error(str(exc))
     if a.show_commands:
         import shlex
         for name,argv in commands(c).items():print(name+": "+shlex.join(argv))
