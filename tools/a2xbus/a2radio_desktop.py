@@ -9,6 +9,24 @@ from a2xbus_capture import devices, upload, QueueRate
 from a2xbus_receiver import ReceiverPanel
 VIEWS=("catalog","radio-browser","internet-radio","favorites","history")
 
+def discover_known_gateway(hint="",port=48723):
+    """TCP describe reaches a configured host even when UDP broadcast does not."""
+    found={}
+    error=""
+    if hint:
+        try:
+            item=dict(ResourceClient(hint,port,timeout=2).describe())
+            item["host"]=hint
+            found[(hint,item["control_port"])]=item
+        except (OSError,ValueError,EOFError) as exc:
+            error=f"{hint}:{port}: {exc}. Check gateway allowlist and TCP port. "
+    try:
+        for item in discover():
+            found.setdefault((item["host"],item["control_port"]),item)
+    except OSError as exc:
+        error+=f"UDP discovery: {exc}. "
+    return list(found.values()),error+"No gateways found; enter the gateway IP and Connect."
+
 class App:
     def __init__(self,root,host,view=None,query=None):
         self.root=root;self.initial_view=view;self.initial_query=query
@@ -105,12 +123,18 @@ class App:
         except queue.Empty:pass
         self.root.after(50,self.drain)
     def find(self):
-        def done(items):
+        address=self.host.get().strip()
+        endpoint=self.endpoints.get(address,{})
+        hint=endpoint.get("host",address)
+        port=endpoint.get("control_port",48723)
+        def done(result):
+            items,detail=result
             self.endpoints={f"{x['name']} ({x['host']}:{x['control_port']})":x for x in items}
             self.address["values"]=list(self.endpoints)
             if items:self.host.set(next(iter(self.endpoints)))
-            self.status.set(f"{len(items)} gateways; select one and Connect")
-        self.job(discover,done)
+            self.status.set(f"{len(items)} gateways; select one and Connect" if items else detail)
+        if self.job(lambda:discover_known_gateway(hint,port),done):
+            self.status.set("Checking configured gateway and local discovery…")
     def save_settings(self):
         if self.client:
             try:self.client.profiles.save_settings(self.client.profile_key,view=self.view.get(),query=self.query.get(),destination=self.destination.get(),filter=self.filter.get(),sort=self.sortkey,reverse=self.reverse)
