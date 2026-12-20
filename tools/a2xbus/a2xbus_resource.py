@@ -8,7 +8,7 @@ import socket
 import struct
 import time
 import zlib
-from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT
+from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT, OPEN_PACED
 from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET, NOW_PLAYING
 from a2radio_profiles import Profiles
 from a2xbus_capture import CAPTURE_STATUS, CAPTURE_INFO
@@ -160,7 +160,7 @@ class ResourceClient:
     def route(self,sink,sid=0,stop=False):
         if stop:sid=0
         return struct.unpack("!I",self.rpc(ROUTE_SET,socket.inet_aton(sink)+struct.pack("!BI",2 if stop else 1,sid)))[0]
-    def pcm_blocks(self,port=48722,stop=None,idle_timeout=3):
+    def pcm_blocks(self,port=48722,stop=None,idle_timeout=3,paced=False):
         """Validated 44100 Hz stereo PCM; cancel promptly even inside a frame."""
         with socket.create_connection((self.host,port),self.timeout) as s:
             def read(n,timeout):
@@ -180,7 +180,7 @@ class ResourceClient:
                     data.extend(part)
                 return bytes(data)
             s.settimeout(self.timeout)
-            s.sendall(packet(OPEN,1,b"",0))
+            s.sendall(packet(OPEN,1,b"",OPEN_PACED if paced else 0))
             h=read(HEADER.size,12)
             n=HEADER.unpack(h)[5]
             if n!=8:raise ValueError("unexpected PCM format length")
