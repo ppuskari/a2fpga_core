@@ -179,12 +179,12 @@ class RadioBufferTests(unittest.TestCase):
 
     def test_fragmented_pcm_and_cancellation(self):
         import socket
-        from a2xbus_radio import HEADER,FORMAT,OPEN,PCM,packet,recv_exact
+        from a2xbus_radio import HEADER,FORMAT,OPEN,PCM,OPEN_PACED,packet,recv_exact
         a,b=socket.socketpair()
-        stop=threading.Event()
+        stop=threading.Event();requests=[]
         def server():
             with b:
-                recv_exact(b,HEADER.size)
+                requests.append(recv_exact(b,HEADER.size))
                 b.sendall(packet(OPEN,1,FORMAT.pack(44100,2,16,1,0)))
                 frame=packet(PCM,2,b"x"*1024)
                 b.sendall(frame[:5])
@@ -195,9 +195,10 @@ class RadioBufferTests(unittest.TestCase):
         try:
             with patch("a2xbus_resource.socket.create_connection",return_value=a):
                 client=desktop.ResourceClient("localhost")
-                gen=client.pcm_blocks(stop=stop,idle_timeout=2)
+                gen=client.pcm_blocks(stop=stop,idle_timeout=2,paced=True)
                 try:
                     self.assertEqual(next(gen),b"x"*1024)
+                    self.assertEqual(requests,[packet(OPEN,1,flags=OPEN_PACED)])
                     stop.set()
                     with self.assertRaises(StopIteration):next(gen)
                 finally:gen.close()
