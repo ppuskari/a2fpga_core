@@ -296,7 +296,7 @@ class App:
                     if stop.is_set():break
                     try:
                         c.select(sid)
-                        with RadioBuffer(lambda cancel:c.pcm_blocks(port,cancel,idle_timeout=10),stop) as buffered:
+                        with RadioBuffer(lambda cancel:c.pcm_blocks(port,cancel,idle_timeout=20,paced=True),stop) as buffered:
                             name=(row or {}).get('name',sid)
                             self.events.put(("audio",f"Buffering: {name}"))
                             started=False;refills=0;device_underruns=0
