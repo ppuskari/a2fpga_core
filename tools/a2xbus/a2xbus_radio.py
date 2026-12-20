@@ -118,12 +118,18 @@ def serve_client(conn, peer, args, on_open=None):
     reader=None
     if callback:
         reader=threading.Thread(target=drain_metadata,args=(proc.stderr,callback),daemon=True);reader.start()
+    def decoder_block():
+        try:
+            return read_pcm(proc.stdout)
+        except (OSError,EOFError) as exc:
+            print(f"AXR DECODER {peer} RC={proc.poll()} REASON={exc}",flush=True)
+            raise
     count = 0
     timing=DeliveryTiming(peer,"radio") if getattr(args,"timing",False) else None
     try:
         # Decode the first block before advertising success.
         t=time.monotonic_ns() if timing else 0
-        data = read_pcm(proc.stdout)
+        data = decoder_block()
         read_ns=time.monotonic_ns()-t if timing else 0
         conn.sendall(packet(OPEN, 1, FORMAT.pack(44100, 2, 16, 1, 0)))
         print(f"AXR OPEN {peer} 44100 S16LE stereo", flush=True)
@@ -137,7 +143,7 @@ def serve_client(conn, peer, args, on_open=None):
             count += 1
             seq = (seq + 1) & 0xffffffff
             t=time.monotonic_ns() if timing else 0
-            data = read_pcm(proc.stdout)
+            data = decoder_block()
             read_ns=time.monotonic_ns()-t if timing else 0
     finally:
         # Close reader first: a blocked ffmpeg pipe writer can then exit.
