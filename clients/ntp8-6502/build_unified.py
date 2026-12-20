@@ -64,7 +64,19 @@ def revised(s):
     shim=replace(shim,'    php\n    pha\n    txa\n    pha\n    tya\n    pha\n    tsx\n    lda $0103,x\n    sta nt_char','    php\n    sta nt_char\n    pha\n    txa\n    pha\n    tya\n    pha')
     s=replace(s,'    stx print_index\n    jsr COUT\n    ldx print_index\n    inx\n    bne print_z_load','    jsr COUT\n    inx\n    bne print_z_load')
     # Preserve R6 recovery policies in source, not binary-address patches.
-    s=replace(s,'    PRINT juke_skip_msg\n:\n    jmp browser_resume','''    PRINT juke_skip_msg
+    # Do not let anonymous labels in the new pause handler capture the
+    # branches for a successful finish, manual next, or cancelled jukebox.
+    s=replace(s,'''    lda browser_juke
+    beq :+
+    lda play_finished
+    bne :+
+    PRINT juke_skip_msg
+:
+    jmp browser_resume''','''    lda browser_juke
+    beq juke_resume
+    lda play_finished
+    bne juke_resume
+    PRINT juke_skip_msg
 pause_key:
     jsr key
     cmp #13
@@ -80,7 +92,7 @@ pause_key:
     and #$df
     cmp #'N'
     bne pause_key
-:
+juke_resume:
     jmp browser_resume''')
     s=replace(s,'    lda #$3d\n    jsr stream_cmd\n    bcs direct_open_bad\n    cmp #0\n    bne direct_open_bad','''    lda #$3d
     jsr stream_cmd
@@ -177,7 +189,7 @@ select_pattern_retry:
 @done:
     rts
 retry_left: .byte 0
-.export browser_draw,browser_keys,ui_play,path,browser_count,browser_sel,browser_dir,browser_juke,browser_page,browser_resume,pause_key,play_selected,select_pattern_retry,select_pattern,pf_idle,pf_slice,pf_target,stream_fault,play_finished,song_cancelled,cleanup_timeout,no_copy_retry
+.export browser_draw,browser_keys,ui_play,path,browser_count,browser_sel,browser_dir,browser_juke,browser_page,browser_resume,pause_key,play_selected,select_pattern_retry,select_pattern,pf_idle,pf_slice,pf_target,stream_fault,play_finished,song_cancelled,cleanup_timeout,no_copy_retry,wait_one_tick,song_finished,stop,browser_fetch,pending
 
 ui_head:
     lda #$8c
