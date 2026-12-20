@@ -105,6 +105,57 @@ def verify(binary,syms):
         assert m.mem[syms['pf_target']]==(255 if fail else 42)
         assert m.mem[syms['stream_fault']]==prior and bool(m.cpu.p&1)==prior
     print('PASS speculative failures do not terminate playback')
+    # Exercise the actual keyboard code, then the post-cleanup dispatch.
+    # No second key is available to mask an accidental trip into pause_key.
+    def player(juke=1,sel=3):
+        m=Machine(binary,syms,True)
+        m.byte('browser_juke',juke)
+        m.byte('browser_sel',sel)
+        return m
+    def read(m,name):return m.mem[syms[name]]
+    for juke in (1,2):
+        for keycode in (0xce,0xee):
+            m=player(juke)
+            m.mem[0xc000]=keycode
+            m.run('wait_one_tick')
+            assert m.cpu.p&1 and read(m,'play_finished')==1
+            assert read(m,'song_cancelled')==0
+            m.mem[0xc000]=0 # Model keyboard strobe clearing the consumed key.
+            m.run('no_copy_retry','browser_fetch')
+            assert read(m,'browser_sel')==4 and read(m,'browser_juke')==juke
+        m=player(juke,11)
+        m.run('song_finished','stop')
+        assert read(m,'play_finished')==1
+        m.run('no_copy_retry','browser_fetch')
+        assert read(m,'browser_sel')==0 and read(m,'browser_page')==12
+        assert read(m,'browser_juke')==juke
+    # S and ESC stop the jukebox and leave the selected track unchanged.
+    for keycode in (0xd3,0xf3,0x9b):
+        m=player()
+        m.mem[0xc000]=keycode
+        m.run('wait_one_tick')
+        assert m.cpu.p&1 and read(m,'song_cancelled')==1
+        m.mem[0xc000]=0
+        m.run('no_copy_retry','browser_fetch')
+        assert read(m,'browser_juke')==0 and read(m,'browser_sel')==3
+    # A single-song finish and an unsafe cleanup must not advance.
+    for juke,timeout in ((0,0),(1,1)):
+        m=player(juke)
+        m.byte('cleanup_timeout',timeout)
+        m.byte('play_finished',1)
+        m.run('no_copy_retry','browser_fetch')
+        assert read(m,'browser_juke')==0 and read(m,'browser_sel')==3
+    # Genuine errors still require explicit retry/skip/exit.
+    for keycode,target,juke,sel in ((0x8d,'play_selected',1,3),
+                                    (0xce,'browser_fetch',1,4),
+                                    (0xee,'browser_fetch',1,4),
+                                    (0x9b,'browser_fetch',0,3)):
+        m=player()
+        m.mem[0xc000]=keycode
+        m.run('no_copy_retry',target)
+        assert read(m,'browser_juke')==juke and read(m,'browser_sel')==sel
+        assert 'JUKE PAUSED' in m.line(0)
+    print('PASS NTP single-key next, natural finish/page transition, stop, cleanup failure, error retry/skip/exit')
 
 if __name__=='__main__':
     folder=Path(sys.argv[1])
