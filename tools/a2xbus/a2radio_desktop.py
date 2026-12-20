@@ -29,8 +29,7 @@ def discover_known_gateway(hint="",port=48723):
     return list(found.values()),error+"No gateways found; enter the gateway IP and Connect."
 
 class RadioBuffer:
-    """Per-playback bounded FIFO. Never decode, receive or block the audio
-    device on the same thread. Backpressure rather than discard audio."""
+    """Per-playback bounded FIFO. Separate network reception from the audio-device writer. Backpressure rather than discard audio."""
     def __init__(self,source,stop,prefill=256,capacity=1024):
         if not 0<prefill<=capacity:raise ValueError("invalid radio buffer size")
         self.source,self.stop=source,stop
@@ -316,7 +315,9 @@ class App:
                                                 started=True
                                                 try:c.note_play(sid,row)
                                                 except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
-                                    if stop.is_set() or buffered.done:break
+                                    if stop.is_set():break
+                                    with buffered.changed:
+                                        if buffered.done and not buffered.blocks:break
                                     refills+=1
                                     self.events.put(("audio",f"Rebuffering: {name} (#{refills})"))
                                 # Surface an error even when the final pop raced
