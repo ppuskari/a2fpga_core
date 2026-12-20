@@ -131,4 +131,78 @@ class ReceiverTests(unittest.TestCase):
                 with self.assertRaises(ValueError):receiver.gs_command(str(p),invalid)
 
 
+class RadioBufferTests(unittest.TestCase):
+    def test_independent_streams_and_bounded_fifo(self):
+        stop=threading.Event()
+        gate=threading.Event()
+        def slow(cancel):
+            yield b"a"
+            while not gate.wait(0.01):
+                if cancel.is_set():return
+            yield b"b"
+        def burst(cancel):
+            for i in range(15):yield bytes([i])
+        with desktop.RadioBuffer(slow,stop,prefill=2,capacity=3) as a:
+            with desktop.RadioBuffer(burst,stop,prefill=2,capacity=3) as b:
+                result=[]
+                while b.ready():
+                    block=b.take()
+                    if block is not None:result.append(block)
+                self.assertEqual(result,[bytes([i]) for i in range(15)])
+                self.assertLessEqual(b.high,3)
+                self.assertEqual(a.delivered,0)
+                gate.set()
+                self.assertTrue(a.ready())
+                self.assertEqual([a.take(),a.take()],[b"a",b"b"])
+                self.assertFalse(a.ready())
+
+    def test_decoder_failure_drains_available_pcm_then_surfaces_error(self):
+        def source(cancel):
+            yield b"first"
+            yield b"second"
+            raise EOFError("decoder ended")
+        with desktop.RadioBuffer(source,threading.Event(),prefill=4,capacity=8) as buf:
+            self.assertTrue(buf.ready())
+            self.assertEqual(buf.take(),b"first")
+            self.assertEqual(buf.take(),b"second")
+            with self.assertRaisesRegex(EOFError,"decoder ended"):buf.ready()
+
+    def test_cancel_before_prefill(self):
+        stop=threading.Event()
+        def source(cancel):
+            if cancel.wait(2):return
+            yield b"late"
+        with desktop.RadioBuffer(source,stop,prefill=2,capacity=4) as buf:
+            stop.set()
+            self.assertFalse(buf.ready())
+        self.assertFalse(buf.worker.is_alive())
+
+    def test_fragmented_pcm_and_cancellation(self):
+        import socket
+        from a2xbus_radio import HEADER,FORMAT,OPEN,PCM,packet,recv_exact
+        a,b=socket.socketpair()
+        stop=threading.Event()
+        def server():
+            with b:
+                recv_exact(b,HEADER.size)
+                b.sendall(packet(OPEN,1,FORMAT.pack(44100,2,16,1,0)))
+                frame=packet(PCM,2,b"x"*1024)
+                b.sendall(frame[:5])
+                time.sleep(.35)
+                b.sendall(frame[5:])
+                stop.wait(3)
+        t=threading.Thread(target=server,daemon=True);t.start()
+        try:
+            with patch("a2xbus_resource.socket.create_connection",return_value=a):
+                client=desktop.ResourceClient("localhost")
+                gen=client.pcm_blocks(stop=stop,idle_timeout=2)
+                try:
+                    self.assertEqual(next(gen),b"x"*1024)
+                    stop.set()
+                    with self.assertRaises(StopIteration):next(gen)
+                finally:gen.close()
+        finally:
+            stop.set();a.close();t.join(4)
+
+
 if __name__=="__main__":unittest.main()
