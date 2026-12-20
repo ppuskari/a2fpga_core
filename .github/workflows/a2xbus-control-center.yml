@@ -1,7 +1,7 @@
 name: A2XBus Control Center
 on:
   push:
-    branches: ['petar/m10-a2xbus-control-center']
+    branches: ['petar/m10-a2xbus-control-center', 'petar/m10-a2xbus-control-center-r3-radio']
   workflow_dispatch:
 jobs:
   host:
