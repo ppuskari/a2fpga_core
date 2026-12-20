@@ -16,7 +16,11 @@ import zlib
 HEADER = struct.Struct("!4sBBHIII")
 FORMAT = struct.Struct("!IBBBB")
 OPEN, PCM, RESPONSE = 0x10, 0x11, 1
+# Optional request flag, not a change to the reply or PCM wire format.
+# Legacy FPGA clients continue to send flags=0 and are not paced.
+OPEN_PACED = 2
 BLOCK = 1024
+PCM_BYTES_PER_SECOND = 44100 * 2 * 2
 
 def packet(op, seq, data=b"", flags=RESPONSE):
     return HEADER.pack(b"AXB1", 1, op, flags, seq, len(data),
@@ -75,6 +79,35 @@ def drain_metadata(pipe,callback):
             if title is not None:callback(title)
     except (OSError,ValueError):pass
 
+class PcmPacer:
+    """Per-client token bucket in PCM blocks, not compressed source bitrate.
+
+    Allow 1.49 s of pre-roll/catch-up, but never a 30-second HTTP startup
+    burst into a local audio device. No drops, no clock shared with the FPGA.
+    """
+    def __init__(self,burst=256,clock=time.monotonic,sleep=time.sleep):
+        if burst<1:raise ValueError("invalid PCM pacing burst")
+        self.burst=float(burst)
+        self.rate=PCM_BYTES_PER_SECOND/BLOCK
+        self.clock,self.sleep=clock,sleep
+        self.last=clock()
+        self.tokens=self.burst
+
+    def wait(self):
+        while True:
+            now=self.clock()
+            self.tokens=min(self.burst,self.tokens+max(0.0,now-self.last)*self.rate)
+            self.last=now
+            if self.tokens>=1.0-1e-8:
+                self.tokens=max(0.0,self.tokens-1.0)
+                return
+            self.sleep((1.0-self.tokens)/self.rate)
+
+def radio_open_mode(header):
+    if header==packet(OPEN,1,flags=0):return False
+    if header==packet(OPEN,1,flags=OPEN_PACED):return True
+    raise ValueError("invalid RADIO_OPEN")
+
 class DeliveryTiming:
     """Decoder/relay read, socket send and send-completion gap (not wire arrival).
     Bounded counters, no per-block log under normal playback."""
@@ -100,7 +133,7 @@ class DeliveryTiming:
     def report(self,end=None):
         if not self.blocks:return
         end=self.clock() if end is None else end
-        self.emit(f"AXGW {self.peer} {self.kind} BLK={self.blocks} G35={self.late} GAPMAX={self.max_gap//1000} READMAX={self.max_read//1000} SENDMAX={self.max_send//1000} us")
+        self.emit(f"AXGW {self.peer} {self.kind} BLK={self.blocks} G35={self.late} GAPMAX={self.max_gap//1000} READMAX={self.max_read//1000} SENDMAX={self.max_send//1000} us MS={(end-self.start)//1000000}")
         self.start=end
         self.blocks=self.late=self.max_read=self.max_send=self.max_gap=0
 
@@ -108,8 +141,10 @@ def serve_client(conn, peer, args, on_open=None):
     conn.settimeout(5)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
-    if recv_exact(conn, HEADER.size) != packet(OPEN, 1, flags=0):
-        raise ValueError("invalid RADIO_OPEN")
+    paced=radio_open_mode(recv_exact(conn,HEADER.size))
+    # Backpressure on Windows is not a decoder error. Give TCP time to
+    # recover; retain the existing timeout for the small FPGA FIFO.
+    if paced:conn.settimeout(15)
     if getattr(args,'live',False):args.url=args.resolve()
     callback=getattr(args,"metadata",None)
     proc = subprocess.Popen(command(args), stdout=subprocess.PIPE,
@@ -132,12 +167,18 @@ def serve_client(conn, peer, args, on_open=None):
         data = decoder_block()
         read_ns=time.monotonic_ns()-t if timing else 0
         conn.sendall(packet(OPEN, 1, FORMAT.pack(44100, 2, 16, 1, 0)))
-        print(f"AXR OPEN {peer} 44100 S16LE stereo", flush=True)
+        pacer=PcmPacer() if paced else None
+        print(f"AXR OPEN {peer} 44100 S16LE stereo PACE={int(paced)}", flush=True)
         if on_open: on_open()
         seq = 2
         while True:
-            t=time.monotonic_ns() if timing else 0
-            conn.sendall(packet(PCM, seq, data))
+            if pacer:pacer.wait()
+            t=time.monotonic_ns()
+            try:
+                conn.sendall(packet(PCM, seq, data))
+            except OSError as exc:
+                print(f"AXR SEND {peer} SEQ={seq} WAIT_MS={(time.monotonic_ns()-t)//1000000} PACE={int(paced)} REASON={exc}",flush=True)
+                raise
             if timing:
                 end=time.monotonic_ns();timing.record(seq,read_ns,end-t,end)
             count += 1
