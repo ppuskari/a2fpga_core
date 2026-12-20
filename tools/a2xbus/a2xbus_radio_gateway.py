@@ -252,7 +252,7 @@ def serve_pcm(listener, state, allowed, max_streams=2):
                 args=SimpleNamespace(tone=False,url=station['url'],gain=state.gain,live=station.get('live',False),timing=state.timing)
                 if args.live:args.resolve=lambda:resolve_stream(station)
                 if state.metadata:args.metadata=lambda title:state.update_title(peer,sid,title)
-                print(f"AXR SELECT {peer} ID={sid} {station['name']}",flush=True)
+                print(f"AXR SELECT {peer} ID={sid} {station['name']} SOURCE_KBPS={station.get('bitrate',0)}",flush=True)
                 pcm.serve_client(conn,peer,args)
         except (OSError,EOFError,ValueError) as exc:
             print(f'AXR END {peer}: {exc}',flush=True)
