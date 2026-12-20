@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A2RADIO A5: full directory results, local filter, local profiles, independent audio."""
 import argparse, queue, threading, tkinter as tk
+from collections import deque
 from tkinter import ttk
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -26,6 +27,67 @@ def discover_known_gateway(hint="",port=48723):
     except OSError as exc:
         error+=f"UDP discovery: {exc}. "
     return list(found.values()),error+"No gateways found; enter the gateway IP and Connect."
+
+class RadioBuffer:
+    """Per-playback bounded FIFO. Never decode, receive or block the audio
+    device on the same thread. Backpressure rather than discard audio."""
+    def __init__(self,source,stop,prefill=256,capacity=1024):
+        if not 0<prefill<=capacity:raise ValueError("invalid radio buffer size")
+        self.source,self.stop=source,stop
+        self.prefill,self.capacity=prefill,capacity
+        self.cancel=threading.Event()
+        self.changed=threading.Condition()
+        self.blocks=deque()
+        self.done=False;self.error=None
+        self.received=0;self.delivered=0;self.high=0
+        self.worker=threading.Thread(target=self._receive,daemon=True)
+
+    def __enter__(self):
+        self.worker.start()
+        return self
+
+    def __exit__(self,*exc):
+        self.cancel.set()
+        with self.changed:self.changed.notify_all()
+        self.worker.join(timeout=4)
+
+    def _receive(self):
+        try:
+            with closing(self.source(self.cancel)) as source:
+                for block in source:
+                    with self.changed:
+                        while len(self.blocks)>=self.capacity and not self.cancel.is_set():
+                            self.changed.wait(0.1)
+                        if self.cancel.is_set():break
+                        self.blocks.append(block);self.received+=1
+                        self.high=max(self.high,len(self.blocks))
+                        self.changed.notify_all()
+        except Exception as exc:
+            if not self.cancel.is_set():self.error=exc
+        finally:
+            with self.changed:
+                self.done=True;self.changed.notify_all()
+
+    def ready(self):
+        """Wait for pre-roll/refill; drain any final complete blocks first."""
+        with self.changed:
+            while len(self.blocks)<self.prefill and not self.done and not self.stop.is_set():
+                self.changed.wait(0.1)
+            if self.stop.is_set():return False
+            if self.blocks:return True
+            if self.error:raise self.error
+            return False
+
+    def take(self):
+        """Nonblocking FIFO pop; None means underrun or end."""
+        with self.changed:
+            if self.stop.is_set():return None
+            if self.blocks:
+                block=self.blocks.popleft();self.delivered+=1
+                self.changed.notify_all()
+                return block
+            if self.done and self.error:raise self.error
+            return None
 
 class App:
     def __init__(self,root,host,view=None,query=None):
@@ -235,16 +297,33 @@ class App:
                     if stop.is_set():break
                     try:
                         c.select(sid)
-                        with closing(c.pcm_blocks(port,stop)) as blocks:
-                            with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
-                                started=False
-                                for b in blocks:
-                                    if stop.is_set():break
-                                    out.write(b)
-                                    if not started:
-                                        self.events.put(("audio",f"Playing: {(row or {}).get('name',sid)}"));started=True
-                                        try:c.note_play(sid,row)
-                                        except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
+                        with RadioBuffer(lambda cancel:c.pcm_blocks(port,cancel,idle_timeout=10),stop) as buffered:
+                            name=(row or {}).get('name',sid)
+                            self.events.put(("audio",f"Buffering: {name}"))
+                            started=False;refills=0;device_underruns=0
+                            try:
+                                while buffered.ready() and not stop.is_set():
+                                    # Open only after pre-roll; close/reopen after
+                                    # a genuine underrun, rather than spin on
+                                    # empty PCM or cause repeated device xruns.
+                                    with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
+                                        self.events.put(("audio",f"Playing: {name}"))
+                                        while not stop.is_set():
+                                            b=buffered.take()
+                                            if b is None:break
+                                            if out.write(b):device_underruns+=1
+                                            if not started:
+                                                started=True
+                                                try:c.note_play(sid,row)
+                                                except (OSError,ValueError) as exc:self.events.put(("audio",f"Playing; local history write failed: {exc}"))
+                                    if stop.is_set() or buffered.done:break
+                                    refills+=1
+                                    self.events.put(("audio",f"Rebuffering: {name} (#{refills})"))
+                                # Surface an error even when the final pop raced
+                                # with the end of the producer.
+                                if not stop.is_set() and buffered.done and buffered.error:raise buffered.error
+                            finally:
+                                print(f"AXLOCAL RADIO ID={sid} RX={buffered.received} PLAY={buffered.delivered} HIGH={buffered.high}/{buffered.capacity} REFILL={refills} DEVICE_UNDERRUN={device_underruns}",flush=True)
                         break
                     except (OSError,EOFError,ValueError) as exc:
                         if stop.is_set():break
