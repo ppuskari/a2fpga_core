@@ -1,7 +1,7 @@
-name: M10 A7R7R1 unified player interface
+name: M10 A7R7R2 NTP compatibility
 on:
   push:
-    branches: ['petar/m10-a2audio-a7r7-unified-ui']
+    branches: ['petar/m10-a2audio-a7r7r2-ntp-compat']
   workflow_dispatch:
 jobs:
   build:
@@ -21,14 +21,14 @@ jobs:
           python3 clients/player-recovery/check_sys.py build/ui/A2MOD.SYSTEM
           python3 clients/player-recovery/patch_native.py deployment/A2MEDIA-UNIVERSAL-V1.po deployment/M7-A6R4-R5.po build/ui/A2MOD.SYSTEM build/ui/A2RADIO.SYSTEM build/ui/BASE.po
       - name: Rebuild NTP from verified source
-        run: python3 clients/ntp8-6502/build_unified.py build/ui/BASE.po build/ui/M10-A2AUDIO-A7R7R1-UNIFIED-UI.po
-      - name: Emulate linked NTP graphical interface, jukebox and cache recovery
+        run: python3 clients/ntp8-6502/build_unified.py build/ui/BASE.po build/ui/M10-A2AUDIO-A7R7R2-UNIFIED-UI.po
+      - name: Emulate linked NTP interface, jukebox, cache and NTP header compatibility
         run: python3 clients/ntp8-6502/test_unified_ui.py build/ui
       - uses: actions/upload-artifact@v4
         with:
-          name: M10-A2AUDIO-A7R7R1-UNIFIED-UI
+          name: M10-A2AUDIO-A7R7R2-UNIFIED-UI
           path: |
-            build/ui/M10-A2AUDIO-A7R7R1-UNIFIED-UI.po
+            build/ui/M10-A2AUDIO-A7R7R2-UNIFIED-UI.po
             build/ui/NTPDIAG.SYSTEM
             build/ui/A2NTP.BIN
             build/ui/*.lbl
