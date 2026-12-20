@@ -57,6 +57,111 @@ choose:
     s=span(s,'    jsr MLI\n    .byte $65\n    .word quit_params\n','; Y=DOC register, A=value.', '    jmp U_RETURN\n')
     return s
 
+def compatibility(s):
+    # 34 records fit in a one-byte normalized-header offset even for eight
+    # tracks (9 + 8 + 34*7 = 255). Keep the ceiling explicit; no wraparound.
+    for name in ('inst_page','inst_vol','inst_fine','inst_len_lo','inst_len_hi',
+                 'inst_rts','inst_ctl','inst_mask','inst_kind','inst_partner',
+                 'stream_len_hi','stream_pos_lo','stream_pos_mid','stream_pos_hi',
+                 'stream_end_lo','stream_end_mid','stream_end_hi','stream_loop_lo',
+                 'stream_loop_mid','stream_loop_hi'):
+        s=replace(s,name+': .res 32,0',name+': .res 35,0')
+    s=replace(s,'    lda song+6\n    bne :+\n    jmp score_invalid\n:\n    cmp #32',
+                '    lda song+6\n    bne :+\n    jmp score_invalid\n:\n    cmp #35')
+    s=replace(s,'    lda song+6\n    bne :+\n    jmp invalid\n:\n    cmp #32',
+                '    lda song+6\n    bne :+\n    jmp invalid\n:\n    cmp #35')
+    s=replace(s,'    ldx #31\nreset_lengths:\n    sta stream_len_hi,x\n    sta played_orders,x',
+                '    ldx #34\nreset_lengths:\n    sta stream_len_hi,x\n    cpx #32\n    bcs :+\n    sta played_orders,x\n:')
+    # The player always emits to canonical hardware pairs (2*track).
+    # Validate the source allocation but keep the per-track single/pair flag.
+    # Reuse inst_mask as a 32-entry occupancy map only during normalization.
+    s=replace(s,'norm_tracks:\n    lda #0\n    sta norm_index','''norm_tracks:
+    lda #0
+    sta norm_index
+    ldy #31
+norm_clear_osc:
+    sta inst_mask,y
+    dey
+    bpl norm_clear_osc''')
+    s=span(s,'    ; Resident preview preserves canonical oscillator mapping,','next_norm_track:\n','''    ; Allocate independent canonical pairs, preserving single/paired intent.
+    ; Source oscillator identities must be in range, non-overlapping,
+    ; and paired bases must be even on the DOC.
+    lda STAGE+2
+    and #$7f
+    cmp #32
+    bcs norm_map_bad
+    tay
+    lda inst_mask,y
+    bne norm_map_bad
+    lda #1
+    sta inst_mask,y
+    lda STAGE+2
+    asl
+    lda #0
+    rol
+    sta track_pair,x
+    beq next_norm_track
+    tya
+    and #1
+    bne norm_map_bad
+    iny
+    lda inst_mask,y
+    bne norm_map_bad
+    lda #1
+    sta inst_mask,y
+    bne next_norm_track
+norm_map_bad:
+    jmp norm_error_near
+''')
+    # Format diagnostics specify the preflight region without changing the
+    # mailbox error capture. 01=header/count, 02=track map, 03=instrument
+    # records, 04=extent/orders, 05=pattern, 06=sample verification.
+    s=replace(s,'    ; Read the fixed header, then only instrument/order/pattern data.',
+                '    lda #1\n    sta fmt_rule\n    ; Read the fixed header, then only instrument/order/pattern data.')
+    s=replace(s,'norm_tracks:\n    lda #0','norm_tracks:\n    lda #2\n    sta fmt_rule\n    lda #0')
+    s=replace(s,'    lda #0\n    sta norm_index\n    lda song+5\n    clc\n    adc #9\n    sta norm_dest',
+                '    lda #3\n    sta fmt_rule\n    lda #0\n    sta norm_index\n    lda song+5\n    clc\n    adc #9\n    sta norm_dest')
+    s=replace(s,'    ; Existing record operands use song+13; offset by 4 for eight tracks.',
+                '    lda #3\n    sta fmt_rule\n    ; Existing record operands use song+13; offset by 4 for eight tracks.')
+    s=replace(s,'extent_check:\n    ; 24-bit exact EOF',
+                'extent_check:\n    lda #4\n    sta fmt_rule\n    ; 24-bit exact EOF')
+    s=replace(s,'    lda #12\n    jsr phase_marker\n    lda cache_mode',
+                '    lda #5\n    sta fmt_rule\n    lda #12\n    jsr phase_marker\n    lda cache_mode')
+    s=replace(s,'    jsr validate_sample_stream\n    bcc :+',
+                '    lda #6\n    sta fmt_rule\n    jsr validate_sample_stream\n    bcc :+')
+    s=replace(s,'fmt_diag_msg: .byte "EOF(HML)/INST: ",0',
+                'fmt_rule: .byte 0\nfmt_diag_msg: .byte "EOF/INST/RULE: ",0')
+    s=replace(s,'    lda upload_inst\n    jsr native_hex\n    lda #$8d\n    jmp COUT',
+                '    lda upload_inst\n    jsr native_hex\n    lda #$a0\n    jsr COUT\n    lda fmt_rule\n    jsr native_hex\n    lda #$8d\n    jmp COUT')
+    s=replace(s,'norm_tmp: .byte 0\n','')
+    s=replace(s,'expected_header: .byte "nfc!",0,4,1,0,0','expected_header: .byte "nfc!",0')
+    # Recover executable room without changing memory ownership or controls.
+    for a,b in (
+        ('SLOTS MUST DIFFER.','USE DIFFERENT SLOTS.'),
+        ('MEDIA SLOT NOT ACTIVE.','MEDIA SLOT OFF.'),
+        ('T1 BUSY. CHECK MB IOSEL.','T1 BUSY: IOSEL?'),
+        ('T1 CLEANUP TIMEOUT; IRQ OFF.','T1 TIMEOUT; IRQ OFF.'),
+        ('IRQ ALLOC FAILED.','IRQ ALLOC FAIL.'),
+        ('VIA TIMEOUT: SHARED/IOSEL.','VIA TIMEOUT.'),
+        ('DOC E1 READBACK FAILED.','DOC E1 FAIL.'),
+        ('ARPEGGIO OUT OF RANGE.','ARP RANGE.'),
+        ('NTP VALIDATED.','NTP VALID.'),
+        ('BAD/UNSUPPORTED NTP.','BAD NTP.'),
+        ('PRODOS MLI $','MLI $'),
+        ('DOC VERIFY FAILED.','DOC VERIFY FAIL.'),
+        ('STAGE/BIND FAILED.','STAGE/BIND FAIL.'),
+        ('CMD/FLAGS/SEQ/ACK/RC/CAP: ','CMD/FLG/SEQ/ACK/RC/CAP: '),
+        ('PATH TOO LONG.','PATH LONG.'),
+        ('SD VERIFY. ESC ABORT.','SD VERIFY. ESC.'),
+        ('NEED M6C STREAM.','NEED M6C.'),
+        ('LEGACY DOC NO VERIFY.','DOC NO VERIFY.'),
+        ('STAGE/RC: ','ST/RC: '),
+        ('RELEASE FAIL: R/RESET.','RELEASE R/RESET.'),
+        ('BANKS 1-8 OVERWRITTEN. Y=ENABLE: ','AUX BANKS 1-8 USED. Y? '),
+        ('IIE ONLY. BANK 0; NO AUX RAMDISKS.','IIE BANK 0; NO AUX DISK.')):
+        s=s.replace(a,b)
+    return s
+
 def revised(s):
     s=replace(s,'COUT = $FDED','COUT = native_out').replace('jsr $fdda','jsr native_hex').replace('jmp $fdda','jmp native_hex')
     # Register-preserving console adapter (both native and Videx).
@@ -177,6 +282,7 @@ browser_blank:
         ('B PARENT  L RELOAD  Q MENU','B PARENT  L RELOAD  Q EXIT')]:
         s=s.replace(a,b)
     # More compact rule, and fixed presentation before the timer is armed.
+    s=compatibility(s)
     return s+shim+'''
 select_pattern_retry:
     lda #6
@@ -189,7 +295,7 @@ select_pattern_retry:
 @done:
     rts
 retry_left: .byte 0
-.export browser_draw,browser_keys,ui_play,path,browser_count,browser_sel,browser_dir,browser_juke,browser_page,browser_resume,pause_key,play_selected,select_pattern_retry,select_pattern,pf_idle,pf_slice,pf_target,stream_fault,play_finished,song_cancelled,cleanup_timeout,no_copy_retry,wait_one_tick,song_finished,stop,browser_fetch,pending
+.export browser_draw,browser_keys,ui_play,path,browser_count,browser_sel,browser_dir,browser_juke,browser_page,browser_resume,pause_key,play_selected,select_pattern_retry,select_pattern,pf_idle,pf_slice,pf_target,stream_fault,play_finished,song_cancelled,cleanup_timeout,no_copy_retry,wait_one_tick,song_finished,stop,browser_fetch,pending,load_song,reset_song,direct_open,read_exact,direct_seek,phase_marker,validate_sample_stream,check_memory,file_pos,read_addr,request,eof_size,track_pair,inst_kind,inst_partner,stream_len_hi,stream_pos_lo,stream_pos_mid,stream_pos_hi,fmt_rule,slot_offset,source_version
 
 ui_head:
     lda #$8c
