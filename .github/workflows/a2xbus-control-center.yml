@@ -1,7 +1,7 @@
 name: A2XBus Control Center
 on:
   push:
-    branches: ['petar/m10-a2xbus-control-center', 'petar/m10-a2xbus-control-center-r3-radio']
+    branches: ['petar/m10-a2xbus-control-center', 'petar/m10-a2xbus-control-center-r3-radio', 'petar/m10-a2xbus-control-center-r4-pace']
   workflow_dispatch:
 jobs:
   host:
@@ -37,4 +37,4 @@ jobs:
         with:
           python-version: '3.12'
       - working-directory: tools/a2xbus
-        run: python -m unittest -v test_control_center test_a6_publish
+        run: python -m unittest -v test_control_center test_a6_publish test_a5r1
