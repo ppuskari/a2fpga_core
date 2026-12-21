@@ -1184,7 +1184,11 @@ module top #(
     wire vdp_border_active_w;
 
     wire border_gsp_w = a2bus_if.sw_gs;
-    wire [4:0] border_idx_w = {border_gsp_w, a2mem_if.BORDER_COLOR};
+    wire [3:0] gs_history_color;
+    wire gs_history_valid;
+    wire gs_history_enable;
+    wire [4:0] border_idx_w = {border_gsp_w,
+        (gs_history_enable && gs_history_valid) ? gs_history_color : a2mem_if.BORDER_COLOR};
     wire [11:0] border_palette_w [0:31];
     assign border_palette_w = '{
         12'h000, 12'h924, 12'h42a, 12'hd4e,   // Apple II  0-3
@@ -1421,6 +1425,20 @@ module top #(
             use_videx_r <= videx_mode_w && !video_control_if.enable;
         end
     end
+
+    wire gs_shr_capture = a2bus_if.sw_gs && use_vgc_r && !use_videx_r && !video_control_if.enable;
+    reg gs_shr_p1, gs_shr_p2;
+    always @(posedge clk_pixel_w) begin
+        gs_shr_p1 <= gs_shr_capture;
+        gs_shr_p2 <= gs_shr_p1;
+    end
+    assign gs_history_enable = gs_shr_p2;
+    gs_border_history history (
+        .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
+        .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
+        .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture),
+        .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .sample(gs_history_color)
+    );
 
     wire fb_we_mux_w          = use_videx_r ? videx_fb_we_w    : use_vgc_r ? vgc_fb_we_w    : fb_we_w;
     wire [17:0] fb_data_mux_w = use_videx_r ? videx_fb_data_w  : use_vgc_r ? vgc_fb_data_w  : fb_data_w;
