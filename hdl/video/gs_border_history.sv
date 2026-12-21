@@ -17,13 +17,12 @@ module gs_border_history #(
     reg [1:0] wr, pending, display_bank;
     reg request, ack, valid;
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
-    reg [11:0] tick;
-    reg [6:0] phase;
+    reg [11:0] countdown;
     reg [4:0] col;
     reg [8:0] row;
     reg [8:0] expected;
     reg started;
-    wire take = tick >= FIRST_TICK && phase == 0 && col < 23;
+    wire take = countdown == 0 && col < 23;
     wire bottom = row >= 200 && row < 220;
     wire upper = row >= 242;
     // 0..399: two edge colors per SHR line. 472..511: top (one per line).
@@ -49,21 +48,22 @@ module gs_border_history #(
         if (!rst_n) begin
             wr <= 0; pending <= 2; request <= 0;
             ack1 <= 0; ack2 <= 0; started <= 0;
-            row <= 0; tick <= 0; col <= 0; phase <= 0; expected <= 0;
+            row <= 0; countdown <= FIRST_TICK; col <= 0; expected <= 0;
         end else begin
             ack1 <= ack; ack2 <= ack1;
             if (hsync) begin
                 row <= line;
-                tick <= 0; phase <= 0; col <= 0;
+                countdown <= FIRST_TICK; col <= 0;
             end else begin
-                if (tick != 4095) tick <= tick + 1'b1;
-                // 54 MHz logic, nominally 3 ticks per scaled pixel.
-                if (tick >= FIRST_TICK && col < 23) begin
-                    phase <= phase == 95 ? 0 : phase + 1'b1;
-                    if (take) col <= col + 1'b1;
+                if (col < 23) begin
+                    if (countdown != 0) countdown <= countdown - 1'b1;
+                    else begin
+                        countdown <= 12'd95;
+                        col <= col + 1'b1;
+                    end
                 end
                 if (take && col == 22 && row == expected)
-                    expected <= expected + 1'b1;
+                    expected <= row == 219 ? 9'd242 : expected + 1'b1;
             end
             if (vsync) begin
                 started <= 1;
