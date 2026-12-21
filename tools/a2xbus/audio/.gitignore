@@ -1,0 +1,9 @@
+/engine
+/engine.exe
+__pycache__/
+*.wav
+*.BIN
+*.bin
+/mockingboard.txt
+/phasor.txt
+/phonemes.txt
