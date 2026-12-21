@@ -1544,21 +1544,10 @@ module top #(
 
     // Passive client-clock observers. No new memory port, no change to SDRAM
     // arbitration or renderer timing. A snapshot is latched only on request.
-    video_doc_diag vdiag (
-        .clk(clk_logic_w), .rst_n(device_reset_n_w),
-        .frame_i(fb_diag_frame_w), .fb_fault_i(fb_diag_fault_w),
-        .apple_chunk_miss_i(apple_chunk_not_ready_w && !use_videx_r && !use_vgc_r),
-        .apple_req_i(video_rd_w), .apple_ready_i(video_ready_w),
-        .doc_req_i(mem_ports[DOC_MEM_PORT].rd),
-        .doc_ready_i(mem_ports[DOC_MEM_PORT].ready),
-        .doc_available_i(mem_ports[DOC_MEM_PORT].available),
-        .mode_i({video_control_if.col80(a2mem_if.COL80),video_control_if.enable,
-                 use_vgc_r,use_videx_r,stream_lease_w}),
-        .spi_wr_i(video_diag_wr_w), .spi_wr_addr_i(pcm_spi_wr_addr_w),
-        .spi_wr_data_i(pcm_spi_wr_data_w), .spi_rd_i(video_diag_rd_w),
-        .spi_rd_addr_i(pcm_spi_rd_addr_w), .spi_rd_valid_o(video_diag_valid_w),
-        .spi_rd_data_o(video_diag_data_w)
-    );
+    // R3: omit temporary DOC/video snapshot instrumentation for routing headroom.
+    // Preserve the SPI response contract (zero data means no diagnostic snapshot).
+    assign video_diag_valid_w = video_diag_rd_w;
+    assign video_diag_data_w = '0;
 
 `else
 
