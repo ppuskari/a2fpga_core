@@ -45,6 +45,14 @@ class GowinOptionsTests(unittest.TestCase):
         self.assertIsNone(info["place_option"])
         self.assertIsNone(info["route_option"])
 
+    def test_gowin_version_one_declaration(self):
+        text = self.project.read_text(encoding="utf-8")
+        self.project.write_text(
+            '<?xml version="1" encoding="UTF-8"?>\n' + text,
+            encoding="utf-8")
+        root = gen.parse_gowin_project(self.project)
+        self.assertEqual(root.tag, "Project")
+
     def test_all_legacy_options(self):
         gen.generate(self.project, self.out, "all")
         default = self.out.read_text()

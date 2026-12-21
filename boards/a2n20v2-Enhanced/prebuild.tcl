@@ -5,11 +5,21 @@
 set board_dir [file dirname [file normalize [info script]]]
 set prepare_tool [file normalize [file join $board_dir .. .. tools prepare_enhanced_assets.py]]
 
-if {[auto_execok py] ne ""} {
+proc command_available {name} {
+    if {[llength [info commands auto_execok]]} {
+        return [expr {[auto_execok $name] ne ""}]
+    }
+    if {$::tcl_platform(platform) eq "windows"} {
+        return [expr {![catch {exec where $name}]}]
+    }
+    return [expr {![catch {exec sh -c "command -v $name"}]}]
+}
+
+if {[command_available py]} {
     set python_cmd [list py -3]
-} elseif {[auto_execok python3] ne ""} {
+} elseif {[command_available python3]} {
     set python_cmd [list python3]
-} elseif {[auto_execok python] ne ""} {
+} elseif {[command_available python]} {
     set python_cmd [list python]
 } else {
     error "Python 3 required: prepare Enhanced FPGA voice and piano ROMs before Gowin build"
@@ -32,8 +42,14 @@ if {[catch {exec {*}$verify_cmd} result]} {
 }
 puts $result
 
-# The existing build timestamp hook is still retained.
-set now [clock format [clock seconds] -format "%Y%m%d%H%M%S"]
+# The existing build timestamp hook is still retained. Some Gowin Linux
+# shells omit Tcl's clock command, so use the already-required Python there.
+if {[llength [info commands clock]]} {
+    set now [clock format [clock seconds] -format "%Y%m%d%H%M%S"]
+} else {
+    set now [exec {*}$python_cmd -c \
+        {from datetime import datetime; print(datetime.now().strftime('%Y%m%d%H%M%S'))}]
+}
 set out_file [file join $board_dir hdl datetime.svh]
 set fp [open $out_file "w"]
 puts $fp "// Generated build timestamp"

@@ -29,6 +29,15 @@ GOWIN_FILE_TYPES = {
 }
 
 
+def parse_gowin_project(project_path: Path) -> ET.Element:
+    """Parse Gowin project XML, including its non-standard version="1" header."""
+    project_text = project_path.read_text(encoding="utf-8")
+    if project_text.startswith('<?xml version="1" '):
+        project_text = project_text.replace(
+            '<?xml version="1" ', '<?xml version="1.0" ', 1)
+    return ET.fromstring(project_text)
+
+
 def tcl_literal(value: str) -> str:
     """Use braced Tcl literals: Windows paths are normalized to / first."""
     if any(char in value for char in "{}\\\r\n"):
@@ -44,7 +53,7 @@ def generate(project_path: Path, output_path: Path, flow: str,
         raise ValueError("Legacy Gowin routing option must be 0, 1 or 2")
     project_path = project_path.resolve()
     board_dir = project_path.parent
-    root = ET.parse(project_path).getroot()
+    root = parse_gowin_project(project_path)
     device = root.find("Device")
     if device is None:
         raise RuntimeError(f"Missing Device entry in {project_path}")
