@@ -1,4 +1,4 @@
-// NTSC SHR lower border. Three 1K banks in one 4096x4 simple dual-port RAM.
+// NTSC SHR perimeter. Three 1K banks in one 4096x4 simple dual-port RAM.
 // Writer, pending and displayed banks never overlap. Skip publication when
 // HDMI is late. Keep the pending bank stable until the return toggle arrives.
 module gs_border_history #(
@@ -21,19 +21,35 @@ module gs_border_history #(
     reg [6:0] phase;
     reg [4:0] col;
     reg [8:0] row;
-    reg [4:0] complete;
+    reg [8:0] expected;
     reg started;
     wire take = tick >= FIRST_TICK && phase == 0 && col < 23;
     wire bottom = row >= 200 && row < 220;
+    wire upper = row >= 242;
+    // 0..399: two edge colors per SHR line. 472..511: top (one per line).
+    // 512..831: first 16 lower bins. 832..991: remaining bins at stride 8.
+    function automatic [9:0] address(input [7:0] r, input [4:0] c, input low);
+        reg [4:0] n;
+        begin
+            n = r[4:0] - 5'd8;
+            if (low)
+                address = c[4] ? 10'd832 + {2'b00,n,c[2:0]} : {1'b1,n,c[3:0]};
+            else
+                address = {1'b0,r,c[4]};
+        end
+    endfunction
+    wire [7:0] wr_row = upper ? row[7:0] - 8'd6 : row[7:0];
+    wire edge_take = (row < 200 && (col == 0 || col == 22)) ||
+                     (upper && col == 11);
     always @(posedge clk)
-        if (take && bottom && !hsync && rst_n)
-            mem[{wr,row[4:0],col}] <= color;
+        if (take && (bottom || edge_take) && !hsync && rst_n)
+            mem[{wr,address(wr_row,col,bottom)}] <= color;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             wr <= 0; pending <= 2; request <= 0;
             ack1 <= 0; ack2 <= 0; started <= 0;
-            row <= 0; tick <= 0; col <= 0; phase <= 0; complete <= 0;
+            row <= 0; tick <= 0; col <= 0; phase <= 0; expected <= 0;
         end else begin
             ack1 <= ack; ack2 <= ack1;
             if (hsync) begin
@@ -46,13 +62,13 @@ module gs_border_history #(
                     phase <= phase == 95 ? 0 : phase + 1'b1;
                     if (take) col <= col + 1'b1;
                 end
-                if (take && col == 22 && bottom && row == 9'd200 + {4'd0,complete})
-                    complete <= complete + 1'b1;
+                if (take && col == 22 && row == expected)
+                    expected <= expected + 1'b1;
             end
             if (vsync) begin
                 started <= 1;
-                complete <= 0;
-                if (started && complete == 20 && shr && ack2 == request) begin
+                expected <= 0;
+                if (started && expected == 262 && shr && ack2 == request) begin
                     pending <= wr;
                     request <= ~request;
                     wr <= wr == 2 ? 0 : wr + 1'b1;
@@ -75,10 +91,14 @@ module gs_border_history #(
             end
         end
     end
-    // y/2 - 20 maps HDMI 440..479 to Apple 200..219, modulo 32.
-    wire [4:0] rd_row = y[5:1] - 5'd20;
-    wire [9:0] ahead = x >= 719 ? 0 : x + 1'b1;
+    // 480p wraps lines 242..261 above line 0. Predict the next pixel for
+    // synchronous RAM, including the final blanking pixel before x=0.
+    wire [9:0] ahead = x >= 719 ? 10'd0 : x + 1'b1;
+    wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
+    wire [7:0] rd_row = next_y[8:1] - 8'd20;
+    wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
     always @(posedge pix)
-        sample <= mem[{display_bank,rd_row,ahead[9:5]}];
-    assign replay = valid && y >= 440 && y < 480 && x < 720;
+        sample <= mem[{display_bank,address(rd_row,rd_col,next_y >= 440)}];
+    assign replay = valid && y < 480 && x < 720 &&
+                    (y < 40 || y >= 440 || x < 40 || x >= 680);
 endmodule
