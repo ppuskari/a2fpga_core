@@ -31,6 +31,7 @@ class App:
         top=ttk.Frame(radio,padding=8);top.pack(fill="x")
         ttk.Label(top,text="Gateway").pack(side="left")
         self.address=ttk.Combobox(top,textvariable=self.host,width=40);self.address.pack(side="left",padx=5,fill="x",expand=True)
+        ttk.Button(top,text="M11 Audio",command=self.start_m11).pack(side="left",padx=5)
         ttk.Button(top,text="Discover",command=self.find).pack(side="left");ttk.Button(top,text="Connect",command=self.connect).pack(side="left")
         bar=ttk.Frame(radio,padding=(8,0,8,8));bar.pack(fill="x")
         source=ttk.Combobox(bar,textvariable=self.view,values=VIEWS,state="readonly",width=17);source.pack(side="left")
@@ -199,6 +200,31 @@ class App:
         if self.player:
             self.next_id=sid;self.stop_event.set();self.audio.set("Switching station…");return
         self.start_local(sid)
+    def start_m11(self):
+        if self.player or self.capture_thread or self.active_destination or self.busy or self.receiver.active():
+            self.audio.set("Stop current audio first");return
+        host=self.host.get().strip()
+        if not host:
+            self.audio.set("Enter Debian audio host");return
+        stop=threading.Event();self.stop_event=stop;self.next_id=None
+        self.active_destination="local";self.playing_id=None
+        self.audio.set("Connecting to M11 replay port 48724…")
+        def run():
+            try:
+                import sounddevice as sd
+                c=ResourceClient(host)
+                with closing(c.pcm_blocks(48724,stop)) as blocks:
+                    with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
+                        self.events.put(("audio","M11 register replay"))
+                        for b in blocks:
+                            if stop.is_set():break
+                            out.write(b)
+                self.events.put(("audio","Stopped"))
+            except Exception as exc:
+                self.events.put(("audio","M11: "+str(exc)))
+            finally:self.events.put(("ended",))
+        self.player=threading.Thread(target=run,daemon=True);self.player.start()
+
     def start_local(self,sid):
         c=self.client;port=self.pcm_port;row=self.row(sid);stop=threading.Event();self.stop_event=stop
         self.active_destination="local";self.playing_id=sid;self.track.set("");self.audio.set("Connecting…")
