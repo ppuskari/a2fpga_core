@@ -18,9 +18,6 @@ module gs_border_history #(
     reg [3:0] mem [0:4095];
     // Banked live mode samples for native rows 195..199.
     reg [4:0] border_mode [0:2];
-    always @(posedge clk)
-        if (rst_n && take && !hsync && col == 11 && row >= 195 && row < 200)
-            border_mode[wr][row - 9'd195] <= !live_shr;
     reg [1:0] wr, pending, display_bank;
     reg request, ack, valid;
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
@@ -30,6 +27,10 @@ module gs_border_history #(
     reg [8:0] expected;
     reg started;
     wire take = countdown == 0 && col < 23;
+    wire [2:0] mode_wr_index = row[2:0] - 3'd3;
+    always @(posedge clk)
+        if (rst_n && take && !hsync && col == 11 && row >= 195 && row < 200)
+            border_mode[wr][mode_wr_index] <= !live_shr;
     wire bottom = row >= 200 && row < 220;
     wire upper = row >= 242;
     // 0..399: two edge colors per SHR line. 472..511: top (one per line).
@@ -113,8 +114,9 @@ module gs_border_history #(
     always @(posedge pix)
         sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
     // Only the experimental ten-pixel overlap strip overrides active SHR.
+    wire [2:0] mode_rd_index = y[3:1] - 3'd7;
     assign foreground = valid && y >= 430 && y < 440 && x < 720 &&
-                        border_mode[display_bank][(y[3:1] - 3'd7)];
+                        border_mode[display_bank][mode_rd_index];
     assign replay = valid && y < 480 && x < 720 &&
                     (y < 40 || y >= 430 || replay_x < 40 || replay_x >= 680);
 endmodule
