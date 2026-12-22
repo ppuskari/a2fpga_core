@@ -52,7 +52,8 @@ module sdram_framebuffer #(
     parameter TEST_PATTERN = 0,
     // EXP 22: Binary threshold diagnostic — all non-zero pixels become white,
     // zero pixels become black. Makes ghost artifacts maximally visible.
-    parameter THRESHOLD_DIAG = 0
+    parameter THRESHOLD_DIAG = 0,
+    parameter RASTER_FOREGROUND = 0
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -81,6 +82,7 @@ module sdram_framebuffer #(
 
     // Configuration
     input  logic [COLOR_BITS-1:0] border_color,
+    input  logic        raster_foreground,
     input  logic        scanline_en,     // Enable CRT scanline dimming
     input  logic        sleep_i,         // Output black when high
 
@@ -888,7 +890,7 @@ module sdram_framebuffer #(
         torgb(lb_rd_data_r);
     wire [23:0] border_rgb_w = torgb(rgb565_to_666(rgb666_to_565(border_color)));
 
-    wire [23:0] pixel_rgb_w = in_active_px_r ? active_rgb_w : border_rgb_w;
+    wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground)) ? active_rgb_w : border_rgb_w;
 
     wire [23:0] dimmed_rgb_w = {1'b0, pixel_rgb_w[23:17],
                                  1'b0, pixel_rgb_w[15:9],
