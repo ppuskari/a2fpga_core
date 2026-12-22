@@ -11,6 +11,7 @@ module gs_border_history #(
     input wire shr,
     input wire [9:0] x, y,
     output wire replay,
+    output wire foreground,
     output reg [3:0] sample
 );
     reg [3:0] mem [0:4095];
@@ -97,10 +98,16 @@ module gs_border_history #(
     wire [9:0] replay_x = x + 10'd1;
     wire [9:0] ahead = x >= 718 ? 10'd0 : x + 10'd2;
     wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
-    wire [7:0] rd_row = next_y[8:1] - 8'd20;
+    // R5: independent spatial offsets; leave capture and bank timing unchanged.
+    wire lower = next_y >= 430 && next_y < 480;
+    wire [7:0] lower_row = next_y >= 470 ? 8'd219 : next_y[8:1] - 8'd15;
+    wire [7:0] side_row = next_y < 44 ? 8'd0 : next_y[8:1] - 8'd22;
+    wire [7:0] rd_row = lower ? lower_row : next_y < 40 ? next_y[8:1] - 8'd20 : side_row;
     wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
     always @(posedge pix)
-        sample <= mem[{display_bank,address(rd_row,rd_col,next_y >= 440)}];
+        sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
+    // Only the experimental ten-pixel overlap strip overrides active SHR.
+    assign foreground = valid && y >= 430 && y < 440 && x < 720;
     assign replay = valid && y < 480 && x < 720 &&
-                    (y < 40 || y >= 440 || replay_x < 40 || replay_x >= 680);
+                    (y < 40 || y >= 430 || replay_x < 40 || replay_x >= 680);
 endmodule
