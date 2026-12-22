@@ -93,12 +93,14 @@ module gs_border_history #(
     end
     // 480p wraps lines 242..261 above line 0. Predict the next pixel for
     // synchronous RAM, including the final blanking pixel before x=0.
-    wire [9:0] ahead = x >= 719 ? 10'd0 : x + 1'b1;
+    // Match the framebuffer's +3 address lookahead and two-stage pipeline.
+    wire [9:0] replay_x = x + 10'd1;
+    wire [9:0] ahead = x >= 718 ? 10'd0 : x + 10'd2;
     wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
     wire [7:0] rd_row = next_y[8:1] - 8'd20;
     wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
     always @(posedge pix)
         sample <= mem[{display_bank,address(rd_row,rd_col,next_y >= 440)}];
     assign replay = valid && y < 480 && x < 720 &&
-                    (y < 40 || y >= 440 || x < 40 || x >= 680);
+                    (y < 40 || y >= 440 || replay_x < 40 || replay_x >= 680);
 endmodule
