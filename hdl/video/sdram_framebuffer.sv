@@ -52,7 +52,8 @@ module sdram_framebuffer #(
     parameter TEST_PATTERN = 0,
     // EXP 22: Binary threshold diagnostic — all non-zero pixels become white,
     // zero pixels become black. Makes ghost artifacts maximally visible.
-    parameter THRESHOLD_DIAG = 0
+    parameter THRESHOLD_DIAG = 0,
+    parameter [9:0] SHR_TOP = 10'd40
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -378,7 +379,8 @@ module sdram_framebuffer #(
     reg [8:0]  fb_height_r;
     always @(posedge clk) begin
         h_border_r <= (HDMI_WIDTH - fb_width) >> 1;
-        v_border_r <= (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
+        v_border_r <= (fb_width == 11'd640 && fb_height == 10'd200) ? SHR_TOP :
+                      (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
         fb_height_r <= fb_height[8:0];
     end
 
@@ -830,7 +832,8 @@ module sdram_framebuffer #(
         fb_width_px_r <= fb_width;
         fb_height_px_r <= fb_height;
         h_border_px_r <= (HDMI_WIDTH - fb_width) >> 1;
-        v_border_px_r <= (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
+        v_border_px_r <= (fb_width == 11'd640 && fb_height == 10'd200) ? SHR_TOP :
+                      (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
     end
 
     wire in_v_active_px_w = (hdmi_cy >= v_border_px_r) &&
