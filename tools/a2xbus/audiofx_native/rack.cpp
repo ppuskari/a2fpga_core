@@ -1,0 +1,153 @@
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <iostream>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+class Rack : public juce::Component, private juce::Timer {
+    struct Slot { std::unique_ptr<juce::AudioPluginInstance> plugin; bool bypass=false; };
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList known;
+    std::vector<Slot> slots;
+    std::mutex lock;
+    juce::ComboBox available, selected;
+    juce::TextButton scan{"Scan VST"}, add{"Add"}, remove{"Remove"}, up{"Up"}, down{"Down"}, editor{"Editor"}, bypass{"Slot bypass"}, save{"Save"}, load{"Load"};
+    juce::ToggleButton master{"Master bypass"};
+    juce::Slider input,output;
+    juce::Label stats,info;
+    std::unique_ptr<juce::DocumentWindow> editWindow;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::atomic<float> inGain{1},outGain{1},peaks[4]{};
+    std::atomic<bool> dry{false};
+    std::atomic<unsigned long long> blocks{0}, micros{0};
+    void refresh(int index=-1){
+        selected.clear(juce::dontSendNotification);
+        for(size_t i=0;i<slots.size();++i)selected.addItem(juce::String(int(i+1))+" "+slots[i].plugin->getName()+(slots[i].bypass?" [bypass]":""),int(i+1));
+        if(!slots.empty())selected.setSelectedItemIndex(juce::jlimit(0,int(slots.size())-1,index),juce::dontSendNotification);
+    }
+    std::unique_ptr<juce::AudioPluginInstance> make(const juce::PluginDescription& d){
+        juce::String err;
+        auto p=formats.createPluginInstance(d,44100,256,err);
+        if(!p){info.setText(err,juce::dontSendNotification);return {};}
+        auto l=p->getBusesLayout();
+        if(l.inputBuses.isEmpty()||l.outputBuses.isEmpty())return {};
+        l.inputBuses.set(0,juce::AudioChannelSet::stereo());l.outputBuses.set(0,juce::AudioChannelSet::stereo());
+        for(int i=1;i<l.inputBuses.size();++i)l.inputBuses.set(i,juce::AudioChannelSet::disabled());
+        for(int i=1;i<l.outputBuses.size();++i)l.outputBuses.set(i,juce::AudioChannelSet::disabled());
+        if(!p->setBusesLayout(l)){info.setText("Stereo layout rejected",juce::dontSendNotification);return {};}
+        p->setRateAndBufferSizeDetails(44100,256);p->prepareToPlay(44100,256);return p;
+    }
+    void scanAll(){
+        available.clear();
+        for(int i=0;i<formats.getNumFormats();++i){
+            auto* f=formats.getFormat(i);
+            for(auto& path:f->searchPathsForPlugins(f->getDefaultLocationsToSearch(),true,false)){
+                juce::OwnedArray<juce::PluginDescription> ds;
+                f->findAllTypesForFile(ds,path);
+                for(auto* d:ds)known.addType(*d);
+            }
+        }
+        int i=1;for(auto& d:known.getTypes())available.addItem(d.name+" ("+d.pluginFormatName+")",i++);
+        if(i>1)available.setSelectedId(1);
+        info.setText(juce::String(i-1)+" plugins found",juce::dontSendNotification);
+    }
+    class EditorWindow:public juce::DocumentWindow{
+    public: EditorWindow(juce::AudioProcessorEditor* e):DocumentWindow("Plugin editor",juce::Colours::darkgrey,closeButton){setUsingNativeTitleBar(true);setContentOwned(e,true);centreWithSize(getWidth(),getHeight());setVisible(true);}
+        void closeButtonPressed()override{setVisible(false);}
+    };
+    void move(int delta){
+        int i=selected.getSelectedItemIndex(),j=i+delta;
+        if(i<0||j<0||j>=int(slots.size()))return;
+        editWindow.reset();{std::lock_guard<std::mutex> g(lock);std::swap(slots[i],slots[j]);}refresh(j);
+    }
+    void preset(bool writing){
+        chooser=std::make_unique<juce::FileChooser>(writing?"Save rack":"Load rack",juce::File{},"*.xml");
+        chooser->launchAsync((writing?juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::warnAboutOverwriting:juce::FileBrowserComponent::openMode)|juce::FileBrowserComponent::canSelectFiles,[this,writing](const juce::FileChooser& fc){
+            auto f=fc.getResult();if(f==juce::File{})return;
+            if(writing){
+                juce::XmlElement root("AudioFX");root.setAttribute("input",input.getValue());root.setAttribute("output",output.getValue());root.setAttribute("bypass",master.getToggleState());
+                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots){auto* n=root.createNewChildElement("Slot");n->setAttribute("bypass",s.bypass);n->addChildElement(s.plugin->getPluginDescription().createXml().release());juce::MemoryBlock b;s.plugin->getStateInformation(b);n->setAttribute("state",b.toBase64Encoding());}}
+                info.setText(root.writeTo(f)?"Saved":"Save failed",juce::dontSendNotification);
+            }else{
+                auto root=juce::XmlDocument::parse(f);if(!root||!root->hasTagName("AudioFX"))return;
+                std::vector<Slot> next;
+                for(auto* n:root->getChildIterator()){
+                    auto* x=n->getChildByName("PLUGIN");juce::PluginDescription d;
+                    if(!x||!d.loadFromXml(*x))return;
+                    auto p=make(d);if(!p)return;
+                    juce::MemoryBlock b;if(!b.fromBase64Encoding(n->getStringAttribute("state")))return;
+                    p->setStateInformation(b.getData(),int(b.getSize()));next.push_back({std::move(p),n->getBoolAttribute("bypass")});
+                }
+                editWindow.reset();{std::lock_guard<std::mutex> g(lock);slots.swap(next);}
+                for(auto& s:next)s.plugin->releaseResources();
+                input.setValue(root->getDoubleAttribute("input"));output.setValue(root->getDoubleAttribute("output"));master.setToggleState(root->getBoolAttribute("bypass"),juce::sendNotificationSync);refresh();
+            }
+        });
+    }
+public:
+    Rack(){
+        formats.addDefaultFormats();setSize(780,360);
+        for(auto* c:std::initializer_list<juce::Component*>{&available,&selected,&scan,&add,&remove,&up,&down,&editor,&bypass,&save,&load,&master,&input,&output,&stats,&info})addAndMakeVisible(c);
+        for(auto* s:{&input,&output}){s->setRange(-60,12,0.1);s->setValue(0);s->setTextValueSuffix(" dB");}
+        input.onValueChange=[this]{inGain=juce::Decibels::decibelsToGain(float(input.getValue()));};
+        output.onValueChange=[this]{outGain=juce::Decibels::decibelsToGain(float(output.getValue()));};
+        master.onClick=[this]{dry=master.getToggleState();};
+        scan.onClick=[this]{scanAll();};
+        add.onClick=[this]{int i=available.getSelectedItemIndex();auto ds=known.getTypes();if(i<0||i>=ds.size())return;auto p=make(ds[i]);if(!p)return;{std::lock_guard<std::mutex> g(lock);slots.push_back({std::move(p),false});}refresh(int(slots.size())-1);};
+        remove.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;editWindow.reset();std::unique_ptr<juce::AudioPluginInstance> old;{std::lock_guard<std::mutex> g(lock);old=std::move(slots[i].plugin);slots.erase(slots.begin()+i);}old->releaseResources();refresh(i);};
+        up.onClick=[this]{move(-1);};down.onClick=[this]{move(1);};
+        bypass.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;{std::lock_guard<std::mutex> g(lock);slots[i].bypass=!slots[i].bypass;}refresh(i);};
+        editor.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;editWindow.reset();auto* e=slots[i].plugin->createEditorIfNeeded();if(e)editWindow=std::make_unique<EditorWindow>(e);};
+        save.onClick=[this]{preset(true);};load.onClick=[this]{preset(false);};
+        startTimerHz(10);
+    }
+    void resized()override{
+        auto r=getLocalBounds().reduced(12);auto a=r.removeFromTop(34);scan.setBounds(a.removeFromLeft(100));add.setBounds(a.removeFromRight(80));available.setBounds(a);
+        a=r.removeFromTop(34);selected.setBounds(a.removeFromLeft(280));for(auto* b:{&up,&down,&remove,&editor,&bypass})b->setBounds(a.removeFromLeft(90));
+        a=r.removeFromTop(40);master.setBounds(a.removeFromLeft(150));save.setBounds(a.removeFromLeft(90));load.setBounds(a.removeFromLeft(90));
+        input.setBounds(r.removeFromTop(45));output.setBounds(r.removeFromTop(45));stats.setBounds(r.removeFromTop(50));info.setBounds(r.removeFromTop(30));
+    }
+    void timerCallback()override{
+        stats.setText("Input L/R "+juce::String(peaks[0].load(),3)+" / "+juce::String(peaks[1].load(),3)+"   Output L/R "+juce::String(peaks[2].load(),3)+" / "+juce::String(peaks[3].load(),3)+"\nBlocks "+juce::String((juce::int64)blocks.load())+"   DSP us/block "+juce::String((juce::int64)micros.load()),juce::dontSendNotification);
+    }
+    void process(){
+        std::array<int16_t,512> raw{};juce::AudioBuffer<float> a(2,256);juce::MidiBuffer midi;
+        while(std::cin.read(reinterpret_cast<char*>(raw.data()),1024)){
+            auto start=juce::Time::getHighResolutionTicks();
+            for(int c=0;c<2;++c){for(int i=0;i<256;++i)a.setSample(c,i,raw[2*i+c]/32768.f);peaks[c]=a.getMagnitude(c,0,256);}
+            if(!dry.load()){
+                a.applyGain(inGain.load());
+                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots)if(!s.bypass){midi.clear();s.plugin->processBlock(a,midi);}}
+                a.applyGain(outGain.load());
+            }
+            for(int c=0;c<2;++c)peaks[c+2]=a.getMagnitude(c,0,256);
+            for(int i=0;i<256;++i)for(int c=0;c<2;++c){float v=a.getSample(c,i);raw[2*i+c]=int16_t(std::lround(juce::jlimit(-32768.f,32767.f,std::isfinite(v)?v*32768.f:0.f)));}
+            micros=static_cast<unsigned long long>(juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks()-start)*1e6);++blocks;
+            std::cout.write(reinterpret_cast<char*>(raw.data()),1024);std::cout.flush();if(!std::cout)break;
+        }
+        juce::MessageManager::callAsync([]{juce::JUCEApplicationBase::quit();});
+    }
+};
+class App:public juce::JUCEApplication{
+    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P4D",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
+    std::unique_ptr<Window> window;
+public:
+    const juce::String getApplicationName()override{return "AudioFX Rack";}
+    const juce::String getApplicationVersion()override{return "0.1";}
+    void initialise(const juce::String&)override{
+#ifdef _WIN32
+        _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
+#endif
+        window=std::make_unique<Window>();auto* rack=new Rack;window->setContentOwned(rack,true);window->centreWithSize(780,360);window->setVisible(true);
+        std::thread([rack]{rack->process();}).detach();
+    }
+    void shutdown()override{std::exit(0);}
+};
+START_JUCE_APPLICATION(App)
