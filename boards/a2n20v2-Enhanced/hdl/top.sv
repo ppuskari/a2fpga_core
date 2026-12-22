@@ -1186,6 +1186,7 @@ module top #(
     wire border_gsp_w = a2bus_if.sw_gs;
     wire [3:0] gs_history_color;
     wire gs_history_valid;
+    wire gs_history_foreground;
     wire gs_history_enable;
     reg console_border_p1, console_border_p2, console_border_prev;
     reg [3:0] console_border_color;
@@ -1454,7 +1455,7 @@ module top #(
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture),
-        .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .sample(gs_history_color)
+        .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
     wire fb_we_mux_w          = use_videx_r ? videx_fb_we_w    : use_vgc_r ? vgc_fb_we_w    : fb_we_w;
@@ -1525,7 +1526,7 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0)
+        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),
@@ -1548,6 +1549,7 @@ module top #(
         .b_o(fb_b_w),
 
         .border_color(border_rgb666_w),
+        .raster_foreground(gs_history_enable && gs_history_foreground && !console_border_p2),
         .scanline_en(scanlines_w),
         .sleep_i(sleep_w),
 
