@@ -1450,7 +1450,7 @@ module top #(
         gs_shr_p2 <= gs_shr_p1;
     end
     assign gs_history_enable = gs_shr_p2;
-    gs_border_history history (
+    gs_border_history #(.SHR_TOP(10'd30)) history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture),
@@ -1525,7 +1525,7 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0)
+        .THRESHOLD_DIAG(0), .SHR_TOP(10'd30)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),
