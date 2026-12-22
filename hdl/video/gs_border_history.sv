@@ -2,7 +2,8 @@
 // Writer, pending and displayed banks never overlap. Skip publication when
 // HDMI is late. Keep the pending bank stable until the return toggle arrives.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1200
+    parameter [11:0] FIRST_TICK = 12'd1200,
+    parameter [9:0] SHR_TOP = 10'd30
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -97,10 +98,18 @@ module gs_border_history #(
     wire [9:0] replay_x = x + 10'd1;
     wire [9:0] ahead = x >= 718 ? 10'd0 : x + 10'd2;
     wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
-    wire [7:0] rd_row = next_y[8:1] - 8'd20;
-    wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
+    localparam [9:0] SHR_BOTTOM = SHR_TOP + 10'd400;
+    localparam [7:0] TOP_NATIVE = SHR_TOP >> 1;
+    wire lower = next_y >= SHR_BOTTOM;
+    wire [7:0] native_row = next_y[8:1] - TOP_NATIVE;
+    // Side replay is delayed one native line relative to the SHR origin.
+    // Clamp the first side line and extend the last captured lower line.
+    wire [7:0] rd_row = next_y < SHR_TOP ? native_row :
+                        lower ? (next_y >= SHR_BOTTOM + 10'd40 ? 8'd219 : native_row) :
+                        next_y < SHR_TOP + 10'd2 ? 8'd0 : native_row - 8'd1;
+    wire [4:0] rd_col = next_y < SHR_TOP ? 5'd0 : ahead[9:5];
     always @(posedge pix)
-        sample <= mem[{display_bank,address(rd_row,rd_col,next_y >= 440)}];
+        sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
     assign replay = valid && y < 480 && x < 720 &&
-                    (y < 40 || y >= 440 || replay_x < 40 || replay_x >= 680);
+                    (y < SHR_TOP || y >= SHR_BOTTOM || replay_x < 40 || replay_x >= 680);
 endmodule
