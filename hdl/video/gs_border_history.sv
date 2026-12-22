@@ -13,11 +13,15 @@ module gs_border_history #(
     input wire [9:0] x, y,
     output wire replay,
     output wire foreground,
-    output reg [3:0] sample
+    output wire [3:0] sample
 );
     reg [3:0] mem [0:4095];
-    // Banked live mode samples for native rows 195..199.
-    reg [4:0] border_mode [0:2];
+    // Three 256-entry banks: eight native rows, 32 bins per row.
+    // Mode and color share the same sample and synchronous read address.
+    reg [4:0] transition_mem [0:1023];
+    reg [4:0] transition_sample;
+    reg [3:0] perimeter_sample;
+    reg transition_read;
     reg [1:0] wr, pending, display_bank;
     reg request, ack, valid;
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
@@ -27,10 +31,9 @@ module gs_border_history #(
     reg [8:0] expected;
     reg started;
     wire take = countdown == 0 && col < 23;
-    wire [2:0] mode_wr_index = row[2:0] - 3'd3;
     always @(posedge clk)
-        if (rst_n && take && !hsync && col == 11 && row >= 195 && row < 200)
-            border_mode[wr][mode_wr_index] <= !live_shr;
+        if (rst_n && take && !hsync && row >= 192 && row < 200)
+            transition_mem[{wr,row[2:0],col}] <= {!live_shr,color};
     wire bottom = row >= 200 && row < 220;
     wire upper = row >= 242;
     // 0..399: two edge colors per SHR line. 472..511: top (one per line).
@@ -105,18 +108,20 @@ module gs_border_history #(
     wire [9:0] replay_x = x + 10'd1;
     wire [9:0] ahead = x >= 718 ? 10'd0 : x + 10'd2;
     wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
-    // R5: independent spatial offsets; leave capture and bank timing unchanged.
-    wire lower = next_y >= 430 && next_y < 480;
-    wire [7:0] lower_row = next_y >= 470 ? 8'd219 : next_y[8:1] - 8'd15;
-    wire [7:0] side_row = next_y < 42 ? 8'd0 : next_y[8:1] - 8'd21;
-    wire [7:0] rd_row = lower ? lower_row : next_y < 40 ? next_y[8:1] - 8'd20 : side_row;
+    // One native coordinate system: SHR rows 0..199 at HDMI y=40..439.
+    // Lower rows 200..219 at y=440..479. No synthetic row substitution.
+    wire lower = next_y >= 440 && next_y < 480;
+    wire [7:0] rd_row = next_y[8:1] - 8'd20;
     wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
-    always @(posedge pix)
-        sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
-    // Only the experimental ten-pixel overlap strip overrides active SHR.
-    wire [2:0] mode_rd_index = y[3:1] - 3'd7;
-    assign foreground = valid && y >= 430 && y < 440 && x < 720 &&
-                        border_mode[display_bank][mode_rd_index];
+    wire transition_next = next_y >= 424 && next_y < 440;
+    always @(posedge pix) begin
+        perimeter_sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
+        transition_sample <= transition_mem[{display_bank,rd_row[2:0],rd_col}];
+        transition_read <= transition_next;
+    end
+    assign sample = transition_read ? transition_sample[3:0] : perimeter_sample;
+    assign foreground = valid && transition_read && transition_sample[4] &&
+                        y >= 424 && y < 440 && x < 720;
     assign replay = valid && y < 480 && x < 720 &&
-                    (y < 40 || y >= 430 || replay_x < 40 || replay_x >= 680);
+                    (y < 40 || y >= 440 || replay_x < 40 || replay_x >= 680 || foreground);
 endmodule
