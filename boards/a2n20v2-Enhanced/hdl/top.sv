@@ -1187,7 +1187,24 @@ module top #(
     wire [3:0] gs_history_color;
     wire gs_history_valid;
     wire gs_history_enable;
+    reg console_border_p1, console_border_p2, console_border_prev;
+    reg [3:0] console_border_color;
+    always @(posedge clk_pixel_w) begin
+        if (!device_reset_n_w) begin
+            console_border_p1 <= 1'b0;
+            console_border_p2 <= 1'b0;
+            console_border_prev <= 1'b0;
+            console_border_color <= 4'd0;
+        end else begin
+            console_border_p1 <= video_control_if.enable;
+            console_border_p2 <= console_border_p1;
+            console_border_prev <= console_border_p2;
+            if (console_border_p2 && !console_border_prev)
+                console_border_color <= a2mem_if.BORDER_COLOR;
+        end
+    end
     wire [4:0] border_idx_w = {border_gsp_w,
+        console_border_p2 ? console_border_color :
         (gs_history_enable && gs_history_valid) ? gs_history_color : a2mem_if.BORDER_COLOR};
     wire [11:0] border_palette_w [0:31];
     assign border_palette_w = '{
