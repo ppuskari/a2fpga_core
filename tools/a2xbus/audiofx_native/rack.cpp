@@ -18,12 +18,13 @@ class Rack : public juce::Component, private juce::Timer {
     std::vector<Slot> slots;
     std::mutex lock;
     juce::ComboBox available, selected;
-    juce::TextButton scan{"Scan VST"}, add{"Add"}, remove{"Remove"}, up{"Up"}, down{"Down"}, editor{"Editor"}, bypass{"Slot bypass"}, save{"Save"}, load{"Load"};
+    juce::TextButton scan{"Scan VST"}, shell{"Scan shell..."}, add{"Add"}, remove{"Remove"}, up{"Up"}, down{"Down"}, editor{"Editor"}, bypass{"Slot bypass"}, save{"Save"}, load{"Load"};
     juce::ToggleButton master{"Master bypass"};
     juce::Slider input,output;
     juce::Label stats,info;
     std::unique_ptr<juce::DocumentWindow> editWindow;
-    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::FileChooser> chooser, shellChooser;
+    juce::Array<juce::PluginDescription> inventory;
     std::atomic<float> inGain{1},outGain{1},peaks[4]{};
     std::atomic<bool> dry{false};
     std::atomic<unsigned long long> blocks{0}, micros{0};
@@ -37,26 +38,46 @@ class Rack : public juce::Component, private juce::Timer {
         auto p=formats.createPluginInstance(d,44100,256,err);
         if(!p){info.setText(err,juce::dontSendNotification);return {};}
         auto l=p->getBusesLayout();
-        if(l.inputBuses.isEmpty()||l.outputBuses.isEmpty())return {};
+        if(l.inputBuses.isEmpty()||l.outputBuses.isEmpty()){info.setText("Select a stereo effect, not an instrument",juce::dontSendNotification);return {};}
         l.inputBuses.set(0,juce::AudioChannelSet::stereo());l.outputBuses.set(0,juce::AudioChannelSet::stereo());
         for(int i=1;i<l.inputBuses.size();++i)l.inputBuses.set(i,juce::AudioChannelSet::disabled());
         for(int i=1;i<l.outputBuses.size();++i)l.outputBuses.set(i,juce::AudioChannelSet::disabled());
         if(!p->setBusesLayout(l)){info.setText("Stereo layout rejected",juce::dontSendNotification);return {};}
-        p->setRateAndBufferSizeDetails(44100,256);p->prepareToPlay(44100,256);return p;
+        p->setRateAndBufferSizeDetails(44100,256);p->prepareToPlay(44100,256);info.setText(p->getName()+" | latency "+juce::String(p->getLatencySamples())+" samples",juce::dontSendNotification);return p;
+    }
+    void populate(){
+        inventory=known.getTypes();
+        available.clear();
+        int i=1;
+        for(auto& d:inventory)
+            available.addItem(d.name+" | "+d.manufacturerName+" | "+d.pluginFormatName+" | "+juce::String(d.numInputChannels)+" in/"+juce::String(d.numOutputChannels)+" out",i++);
+        if(i>1)available.setSelectedId(1);
+        info.setText(juce::String(i-1)+" plugin classes found",juce::dontSendNotification);
+    }
+    void inspect(juce::AudioPluginFormat& f,const juce::String& path){
+        if(!f.fileMightContainThisPluginType(path))return;
+        std::cerr<<"Scanning "<<path.toStdString()<<std::endl;
+        juce::OwnedArray<juce::PluginDescription> ds;
+        f.findAllTypesForFile(ds,path);
+        for(auto* d:ds){
+            known.addType(*d);
+            std::cerr<<"  "<<d->name.toStdString()<<" | "<<d->pluginFormatName.toStdString()<<" | UID "<<d->uniqueId<<std::endl;
+        }
     }
     void scanAll(){
-        available.clear();
         for(int i=0;i<formats.getNumFormats();++i){
             auto* f=formats.getFormat(i);
-            for(auto& path:f->searchPathsForPlugins(f->getDefaultLocationsToSearch(),true,false)){
-                juce::OwnedArray<juce::PluginDescription> ds;
-                f->findAllTypesForFile(ds,path);
-                for(auto* d:ds)known.addType(*d);
-            }
+            for(auto& path:f->searchPathsForPlugins(f->getDefaultLocationsToSearch(),true,false))inspect(*f,path);
         }
-        int i=1;for(auto& d:known.getTypes())available.addItem(d.name+" ("+d.pluginFormatName+")",i++);
-        if(i>1)available.setSelectedId(1);
-        info.setText(juce::String(i-1)+" plugins found",juce::dontSendNotification);
+        populate();
+    }
+    void scanShell(){
+        shellChooser=std::make_unique<juce::FileChooser>("Select WaveShell VST3 bundle or VST2 DLL",juce::File{},"*.vst3;*.dll");
+        shellChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectDirectories,[this](const juce::FileChooser& fc){
+            auto path=fc.getResult();if(path==juce::File{})return;
+            for(int i=0;i<formats.getNumFormats();++i)inspect(*formats.getFormat(i),path.getFullPathName());
+            populate();
+        });
     }
     class EditorWindow:public juce::DocumentWindow{
     public: EditorWindow(juce::AudioProcessorEditor* e):DocumentWindow("Plugin editor",juce::Colours::darkgrey,closeButton){setUsingNativeTitleBar(true);setContentOwned(e,true);centreWithSize(getWidth(),getHeight());setVisible(true);}
@@ -94,13 +115,13 @@ class Rack : public juce::Component, private juce::Timer {
 public:
     Rack(){
         formats.addDefaultFormats();setSize(780,360);
-        for(auto* c:std::initializer_list<juce::Component*>{&available,&selected,&scan,&add,&remove,&up,&down,&editor,&bypass,&save,&load,&master,&input,&output,&stats,&info})addAndMakeVisible(c);
+        for(auto* c:std::initializer_list<juce::Component*>{&available,&selected,&scan,&shell,&add,&remove,&up,&down,&editor,&bypass,&save,&load,&master,&input,&output,&stats,&info})addAndMakeVisible(c);
         for(auto* s:{&input,&output}){s->setRange(-60,12,0.1);s->setValue(0);s->setTextValueSuffix(" dB");}
         input.onValueChange=[this]{inGain=juce::Decibels::decibelsToGain(float(input.getValue()));};
         output.onValueChange=[this]{outGain=juce::Decibels::decibelsToGain(float(output.getValue()));};
         master.onClick=[this]{dry=master.getToggleState();};
-        scan.onClick=[this]{scanAll();};
-        add.onClick=[this]{int i=available.getSelectedItemIndex();auto ds=known.getTypes();if(i<0||i>=ds.size())return;auto p=make(ds[i]);if(!p)return;{std::lock_guard<std::mutex> g(lock);slots.push_back({std::move(p),false});}refresh(int(slots.size())-1);};
+        scan.onClick=[this]{scanAll();};shell.onClick=[this]{scanShell();};
+        add.onClick=[this]{int i=available.getSelectedItemIndex();auto& ds=inventory;if(i<0||i>=ds.size())return;auto p=make(ds[i]);if(!p)return;{std::lock_guard<std::mutex> g(lock);slots.push_back({std::move(p),false});}refresh(int(slots.size())-1);};
         remove.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;editWindow.reset();std::unique_ptr<juce::AudioPluginInstance> old;{std::lock_guard<std::mutex> g(lock);old=std::move(slots[i].plugin);slots.erase(slots.begin()+i);}old->releaseResources();refresh(i);};
         up.onClick=[this]{move(-1);};down.onClick=[this]{move(1);};
         bypass.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;{std::lock_guard<std::mutex> g(lock);slots[i].bypass=!slots[i].bypass;}refresh(i);};
@@ -109,7 +130,7 @@ public:
         startTimerHz(10);
     }
     void resized()override{
-        auto r=getLocalBounds().reduced(12);auto a=r.removeFromTop(34);scan.setBounds(a.removeFromLeft(100));add.setBounds(a.removeFromRight(80));available.setBounds(a);
+        auto r=getLocalBounds().reduced(12);auto a=r.removeFromTop(34);scan.setBounds(a.removeFromLeft(100));shell.setBounds(a.removeFromLeft(120));add.setBounds(a.removeFromRight(80));available.setBounds(a);
         a=r.removeFromTop(34);selected.setBounds(a.removeFromLeft(280));for(auto* b:{&up,&down,&remove,&editor,&bypass})b->setBounds(a.removeFromLeft(90));
         a=r.removeFromTop(40);master.setBounds(a.removeFromLeft(150));save.setBounds(a.removeFromLeft(90));load.setBounds(a.removeFromLeft(90));
         input.setBounds(r.removeFromTop(45));output.setBounds(r.removeFromTop(45));stats.setBounds(r.removeFromTop(50));info.setBounds(r.removeFromTop(30));
@@ -136,7 +157,7 @@ public:
     }
 };
 class App:public juce::JUCEApplication{
-    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P4D",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
+    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P5 Waves",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
     std::unique_ptr<Window> window;
 public:
     const juce::String getApplicationName()override{return "AudioFX Rack";}
