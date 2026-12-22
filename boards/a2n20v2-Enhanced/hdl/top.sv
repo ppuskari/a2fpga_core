@@ -1454,7 +1454,7 @@ module top #(
     gs_border_history history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
-        .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture),
+        .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture), .live_shr(a2mem_if.SHRG_MODE),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
