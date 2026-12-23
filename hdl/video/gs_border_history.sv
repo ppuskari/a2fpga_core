@@ -1,6 +1,6 @@
-// NTSC SHR perimeter. Three 1K banks in one 4096x4 simple dual-port RAM.
-// Writer, pending and displayed banks never overlap. Skip publication when
-// HDMI is late. Keep the pending bank stable until the return toggle arrives.
+// R9 experimental event-driven perimeter. Capture in HDMI raster order,
+// starting at native line 242; right border belongs to preceding native line.
+// Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
     parameter [11:0] FIRST_TICK = 12'd1200
 )(
@@ -8,120 +8,136 @@ module gs_border_history #(
     input wire hsync, vsync,
     input wire [8:0] line,
     input wire [3:0] color,
-    input wire shr,
-    input wire live_shr,
+    input wire shr, live_shr,
     input wire [9:0] x, y,
-    output wire replay,
-    output wire foreground,
+    output wire replay, foreground,
     output wire [3:0] sample
 );
-    reg [3:0] mem [0:4095];
-    // Three 256-entry banks: eight native rows, 32 bins per row.
-    // Mode and color share the same sample and synchronous read address.
-    reg [4:0] transition_mem [0:1023];
-    reg [4:0] transition_sample;
-    reg [3:0] perimeter_sample;
-    reg transition_read;
+    // {native viewport row, HDMI x, SHR-disabled, color}
+    reg [22:0] events [0:1023];
     reg [1:0] wr, pending, display_bank;
+    reg [8:0] count, pending_count, display_count;
     reg request, ack, valid;
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
-    reg [11:0] countdown;
-    reg [4:0] col;
-    reg [8:0] row;
-    reg [8:0] expected;
-    reg started;
-    wire take = countdown == 0 && col < 23;
+    reg started, bad;
+    reg [8:0] expected, row;
+    reg [11:0] tick;
+    reg [9:0] cap_x;
+    reg [5:0] phase;
+    reg [4:0] last_state;
+    reg [17:0] last_pos;
+    wire [6:0] phase_sum = {1'b0,phase} + 7'd16;
+    wire right = tick < 12'd132;
+    wire left_active = tick >= FIRST_TICK;
+    wire visible_row = row >= 242 || row < 220;
+    wire visible_right = row != 242 && (row > 242 || row <= 220);
+    wire [7:0] viewport_row = row >= 242 ? row[7:0]-8'd242 : row[7:0]+8'd20;
+    wire [7:0] event_row = right ? viewport_row-8'd1 : viewport_row;
+    wire [17:0] pos = {event_row,cap_x};
+    wire [4:0] state_now = {!live_shr,color};
+    wire capture = started && !bad && !hsync &&
+                   ((right && visible_right) || (left_active && visible_row));
+    wire changed = count == 0 || state_now != last_state;
+    wire replace_last = count != 0 && pos == last_pos;
+    wire write_event = capture && changed && (replace_last || count < 256);
+    wire [7:0] write_index = replace_last ? count[7:0]-8'd1 : count[7:0];
     always @(posedge clk)
-        if (rst_n && take && !hsync && row >= 192 && row < 200)
-            transition_mem[{wr,row[2:0],col}] <= {!live_shr,color};
-    wire bottom = row >= 200 && row < 220;
-    wire upper = row >= 242;
-    // 0..399: two edge colors per SHR line. 472..511: top (one per line).
-    // 512..831: first 16 lower bins. 832..991: remaining bins at stride 8.
-    function automatic [9:0] address(input [7:0] r, input [4:0] c, input low);
-        reg [4:0] n;
-        begin
-            n = r[4:0] - 5'd8;
-            if (low)
-                address = c[4] ? 10'd832 + {2'b00,n,c[2:0]} : {1'b1,n,c[3:0]};
-            else
-                address = {1'b0,r,c[4]};
-        end
-    endfunction
-    wire [7:0] wr_row = upper ? row[7:0] - 8'd6 : row[7:0];
-    wire edge_take = (row < 200 && (col == 0 || col == 22)) ||
-                     (upper && col == 11);
-    always @(posedge clk)
-        if (take && (bottom || edge_take) && !hsync && rst_n)
-            mem[{wr,address(wr_row,col,bottom)}] <= color;
+        if (rst_n && write_event)
+            events[{wr,write_index}] <= {pos,state_now};
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            wr <= 0; pending <= 2; request <= 0;
-            ack1 <= 0; ack2 <= 0; started <= 0;
-            row <= 0; countdown <= FIRST_TICK; col <= 0; expected <= 0;
+            wr<=0; pending<=2; count<=0; pending_count<=0;
+            request<=0; ack1<=0; ack2<=0;
+            started<=0; bad<=0; expected<=242; row<=0;
+            tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
-            ack1 <= ack; ack2 <= ack1;
+            ack1<=ack; ack2<=ack1;
             if (hsync) begin
-                row <= line;
-                countdown <= FIRST_TICK; col <= 0;
-            end else begin
-                if (col < 23) begin
-                    if (countdown != 0) countdown <= countdown - 1'b1;
-                    else begin
-                        countdown <= 12'd95;
-                        col <= col + 1'b1;
+                row<=line; tick<=0; cap_x<=680; phase<=0;
+                if (line==242) begin
+                    if (started && !bad && expected==242 && count!=0 &&
+                        shr && ack2==request) begin
+                        pending<=wr; pending_count<=count; request<=~request;
+                        wr<=wr==2 ? 0 : wr+1'b1;
                     end
+                    started<=1; bad<=0; count<=0; expected<=243;
+                end else if (started) begin
+                    if (line!=expected) bad<=1;
+                    expected<=line==261 ? 0 : line+1'b1;
                 end
-                if (take && col == 22 && row == expected)
-                    expected <= row == 219 ? 9'd242 : expected + 1'b1;
-            end
-            if (vsync) begin
-                started <= 1;
-                expected <= 0;
-                if (started && expected == 262 && shr && ack2 == request) begin
-                    pending <= wr;
-                    request <= ~request;
-                    wr <= wr == 2 ? 0 : wr + 1'b1;
+            end else begin
+                if (tick!=4095) tick<=tick+1'b1;
+                // 16 pixels per nominal 53 logic clocks (one slow cycle).
+                // Phase is a calibration parameter, not a measured VGC lock.
+                if (tick==FIRST_TICK-1'b1) begin
+                    cap_x<=0; phase<=0;
+                end else if (right || left_active) begin
+                    if (phase_sum>=53) begin
+                        phase<=phase_sum-7'd53;
+                        if ((right && cap_x<719) || (left_active && cap_x<679))
+                            cap_x<=cap_x+1'b1;
+                    end else phase<=phase_sum[5:0];
+                end
+                if (capture && changed) begin
+                    if (count!=0 && pos<last_pos) bad<=1;
+                    else if (write_event) begin
+                        last_state<=state_now; last_pos<=pos;
+                        if (!replace_last) count<=count+1'b1;
+                    end else bad<=1;
                 end
             end
         end
     end
 
-    // Bundled bank number settles during the two-stage request crossing.
-    // Commit in HDMI blanking, well before the first replayed pixel.
+    // Sequential replay. Rewind cursor/state for the second HDMI copy of
+    // each native line. Synchronous RAM read has one bubble after a consume.
+    reg [8:0] cursor, saved_cursor;
+    reg [4:0] state, saved_state;
+    reg [22:0] event_q;
+    reg ready;
+    wire [9:0] next_y = y==524 ? 10'd0 : y+1'b1;
+    wire preline = x>=850 && next_y<480;
+    wire active = y<480 && x<720;
+    wire [7:0] target_row = preline ? next_y[8:1] : y[8:1];
+    wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
+    wire [17:0] target = {target_row,target_x};
+    wire due = valid && ready && cursor<display_count &&
+               (active || preline) && event_q[22:5]<=target;
+    always @(posedge pix)
+        event_q<=events[{display_bank,cursor[7:0]}];
+
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
-            req1 <= 0; req2 <= 0; ack <= 0; valid <= 0; display_bank <= 2;
+            req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
+            display_count<=0; cursor<=0; saved_cursor<=0;
+            state<=0; saved_state<=0; ready<=0;
         end else begin
-            req1 <= request; req2 <= req1;
-            if (x == 0 && y == 480 && req2 != ack) begin
-                display_bank <= pending;
-                ack <= req2;
-                valid <= 1;
+            req1<=request; req2<=req1;
+            ready<=1;
+            if (x==0 && y==480) begin
+                if (req2!=ack) begin
+                    display_bank<=pending; display_count<=pending_count;
+                    ack<=req2; valid<=1;
+                end
+                cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
+            end else if (x==720 && y<480) begin
+                if (!y[0]) begin
+                    cursor<=saved_cursor; state<=saved_state; ready<=0;
+                end else begin
+                    saved_cursor<=cursor; saved_state<=state;
+                end
+            end else if (due) begin
+                state<=event_q[4:0]; cursor<=cursor+1'b1; ready<=0;
             end
         end
     end
-    // 480p wraps lines 242..261 above line 0. Predict the next pixel for
-    // synchronous RAM, including the final blanking pixel before x=0.
-    // Match the framebuffer's +3 address lookahead and two-stage pipeline.
-    wire [9:0] replay_x = x + 10'd1;
-    wire [9:0] ahead = x >= 718 ? 10'd0 : x + 10'd2;
-    wire [9:0] next_y = x == 857 ? (y == 524 ? 10'd0 : y + 1'b1) : y;
-    // One native coordinate system: SHR rows 0..199 at HDMI y=40..439.
-    // Lower rows 200..219 at y=440..479. No synthetic row substitution.
-    wire lower = next_y >= 440 && next_y < 480;
-    wire [7:0] rd_row = next_y[8:1] - 8'd20;
-    wire [4:0] rd_col = next_y < 40 ? 5'd0 : ahead[9:5];
-    wire transition_next = next_y >= 424 && next_y < 440;
-    always @(posedge pix) begin
-        perimeter_sample <= mem[{display_bank,address(rd_row,rd_col,lower)}];
-        transition_sample <= transition_mem[{display_bank,rd_row[2:0],rd_col}];
-        transition_read <= transition_next;
-    end
-    assign sample = transition_read ? transition_sample[3:0] : perimeter_sample;
-    assign foreground = valid && transition_read && transition_sample[4] &&
-                        y >= 424 && y < 440 && x < 720;
-    assign replay = valid && y < 480 && x < 720 &&
-                    (y < 40 || y >= 440 || replay_x < 40 || replay_x >= 680 || foreground);
+    wire [4:0] pixel_state = due ? event_q[4:0] : state;
+    assign sample = pixel_state[3:0];
+    // GSplus distinguishes border from legacy display. Until physical
+    // mode decoding is calibrated, restrict forced border to the native
+    // 192..199 transition area; earlier SHR-off can be legacy graphics.
+    assign foreground = valid && active && y>=424 && y<440 && pixel_state[4];
+    assign replay = valid && active &&
+                    (y<40 || y>=440 || x<40 || x>=680 || foreground);
 endmodule
