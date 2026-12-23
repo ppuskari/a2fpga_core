@@ -69,7 +69,7 @@ def clear(q):
         try:q.get_nowait()
         except queue.Empty:return
 
-def input_loop(a,stop,q):
+def input_loop(a,stop,q,connected,stats):
     attempts=0
     while not stop.is_set():
         try:
@@ -77,16 +77,20 @@ def input_loop(a,stop,q):
                 first=True
                 for b in blocks:
                     if first:
-                        print(f'AudioFX input connected; reconnects={attempts}',flush=True)
+                        print(f'AudioFX input connected at {time.perf_counter()-a.started:.3f}s; reconnects={attempts}',flush=True)
                         first=False
+                        connected.set()
+                    if q.full():stats['input_drops']+=1
                     offer(q,b)
         except (OSError,EOFError,ValueError) as e:
             print(f'AudioFX input unavailable: {e}',flush=True)
+        connected.clear()
         clear(q)
         attempts+=1
+        stats['input_retries']=attempts
         stop.wait(1)
 
-def output_loop(a,stop,q):
+def output_loop(a,stop,q,stats):
     attempts=0
     while not stop.is_set():
         try:
@@ -95,7 +99,7 @@ def output_loop(a,stop,q):
                 out.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
                 if pub.request(out,pub.PUBLISH,FORMAT)!=FORMAT:raise ValueError('format mismatch')
                 clear(q)
-                print(f'AudioFX output connected; reconnects={attempts}',flush=True)
+                print(f'AudioFX output connected at {time.perf_counter()-a.started:.3f}s; reconnects={attempts}',flush=True)
                 seq=2
                 while not stop.is_set():
                     try:b=q.get(timeout=.25)
@@ -105,6 +109,7 @@ def output_loop(a,stop,q):
         except (OSError,EOFError,ValueError) as e:
             print(f'AudioFX output unavailable: {e}',flush=True)
         attempts+=1
+        stats['output_retries']=attempts
         stop.wait(1)
 
 def transition(block,last,fade_in):
@@ -144,51 +149,64 @@ def main():
     if a.bind==a.source:p.error('output bind must differ from source')
     stop=threading.Event()
     cmd=[a.engine,'process']+[v for pair in a.plugin for v in pair]
+    started=time.perf_counter()
+    a.started=started
+    print('AudioFX launching native worker',flush=True)
     worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0,env=env)
     if sys.platform=="win32" and a.max_threads:
         threading.Thread(target=watchdog,args=(worker,stop,a.max_threads),daemon=True).start()
-    iq=queue.Queue(maxsize=24)
+    print(f'AudioFX worker spawned after {time.perf_counter()-started:.3f}s',flush=True)
+    iq=queue.Queue(maxsize=48)
     oq=queue.Queue(maxsize=24)
-    for fn,q in ((input_loop,iq),(output_loop,oq)):
-        threading.Thread(target=fn,args=(a,stop,q),daemon=True).start()
+    connected=threading.Event()
+    stats=dict(input_drops=0,output_drops=0,input_retries=0,output_retries=0,underruns=0)
+    threading.Thread(target=input_loop,args=(a,stop,iq,connected,stats),daemon=True).start()
+    threading.Thread(target=output_loop,args=(a,stop,oq,stats),daemon=True).start()
     live=False
     last=(0,0)
     deadline=time.perf_counter()
     interrupted=deadline
+    last_pcm=deadline
+    report=deadline+5
     try:
         while not stop.is_set() and worker.poll() is None:
-            # Pace silence locally; follow source clock when live using bounded wait.
-            if live:
-                try:block=iq.get(timeout=PERIOD*2)
-                except queue.Empty:block=None
-            else:
-                block=None
-                if iq.qsize()>=6:
-                    try:block=iq.get_nowait()
-                    except queue.Empty:pass
             now=time.perf_counter()
-            if block is None:
-                if live:
-                    print('AudioFX source paused; rack remains active',flush=True)
-                    interrupted=now
-                    block=transition(SILENCE,last,False)
-                    deadline=now
-                else:block=SILENCE
-                live=False
-            else:
+            block=None
+            if live or (connected.is_set() and iq.qsize()>=12):
+                try:block=iq.get_nowait()
+                except queue.Empty:pass
+            if block is not None:
+                last_pcm=now
                 if not live:
-                    print(f'AudioFX source resumed after {now-interrupted:.2f}s',flush=True)
+                    print(f'AudioFX source resumed after {now-interrupted:.2f}s; startup elapsed={now-started:.2f}s',flush=True)
                     block=transition(block,last,True)
                 live=True
                 last=struct.unpack('<2h',block[-4:])
-            offer(oq,exchange(worker,block))
-            if live:
-                deadline=time.perf_counter()
-            else:
-                deadline+=PERIOD
-                now=time.perf_counter()
-                if deadline<now-PERIOD:deadline=now
-                stop.wait(max(0,deadline-now))
+            elif live and (not connected.is_set() or now-last_pcm>=.250):
+                print('AudioFX source paused; rack remains active',flush=True)
+                interrupted=now
+                live=False
+                block=transition(SILENCE,last,False)
+                last=(0,0)
+            elif live:
+                stats['underruns']+=1
+                # Conceal short starvation without declaring a source outage.
+                block=transition(SILENCE,last,False)
+                last=(0,0)
+            else:block=SILENCE
+            data=exchange(worker,block)
+            if oq.full():stats['output_drops']+=1
+            offer(oq,data)
+            now=time.perf_counter()
+            if now>=report:
+                print(f'AudioFX t={now-started:.1f}s live={live} input={iq.qsize()}/48 output={oq.qsize()}/24 {stats}',flush=True)
+                report=now+5
+            # Small occupancy correction compensates independent source/local clocks.
+            # Never run an unbounded catch-up burst after a scheduler stall.
+            correction=max(-.005,min(.005,(iq.qsize()-12)*.00025)) if live else 0
+            deadline+=PERIOD*(1-correction)
+            if deadline<now-PERIOD*2:deadline=now
+            stop.wait(max(0,deadline-now))
     except KeyboardInterrupt:pass
     except (EOFError,OSError) as e:print(str(e),file=sys.stderr)
     finally:
