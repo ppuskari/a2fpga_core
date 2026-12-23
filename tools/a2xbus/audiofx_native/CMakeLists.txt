@@ -6,6 +6,7 @@ FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.
 FetchContent_MakeAvailable(JUCE)
 set(JUCE_ROOT "${juce_SOURCE_DIR}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/patch_juce_vst3.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/trace_juce_vst3.cmake")
 set(VST2_SDK "" CACHE PATH "Optional licensed VST2 SDK")
 option(AUDIOFX_ENABLE_VST2 "Enable legacy VST2 hosting" OFF)
 if(VST2_SDK)

@@ -16,7 +16,8 @@ int main(int argc,char** argv) {
     juce::KnownPluginList known;
     bool scan=argc>=2 && std::string(argv[1])=="scan";
     bool run=argc>=2 && std::string(argv[1])=="process";
-    if (!scan && !run) {std::cerr<<"scan [path] | process [plugin path and UID pairs]\n";return 2;}
+    bool probe=argc==4 && std::string(argv[1])=="probe";
+    if (!scan && !run && !probe) {std::cerr<<"scan [path] | probe path UID | process [plugin path and UID pairs]\n";return 2;}
     auto inspect=[&](const juce::String& path){
         for(int i=0;i<formats.getNumFormats();++i){
             auto* f=formats.getFormat(i);
@@ -44,12 +45,24 @@ int main(int argc,char** argv) {
     std::vector<std::unique_ptr<juce::AudioPluginInstance>> plugins;
     for(int i=2;i<argc;i+=2){
         auto path=juce::String::fromUTF8(argv[i]);auto uid=juce::String(argv[i+1]).getIntValue();
+        std::cerr<<"[PROBE] inspect begin\n";
         inspect(path);bool found=false;
+        std::cerr<<"[PROBE] inspect complete\n";
         for(auto& d:known.getTypes()){
             if(d.fileOrIdentifier!=path || d.uniqueId!=uid)continue;
             juce::String error;
+            std::cerr<<"[PROBE] create begin "<<d.name<<" UID "<<d.uniqueId<<std::endl;
             auto p=formats.createPluginInstance(d,44100,256,error);
             if(!p){std::cerr<<error<<"\n";return 3;}
+            std::cerr<<"[PROBE] create complete "<<p->getName()<<std::endl;
+            if(probe){
+                auto actual=p->getPluginDescription();
+                if(actual.uniqueId!=d.uniqueId || actual.name!=d.name){std::cerr<<"[PROBE] identity mismatch\n";return 3;}
+                std::cerr<<"[PROBE] identity verified; destroying instance"<<std::endl;
+                p.reset();
+                std::cerr<<"[PROBE] destruction complete"<<std::endl;
+                return 0;
+            }
             auto layout=p->getBusesLayout();
             if(layout.inputBuses.isEmpty()||layout.outputBuses.isEmpty()){std::cerr<<"not an effect\n";return 3;}
             layout.inputBuses.set(0,juce::AudioChannelSet::stereo());
