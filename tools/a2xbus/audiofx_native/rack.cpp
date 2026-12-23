@@ -176,7 +176,7 @@ public:
     }
 };
 class App:public juce::JUCEApplication{
-    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P5 Waves R2",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
+    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P5 Waves R3",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
     std::unique_ptr<Window> window;
 public:
     const juce::String getApplicationName()override{return "AudioFX Rack";}

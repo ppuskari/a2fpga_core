@@ -253,3 +253,15 @@ class ReceiverPanel:
 
     def close(self):
         self.stop();self.stop_native();self.closed=True
+
+
+if __name__ == "__main__":
+    root=tk.Tk()
+    root.title("A2XBus Audio Receiver")
+    root.geometry("1000x650")
+    panel=ReceiverPanel(root,root,"192.168.7.74",lambda:True)
+    def close_window():
+        panel.close()
+        root.destroy()
+    root.protocol("WM_DELETE_WINDOW",close_window)
+    root.mainloop()
