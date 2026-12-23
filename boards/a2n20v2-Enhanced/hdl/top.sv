@@ -3567,19 +3567,25 @@ module a2_priority_read_mux(
     input wire [79:0] data,
     output wire [7:0] value
 );
-    wire [9:0] select;
-    assign select[0]=req[0];
-    genvar k;
-    generate for(k=1;k<9;k=k+1) begin: gen_priority
-        assign select[k]=req[k] && !(|req[k-1:0]);
+    // Three local priority groups; preserve the original global priority.
+    // No additional registers or Apple bus cycle latency.
+    wire [2:0] group_valid;
+    wire [7:0] group_data [0:2];
+    genvar g;
+    generate for(g=0;g<3;g=g+1) begin: gen_group
+        wire [2:0] r;
+        wire [2:0] sel;
+        assign r = req[g*3+:3];
+        assign group_valid[g] = |r;
+        assign sel = {r[2] & ~(|r[1:0]), r[1] & ~r[0], r[0]};
+        assign group_data[g] =
+            ({8{sel[0]}} & data[g*24+:8]) |
+            ({8{sel[1]}} & data[g*24+8+:8]) |
+            ({8{sel[2]}} & data[g*24+16+:8]);
     end endgenerate
-    assign select[9]=!(|req);
-    genvar b;
-    generate for(b=0;b<8;b=b+1) begin: gen_data
-        wire [9:0] terms;
-        for(genvar j=0;j<10;j=j+1) begin: gen_term
-            assign terms[j]=select[j] && data[j*8+b];
-        end
-        assign value[b]=|terms;
-    end endgenerate
+    assign value =
+        ({8{group_valid[0]}} & group_data[0]) |
+        ({8{!group_valid[0] && group_valid[1]}} & group_data[1]) |
+        ({8{!(|group_valid[1:0]) && group_valid[2]}} & group_data[2]) |
+        ({8{!(|group_valid)}} & data[79:72]);
 endmodule
