@@ -1,0 +1,4 @@
+# R6-R1 channel adaptation
+Based on validated R5-R2. Network PCM and relay unchanged.
+Auto preserves 2/2 stereo; 1/1 averages L/R and duplicates result; 1/2 averages L/R and preserves stereo output; 2/1 duplicates mono output. Left/right routes feed selected channel to plugin (duplicated for stereo input), copy corresponding output back, preserve other channel. Buffers allocated once. Routing saved per slot; older presets default Auto. Sidechains disabled. Dual mono, mid/side, latency alignment and click-free route changes deferred.
+Acceptance: build; stereo regression; RBass Mono; StudioVerse Mono/Stereo; left/right isolation with asymmetric test signal; bypass; preset roundtrip and legacy preset; source restart; graceful shutdown. No Windows build or audio validation performed at commit time.

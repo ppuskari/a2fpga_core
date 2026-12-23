@@ -12,7 +12,34 @@
 #include <io.h>
 #endif
 class Rack : public juce::Component, private juce::Timer {
-    struct Slot { std::unique_ptr<juce::AudioPluginInstance> plugin; bool bypass=false; };
+    struct Slot { std::unique_ptr<juce::AudioPluginInstance> plugin; bool bypass=false; int route=1; };
+    juce::AudioBuffer<float> mono(1,256), stereo(2,256);
+    juce::ComboBox routing;
+    void processSlot(Slot& s, juce::AudioBuffer<float>& a, juce::MidiBuffer& midi){
+        const int ni=s.plugin->getTotalNumInputChannels(), no=s.plugin->getTotalNumOutputChannels();
+        if(ni==2 && no==2 && s.route==1){s.plugin->processBlock(a,midi);return;}
+        auto& b=(ni==1 && no==1)?mono:stereo;
+        b.clear();
+        for(int i=0;i<256;++i){
+            const float l=a.getSample(0,i),r=a.getSample(1,i);
+            const float v=s.route==2?l:s.route==3?r:0.5f*(l+r);
+            b.setSample(0,i,ni==1||s.route!=1?v:l);
+            if(ni==2)b.setSample(1,i,s.route==1?r:v);
+        }
+        s.plugin->processBlock(b,midi);
+        if(s.route==2 || s.route==3){
+            const int c=s.route-2;
+            a.copyFrom(c,0,b,no==1?0:c,0,256);
+        }else{
+            a.copyFrom(0,0,b,0,0,256);
+            a.copyFrom(1,0,b,no==1?0:1,0,256);
+        }
+    }
+    void syncRoute(){
+        const int i=selected.getSelectedItemIndex();
+        routing.setEnabled(i>=0);
+        routing.setSelectedId(i>=0?slots[i].route:1,juce::dontSendNotification);
+    }
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList known;
     std::vector<Slot> slots;
@@ -31,7 +58,7 @@ class Rack : public juce::Component, private juce::Timer {
     void refresh(int index=-1){
         selected.clear(juce::dontSendNotification);
         for(size_t i=0;i<slots.size();++i)selected.addItem(juce::String(int(i+1))+" "+slots[i].plugin->getName()+(slots[i].bypass?" [bypass]":""),int(i+1));
-        if(!slots.empty())selected.setSelectedItemIndex(juce::jlimit(0,int(slots.size())-1,index),juce::dontSendNotification);
+        if(!slots.empty())selected.setSelectedItemIndex(juce::jlimit(0,int(slots.size())-1,index),juce::dontSendNotification);syncRoute();
     }
     std::unique_ptr<juce::AudioPluginInstance> make(const juce::PluginDescription& d){
         std::cerr<<"[ADD] requested "<<d.name<<" | "<<d.fileOrIdentifier<<" | UID "<<d.uniqueId<<" | version "<<d.version<<std::endl;
@@ -48,18 +75,22 @@ class Rack : public juce::Component, private juce::Timer {
         const auto original=l;
         std::cerr<<"[ADD] native channels "<<p->getTotalNumInputChannels()<<"/"<<p->getTotalNumOutputChannels()<<std::endl;
         if(l.inputBuses.isEmpty()||l.outputBuses.isEmpty()){info.setText("Select a stereo effect, not an instrument",juce::dontSendNotification);return {};}
-        l.inputBuses.set(0,juce::AudioChannelSet::stereo());l.outputBuses.set(0,juce::AudioChannelSet::stereo());
-        for(int i=1;i<l.inputBuses.size();++i)l.inputBuses.set(i,juce::AudioChannelSet::disabled());
-        for(int i=1;i<l.outputBuses.size();++i)l.outputBuses.set(i,juce::AudioChannelSet::disabled());
-        if(l!=original){
-            std::cerr<<"[ADD] layout negotiation begin"<<std::endl;
-            if(!p->checkBusesLayoutSupported(l)||!p->setBusesLayout(l)){
-                info.setText("Stereo layout rejected: "+d.name,juce::dontSendNotification);return {};
+        // Preserve the advertised main bus layout first, then try supported alternatives.
+        bool accepted=false;
+        const int candidates[][2]={{d.numInputChannels,d.numOutputChannels},{p->getTotalNumInputChannels(),p->getTotalNumOutputChannels()},{2,2},{1,2},{1,1},{2,1}};
+        for(auto& c:candidates){
+            if(c[0]<1||c[0]>2||c[1]<1||c[1]>2)continue;
+            l=original;
+            l.inputBuses.set(0,c[0]==1?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
+            l.outputBuses.set(0,c[1]==1?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
+            for(int k=1;k<l.inputBuses.size();++k)l.inputBuses.set(k,juce::AudioChannelSet::disabled());
+            for(int k=1;k<l.outputBuses.size();++k)l.outputBuses.set(k,juce::AudioChannelSet::disabled());
+            if(l==p->getBusesLayout()||(p->checkBusesLayoutSupported(l)&&p->setBusesLayout(l))){
+                if(p->getTotalNumInputChannels()==c[0]&&p->getTotalNumOutputChannels()==c[1]){accepted=true;break;}
             }
         }
-        if(p->getTotalNumInputChannels()!=2||p->getTotalNumOutputChannels()!=2){
-            info.setText("Only two input/output channels supported",juce::dontSendNotification);return {};
-        }
+        if(!accepted){info.setText("No supported mono/stereo layout: "+d.name,juce::dontSendNotification);return {};}
+        std::cerr<<"[ADD] negotiated "<<p->getTotalNumInputChannels()<<"/"<<p->getTotalNumOutputChannels()<<std::endl;
         std::cerr<<"[ADD] prepare begin"<<std::endl;
         p->setRateAndBufferSizeDetails(44100,256);p->prepareToPlay(44100,256);std::cerr<<"[ADD] prepare complete"<<std::endl;info.setText(p->getName()+" | latency "+juce::String(p->getLatencySamples())+" samples",juce::dontSendNotification);return p;
     }
@@ -112,7 +143,7 @@ class Rack : public juce::Component, private juce::Timer {
             auto f=fc.getResult();if(f==juce::File{})return;
             if(writing){
                 juce::XmlElement root("AudioFX");root.setAttribute("input",input.getValue());root.setAttribute("output",output.getValue());root.setAttribute("bypass",master.getToggleState());
-                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots){auto* n=root.createNewChildElement("Slot");n->setAttribute("bypass",s.bypass);n->addChildElement(s.plugin->getPluginDescription().createXml().release());juce::MemoryBlock b;s.plugin->getStateInformation(b);n->setAttribute("state",b.toBase64Encoding());}}
+                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots){auto* n=root.createNewChildElement("Slot");n->setAttribute("bypass",s.bypass);n->setAttribute("route",s.route);n->addChildElement(s.plugin->getPluginDescription().createXml().release());juce::MemoryBlock b;s.plugin->getStateInformation(b);n->setAttribute("state",b.toBase64Encoding());}}
                 info.setText(root.writeTo(f)?"Saved":"Save failed",juce::dontSendNotification);
             }else{
                 auto root=juce::XmlDocument::parse(f);if(!root||!root->hasTagName("AudioFX"))return;
@@ -122,7 +153,7 @@ class Rack : public juce::Component, private juce::Timer {
                     if(!x||!d.loadFromXml(*x))return;
                     auto p=make(d);if(!p)return;
                     juce::MemoryBlock b;if(!b.fromBase64Encoding(n->getStringAttribute("state")))return;
-                    p->setStateInformation(b.getData(),int(b.getSize()));next.push_back({std::move(p),n->getBoolAttribute("bypass")});
+                    p->setStateInformation(b.getData(),int(b.getSize()));next.push_back({std::move(p),n->getBoolAttribute("bypass"),juce::jlimit(1,3,n->getIntAttribute("route",1))});
                 }
                 editWindow.reset();{std::lock_guard<std::mutex> g(lock);slots.swap(next);}
                 for(auto& s:next)s.plugin->releaseResources();
@@ -133,7 +164,7 @@ class Rack : public juce::Component, private juce::Timer {
 public:
     Rack(){
         formats.addDefaultFormats();setSize(780,360);
-        for(auto* c:std::initializer_list<juce::Component*>{&available,&selected,&scan,&shell,&add,&remove,&up,&down,&editor,&bypass,&save,&load,&master,&input,&output,&stats,&info})addAndMakeVisible(c);
+        for(auto* c:std::initializer_list<juce::Component*>{&available,&selected,&routing,&scan,&shell,&add,&remove,&up,&down,&editor,&bypass,&save,&load,&master,&input,&output,&stats,&info})addAndMakeVisible(c);
         for(auto* s:{&input,&output}){s->setRange(-60,12,0.1);s->setValue(0);s->setTextValueSuffix(" dB");}
         input.onValueChange=[this]{inGain=juce::Decibels::decibelsToGain(float(input.getValue()));};
         output.onValueChange=[this]{outGain=juce::Decibels::decibelsToGain(float(output.getValue()));};
@@ -145,12 +176,16 @@ public:
         bypass.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;{std::lock_guard<std::mutex> g(lock);slots[i].bypass=!slots[i].bypass;}refresh(i);};
         editor.onClick=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;editWindow.reset();auto* e=slots[i].plugin->createEditorIfNeeded();if(e)editWindow=std::make_unique<EditorWindow>(e);};
         save.onClick=[this]{preset(true);};load.onClick=[this]{preset(false);};
+        routing.addItem("Auto / mono sum",1);routing.addItem("Left only",2);routing.addItem("Right only",3);
+        selected.onChange=[this]{syncRoute();};
+        routing.onChange=[this]{int i=selected.getSelectedItemIndex();if(i<0)return;std::lock_guard<std::mutex> g(lock);slots[i].route=juce::jlimit(1,3,routing.getSelectedId());};
+        syncRoute();
         startTimerHz(10);
     }
     void resized()override{
         auto r=getLocalBounds().reduced(12);auto a=r.removeFromTop(34);scan.setBounds(a.removeFromLeft(100));shell.setBounds(a.removeFromLeft(120));add.setBounds(a.removeFromRight(80));available.setBounds(a);
         a=r.removeFromTop(34);selected.setBounds(a.removeFromLeft(280));for(auto* b:{&up,&down,&remove,&editor,&bypass})b->setBounds(a.removeFromLeft(90));
-        a=r.removeFromTop(40);master.setBounds(a.removeFromLeft(150));save.setBounds(a.removeFromLeft(90));load.setBounds(a.removeFromLeft(90));
+        a=r.removeFromTop(40);master.setBounds(a.removeFromLeft(150));save.setBounds(a.removeFromLeft(90));load.setBounds(a.removeFromLeft(90));routing.setBounds(a.removeFromLeft(220));
         input.setBounds(r.removeFromTop(45));output.setBounds(r.removeFromTop(45));stats.setBounds(r.removeFromTop(50));info.setBounds(r.removeFromTop(30));
     }
     void timerCallback()override{
@@ -170,7 +205,7 @@ public:
             for(int c=0;c<2;++c){for(int i=0;i<256;++i)a.setSample(c,i,raw[2*i+c]/32768.f);peaks[c]=a.getMagnitude(c,0,256);}
             if(!dry.load()){
                 a.applyGain(inGain.load());
-                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots)if(!s.bypass){midi.clear();s.plugin->processBlock(a,midi);}}
+                {std::lock_guard<std::mutex> g(lock);for(auto& s:slots)if(!s.bypass){midi.clear();processSlot(s,a,midi);}}
                 a.applyGain(outGain.load());
             }
             for(int c=0;c<2;++c)peaks[c+2]=a.getMagnitude(c,0,256);
@@ -185,7 +220,7 @@ class App:public juce::JUCEApplication{
     class Window:public juce::DocumentWindow{
         bool closing=false;
     public:
-        Window():DocumentWindow("A2XBus AudioFX R5-R2",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}
+        Window():DocumentWindow("A2XBus AudioFX R6-R1",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}
         void closeButtonPressed()override{
             if(closing)return;
             closing=true;
