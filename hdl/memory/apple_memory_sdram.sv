@@ -375,7 +375,10 @@ module apple_memory_sdram #(
         assign video_data_o  = video_mem_if.q;
         assign video_ready_o = video_mem_if.ready && busy_r && !owner_vgc_r;
 
-        assign vgc_data_o  = vgc_active_i ? video_mem_if.q : 32'b0;
+        // The outstanding transaction owner, not live $C029, determines
+        // the response. The frame-latched generator may finish a fetch
+        // after SHRG_MODE changes during a raster effect.
+        assign vgc_data_o  = video_mem_if.q;
         assign vgc_ready_o = video_mem_if.ready && busy_r && owner_vgc_r;
     end else begin : vgc_bsram_read
         // vgc_data_o comes from BSRAM via interleave_mux (unchanged)
