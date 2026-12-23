@@ -156,6 +156,12 @@ public:
     void timerCallback()override{
         stats.setText("Input L/R "+juce::String(peaks[0].load(),3)+" / "+juce::String(peaks[1].load(),3)+"   Output L/R "+juce::String(peaks[2].load(),3)+" / "+juce::String(peaks[3].load(),3)+"\nBlocks "+juce::String((juce::int64)blocks.load())+"   DSP us/block "+juce::String((juce::int64)micros.load()),juce::dontSendNotification);
     }
+    void releaseForShutdown(){
+        stopTimer();
+        chooser.reset(); shellChooser.reset(); editWindow.reset();
+        for(auto& s:slots)s.plugin->releaseResources();
+        slots.clear();
+    }
     void process(){
         juce::ScopedNoDenormals noDenormals;
         std::array<int16_t,512> raw{};juce::AudioBuffer<float> a(2,256);juce::MidiBuffer midi;
@@ -176,18 +182,38 @@ public:
     }
 };
 class App:public juce::JUCEApplication{
-    class Window:public juce::DocumentWindow{public:Window():DocumentWindow("A2XBus AudioFX P5 Waves R3",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}void closeButtonPressed()override{std::exit(0);}};
+    class Window:public juce::DocumentWindow{
+        bool closing=false;
+    public:
+        Window():DocumentWindow("A2XBus AudioFX R5-R2",juce::Colours::darkgrey,allButtons){setUsingNativeTitleBar(true);setResizable(true,false);}
+        void closeButtonPressed()override{
+            if(closing)return;
+            closing=true;
+            setName("AudioFX closing...");
+            std::cerr<<"[LIFECYCLE] CLOSE_REQUEST"<<std::endl;
+        }
+    };
     std::unique_ptr<Window> window;
+    std::thread dsp;
+    Rack* rack=nullptr;
 public:
     const juce::String getApplicationName()override{return "AudioFX Rack";}
-    const juce::String getApplicationVersion()override{return "0.1";}
+    const juce::String getApplicationVersion()override{return "0.2";}
     void initialise(const juce::String&)override{
 #ifdef _WIN32
         _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
 #endif
-        window=std::make_unique<Window>();auto* rack=new Rack;window->setContentOwned(rack,true);window->centreWithSize(780,360);window->setVisible(true);
-        std::thread([rack]{rack->process();}).detach();
+        window=std::make_unique<Window>();rack=new Rack;window->setContentOwned(rack,true);window->centreWithSize(780,360);window->setVisible(true);
+        dsp=std::thread([this]{rack->process();});
+        std::cerr<<"[LIFECYCLE] READY"<<std::endl;
     }
-    void shutdown()override{std::exit(0);}
+    void systemRequestedQuit()override{if(window)window->closeButtonPressed();}
+    void shutdown()override{
+        std::cerr<<"[LIFECYCLE] joining DSP"<<std::endl;
+        if(dsp.joinable())dsp.join();
+        if(rack)rack->releaseForShutdown();
+        window.reset();rack=nullptr;
+        std::cerr<<"[LIFECYCLE] shutdown complete"<<std::endl;
+    }
 };
 START_JUCE_APPLICATION(App)

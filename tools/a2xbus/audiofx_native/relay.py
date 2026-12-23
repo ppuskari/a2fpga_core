@@ -12,6 +12,7 @@ from contextlib import closing
 import queue
 import time
 import struct
+import signal
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import a2xbus_publish as pub
 import a2xbus_radio as pcm
@@ -131,6 +132,21 @@ def exchange(worker,block):
         data.extend(part)
     return bytes(data)
 
+def monitor_worker(worker,stop):
+    # stderr is a separate control channel; stdout remains binary PCM.
+    for line in iter(worker.stderr.readline,b''):
+        msg=line.decode('utf-8',errors='replace').rstrip()
+        if msg=='[LIFECYCLE] CLOSE_REQUEST':
+            stop.set()
+        print(msg,file=sys.stderr,flush=True)
+
+def shutdown_guard(worker,stop):
+    stop.wait()
+    try:worker.wait(timeout=6)
+    except subprocess.TimeoutExpired:
+        print('AudioFX shutdown timeout; forcing worker exit',file=sys.stderr,flush=True)
+        worker.kill()
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',required=True)
@@ -152,7 +168,11 @@ def main():
     started=time.perf_counter()
     a.started=started
     print('AudioFX launching native worker',flush=True)
-    worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0,env=env)
+    worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0,env=env)
+    threading.Thread(target=monitor_worker,args=(worker,stop),daemon=True).start()
+    threading.Thread(target=shutdown_guard,args=(worker,stop),daemon=True).start()
+    signal.signal(signal.SIGINT,lambda *_:stop.set())
+    if hasattr(signal,'SIGBREAK'):signal.signal(signal.SIGBREAK,lambda *_:stop.set())
     if sys.platform=="win32" and a.max_threads:
         threading.Thread(target=watchdog,args=(worker,stop,a.max_threads),daemon=True).start()
     print(f'AudioFX worker spawned after {time.perf_counter()-started:.3f}s',flush=True)
@@ -211,7 +231,11 @@ def main():
     except (EOFError,OSError) as e:print(str(e),file=sys.stderr)
     finally:
         stop.set()
-        if worker.poll() is None:worker.terminate()
-        try:worker.wait(timeout=3)
+        print('AudioFX stopping; closing PCM input',flush=True)
+        try:worker.stdin.close()
+        except OSError:pass
+        try:worker.wait(timeout=6)
         except subprocess.TimeoutExpired:worker.kill();worker.wait()
+        worker.stdout.close()
+        print(f'AudioFX worker exited: {worker.returncode}',flush=True)
 if __name__=='__main__':main()
