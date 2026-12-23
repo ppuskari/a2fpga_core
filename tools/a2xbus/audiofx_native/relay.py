@@ -1,5 +1,6 @@
 """Native AudioFX worker transport adapter. No local audio device required."""
 import argparse
+import os
 import socket
 import subprocess
 import threading
@@ -59,11 +60,15 @@ def main():
     p.add_argument('--engine',required=True)
     p.add_argument('--plugin',nargs=2,action='append',default=[])
     p.add_argument('--max-threads',type=int,default=256,help='Windows worker thread limit; 0 disables')
+    p.add_argument('--skip-midi-mapping',action='store_true',help='Experimental VST3 MIDI mapping bypass for all hosted plugins')
     a=p.parse_args()
+    env=os.environ.copy()
+    if a.skip_midi_mapping:env['AUDIOFX_SKIP_MIDI_MAPPING']='1'
+    else:env.pop('AUDIOFX_SKIP_MIDI_MAPPING',None)
     if a.max_threads<0:p.error('max-threads must be nonnegative')
     stop=threading.Event()
     cmd=[a.engine,'process']+[v for pair in a.plugin for v in pair]
-    worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0)
+    worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0,env=env)
     if sys.platform=="win32" and a.max_threads:
         threading.Thread(target=watchdog,args=(worker,stop,a.max_threads),daemon=True).start()
     try:

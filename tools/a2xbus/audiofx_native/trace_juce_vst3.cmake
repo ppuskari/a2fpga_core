@@ -40,5 +40,27 @@ replace_checked([==[        parameterDispatcher.start (*editController);]==] [==
         parameterDispatcher.start (*editController);]==])
 replace_checked([==[        if (auto result = createVST3Instance (*this, description, file))]==] [==[        std::fputs ("[VST3] create VST3 instance begin\n", stderr); std::fflush (stderr);
         if (auto result = createVST3Instance (*this, description, file))]==])
+replace_checked([==[        if (midiMapping != nullptr)
+            storedMidiMapping.storeMappings (*midiMapping);]==] [==[        std::fputs ("[VST3] MIDI mapping lock acquired\n", stderr); std::fflush (stderr);
+        const auto* skipMapping = std::getenv ("AUDIOFX_SKIP_MIDI_MAPPING");
+        if (skipMapping != nullptr && std::strcmp (skipMapping, "1") == 0)
+        {
+            std::fputs ("[VST3] MIDI mapping skipped by AudioFX compatibility option\n", stderr); std::fflush (stderr);
+            return;
+        }
+        if (midiMapping != nullptr)
+        {
+            std::fputs ("[VST3] storeMappings begin\n", stderr); std::fflush (stderr);
+            storedMidiMapping.storeMappings (*midiMapping);
+            std::fputs ("[VST3] storeMappings complete\n", stderr); std::fflush (stderr);
+        }
+        else
+        {
+            std::fputs ("[VST3] no MIDI mapping interface\n", stderr); std::fflush (stderr);
+        }]==])
+string(FIND "${source}" "#include <cstdlib> // AudioFX R4 R2" r2_header)
+if(r2_header EQUAL -1)
+  set(source "#include <cstdlib> // AudioFX R4 R2\n#include <cstring>\n${source}")
+endif()
 file(WRITE "${path}" "${source}")
 message(STATUS "AudioFX R4 VST3 diagnostic trace applied")
