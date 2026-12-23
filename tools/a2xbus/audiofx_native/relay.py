@@ -9,7 +9,9 @@ import ctypes
 from ctypes import wintypes
 from pathlib import Path
 from contextlib import closing
-from itertools import chain
+import queue
+import time
+import struct
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import a2xbus_publish as pub
 import a2xbus_radio as pcm
@@ -51,6 +53,79 @@ def watchdog(worker,stop,limit):
             worker.kill()
             return
 
+BLOCK=1024
+PERIOD=256/44100
+SILENCE=bytes(BLOCK)
+
+def offer(q,b):
+    try:q.put_nowait(b)
+    except queue.Full:
+        try:q.get_nowait()
+        except queue.Empty:pass
+        q.put_nowait(b)
+
+def clear(q):
+    while True:
+        try:q.get_nowait()
+        except queue.Empty:return
+
+def input_loop(a,stop,q):
+    attempts=0
+    while not stop.is_set():
+        try:
+            with closing(pub.subscribe_blocks(a.host,a.source,stop,a.port)) as blocks:
+                first=True
+                for b in blocks:
+                    if first:
+                        print(f'AudioFX input connected; reconnects={attempts}',flush=True)
+                        first=False
+                    offer(q,b)
+        except (OSError,EOFError,ValueError) as e:
+            print(f'AudioFX input unavailable: {e}',flush=True)
+        clear(q)
+        attempts+=1
+        stop.wait(1)
+
+def output_loop(a,stop,q):
+    attempts=0
+    while not stop.is_set():
+        try:
+            with socket.create_connection((a.host,a.port),5,source_address=(a.bind,0)) as out:
+                if out.getsockname()[0]==a.source:raise ValueError('self route')
+                out.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+                if pub.request(out,pub.PUBLISH,FORMAT)!=FORMAT:raise ValueError('format mismatch')
+                clear(q)
+                print(f'AudioFX output connected; reconnects={attempts}',flush=True)
+                seq=2
+                while not stop.is_set():
+                    try:b=q.get(timeout=.25)
+                    except queue.Empty:continue
+                    out.sendall(pcm.packet(SOURCE_PCM,seq,b,flags=0))
+                    seq=(seq+1)&0xffffffff
+        except (OSError,EOFError,ValueError) as e:
+            print(f'AudioFX output unavailable: {e}',flush=True)
+        attempts+=1
+        stop.wait(1)
+
+def transition(block,last,fade_in):
+    samples=struct.unpack('<512h',block)
+    if fade_in:
+        return struct.pack('<512h',*(round(v*min(1,(i//2+1)/256)) for i,v in enumerate(samples)))
+    return struct.pack('<512h',*(round(last[i%2]*(1-(i//2+1)/256)) for i in range(512)))
+
+def exchange(worker,block):
+    view=memoryview(block)
+    while view:
+        n=worker.stdin.write(view)
+        if not n:raise EOFError('native worker input closed')
+        view=view[n:]
+    data=bytearray()
+    while len(data)<BLOCK:
+        part=worker.stdout.read(BLOCK-len(data))
+        if not part:raise EOFError('native worker stopped')
+        data.extend(part)
+    return bytes(data)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',required=True)
@@ -66,34 +141,59 @@ def main():
     if a.skip_midi_mapping:env['AUDIOFX_SKIP_MIDI_MAPPING']='1'
     else:env.pop('AUDIOFX_SKIP_MIDI_MAPPING',None)
     if a.max_threads<0:p.error('max-threads must be nonnegative')
+    if a.bind==a.source:p.error('output bind must differ from source')
     stop=threading.Event()
     cmd=[a.engine,'process']+[v for pair in a.plugin for v in pair]
     worker=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0,env=env)
     if sys.platform=="win32" and a.max_threads:
         threading.Thread(target=watchdog,args=(worker,stop,a.max_threads),daemon=True).start()
+    iq=queue.Queue(maxsize=24)
+    oq=queue.Queue(maxsize=24)
+    for fn,q in ((input_loop,iq),(output_loop,oq)):
+        threading.Thread(target=fn,args=(a,stop,q),daemon=True).start()
+    live=False
+    last=(0,0)
+    deadline=time.perf_counter()
+    interrupted=deadline
     try:
-        with closing(pub.subscribe_blocks(a.host,a.source,stop,a.port)) as blocks:
-            first=next(blocks,None)
-            if first is None:return
-            with socket.create_connection((a.host,a.port),5,source_address=(a.bind,0)) as out:
-                if out.getsockname()[0]==a.source:raise ValueError('self route')
-                if pub.request(out,pub.PUBLISH,FORMAT)!=FORMAT:raise ValueError('format mismatch')
-                seq=2
-                for block in chain((first,),blocks):
-                    if len(block)!=1024:raise ValueError('invalid PCM block')
-                    worker.stdin.write(block)
-                    data=bytearray()
-                    while len(data)<1024:
-                        part=worker.stdout.read(1024-len(data))
-                        if not part:raise EOFError('native worker stopped')
-                        data.extend(part)
-                    out.sendall(pcm.packet(SOURCE_PCM,seq,bytes(data),flags=0))
-                    seq=(seq+1)&0xffffffff
+        while not stop.is_set() and worker.poll() is None:
+            # Pace silence locally; follow source clock when live using bounded wait.
+            if live:
+                try:block=iq.get(timeout=PERIOD*2)
+                except queue.Empty:block=None
+            else:
+                block=None
+                if iq.qsize()>=6:
+                    try:block=iq.get_nowait()
+                    except queue.Empty:pass
+            now=time.perf_counter()
+            if block is None:
+                if live:
+                    print('AudioFX source paused; rack remains active',flush=True)
+                    interrupted=now
+                    block=transition(SILENCE,last,False)
+                    deadline=now
+                else:block=SILENCE
+                live=False
+            else:
+                if not live:
+                    print(f'AudioFX source resumed after {now-interrupted:.2f}s',flush=True)
+                    block=transition(block,last,True)
+                live=True
+                last=struct.unpack('<2h',block[-4:])
+            offer(oq,exchange(worker,block))
+            if live:
+                deadline=time.perf_counter()
+            else:
+                deadline+=PERIOD
+                now=time.perf_counter()
+                if deadline<now-PERIOD:deadline=now
+                stop.wait(max(0,deadline-now))
     except KeyboardInterrupt:pass
-    except EOFError as e:print(str(e),file=sys.stderr)
+    except (EOFError,OSError) as e:print(str(e),file=sys.stderr)
     finally:
         stop.set()
-        worker.terminate()
+        if worker.poll() is None:worker.terminate()
         try:worker.wait(timeout=3)
         except subprocess.TimeoutExpired:worker.kill();worker.wait()
 if __name__=='__main__':main()
