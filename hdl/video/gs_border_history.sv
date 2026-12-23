@@ -35,7 +35,7 @@ module gs_border_history #(
     wire [7:0] event_row = right ? viewport_row-8'd1 : viewport_row;
     wire [17:0] pos = {event_row,cap_x};
     wire [4:0] state_now = {!live_shr,color};
-    wire capture = started && !bad && !hsync &&
+    wire capture = shr && started && !bad && !hsync &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
     wire replace_last = count != 0 && pos == last_pos;
@@ -53,7 +53,10 @@ module gs_border_history #(
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
-            if (hsync) begin
+            if (!shr) begin
+                started<=0; bad<=0; count<=0; expected<=242;
+                tick<=0; cap_x<=680; phase<=0;
+            end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
                 if (line==242) begin
                     if (started && !bad && expected==242 && count!=0 &&
@@ -96,16 +99,21 @@ module gs_border_history #(
     reg [4:0] state, saved_state;
     reg [22:0] event_q;
     reg ready;
+    (* ASYNC_REG="TRUE" *) reg enable_p1, enable_p2;
+    always @(posedge pix or negedge rst_n) begin
+        if (!rst_n) begin enable_p1<=0; enable_p2<=0; end
+        else begin enable_p1<=shr; enable_p2<=enable_p1; end
+    end
     wire [9:0] next_y = y==524 ? 10'd0 : y+1'b1;
     wire preline = x>=850 && next_y<480;
     wire active = y<480 && x<720;
     wire [7:0] target_row = preline ? next_y[8:1] : y[8:1];
     wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
     wire [17:0] target = {target_row,target_x};
-    wire due = valid && ready && cursor<display_count &&
+    wire due = enable_p2 && valid && ready && cursor<display_count &&
                (active || preline) && event_q[22:5]<=target;
     always @(posedge pix)
-        event_q<=events[{display_bank,cursor[7:0]}];
+        if (enable_p2) event_q<=events[{display_bank,cursor[7:0]}];
 
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
@@ -115,7 +123,10 @@ module gs_border_history #(
         end else begin
             req1<=request; req2<=req1;
             ready<=1;
-            if (x==0 && y==480) begin
+            if (!enable_p2) begin
+                valid<=0; ack<=req2; cursor<=0; saved_cursor<=0;
+                state<=0; saved_state<=0; ready<=0;
+            end else if (x==0 && y==480) begin
                 if (req2!=ack) begin
                     display_bank<=pending; display_count<=pending_count;
                     ack<=req2; valid<=1;
@@ -137,7 +148,8 @@ module gs_border_history #(
     // GSplus distinguishes border from legacy display. Until physical
     // mode decoding is calibrated, restrict forced border to the native
     // 192..199 transition area; earlier SHR-off can be legacy graphics.
-    assign foreground = valid && active && y>=424 && y<440 && pixel_state[4];
-    assign replay = valid && active &&
-                    (y<40 || y>=440 || x<40 || x>=680 || foreground);
+    assign foreground = enable_p2 && valid && active && y>=424 && y<440 && pixel_state[4];
+    wire [9:0] replay_x = x + 10'd1;
+    assign replay = enable_p2 && valid && active &&
+                    (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground);
 endmodule
