@@ -2,6 +2,7 @@
 set(path "${JUCE_ROOT}/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp")
 file(READ "${path}" source)
 string(REPLACE "\r\n" "\n" source "${source}")
+string(REPLACE "const char* getSelectedCid() const { return selectedCid; }" "const Steinberg::TUID& getSelectedCid() const { return selectedCid; }" source "${source}")
 function(replace_checked old new)
   string(FIND "${source}" "${new}" already)
   if(NOT already EQUAL -1)
@@ -47,7 +48,7 @@ replace_checked([==[return isPositiveAndBelow (classIndex, factory->countClasses
 replace_checked([==[    Steinberg::int32 classIndex{};]==] [==[    Steinberg::int32 classIndex{};
     TUID selectedCid{};
 public:
-    const char* getSelectedCid() const { return selectedCid; }
+    const Steinberg::TUID& getSelectedCid() const { return selectedCid; }
 private:]==])
 replace_checked([==[        if (! component.loadFrom (factory.get(), info.cid) || component == nullptr)]==] [==[        if (std::memcmp (info.cid, module.getSelectedCid(), sizeof (info.cid)) != 0)
             return false;
