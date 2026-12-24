@@ -13,7 +13,8 @@
 #endif
 class Rack : public juce::Component, private juce::Timer {
     struct Slot { std::unique_ptr<juce::AudioPluginInstance> plugin; bool bypass=false; int route=1; };
-    juce::AudioBuffer<float> mono(1,256), stereo(2,256);
+    juce::AudioBuffer<float> mono{1, 256};
+    juce::AudioBuffer<float> stereo{2, 256};
     juce::ComboBox routing;
     void processSlot(Slot& s, juce::AudioBuffer<float>& a, juce::MidiBuffer& midi){
         const int ni=s.plugin->getTotalNumInputChannels(), no=s.plugin->getTotalNumOutputChannels();
