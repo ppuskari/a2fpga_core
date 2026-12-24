@@ -127,6 +127,7 @@ module scan_timer #(
     wire [8:0] vertcnt_expected_w;
     wire [7:0] vertcnt_raw_data_w;
     wire vbl_resync_w;
+    wire gs_vbl_entry_w;
     wire [8:0] vbl_expected_w;
     wire [7:0] vbl_raw_data_w;
 
@@ -241,6 +242,24 @@ module scan_timer #(
         // vbl_active_w is 1 when VBL is active regardless of convention
         wire vbl_active_w = a2bus_if.sw_gs ? a2bus_if.data[7] : ~a2bus_if.data[7];
 
+        reg crossed_line_r, gs_vbl_entry_r;
+        assign gs_vbl_entry_w = gs_vbl_entry_r;
+        // R9A7: qualify the extra one-line correction only when the
+        // tight GS poll pair brackets a native line boundary.
+        always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
+            if (!a2bus_if.system_reset_n) begin
+                crossed_line_r <= 1'b0;
+                gs_vbl_entry_r <= 1'b0;
+            end else begin
+                if (vbl_read_w)
+                    crossed_line_r <= 1'b0;
+                else if (a2bus_if.extended_cycle)
+                    crossed_line_r <= 1'b1;
+                gs_vbl_entry_r <= vbl_read_w && a2bus_if.sw_gs &&
+                                  (crossed_line_r || a2bus_if.extended_cycle);
+            end
+        end
+
         reg vbl_prev_r;             // previous VBL active state
         reg vbl_valid_r;            // have we seen at least one $C019 read?
         reg vbl_resync_r;
@@ -292,6 +311,7 @@ module scan_timer #(
         assign vbl_raw_data_w = vbl_raw_data_r;
 
     end else begin : gen_no_vbl_lock
+        assign gs_vbl_entry_w = 1'b0;
 
         assign vbl_resync_w = 1'b0;
         assign vbl_expected_w = 9'd0;
@@ -378,7 +398,10 @@ module scan_timer #(
                 dbg_last_expected_r <= vbl_expected_w;
                 dbg_last_actual_r <= scanline_counter_r;
                 dbg_last_raw_data_r <= vbl_raw_data_w;
-                if (abs_delta(scanline_counter_r, vbl_expected_w) > RESYNC_THRESHOLD) begin
+                if (abs_delta(scanline_counter_r, vbl_expected_w) > RESYNC_THRESHOLD ||
+                    (gs_vbl_entry_w && vbl_expected_w == VBL_START_LINE &&
+                     !a2bus_if.extended_cycle &&
+                     (scanline_counter_r == 9'd191 || scanline_counter_r == 9'd193))) begin
                     scanline_counter_r <= vbl_expected_w;
                     dbg_vbl_correct_r <= dbg_vbl_correct_r + 1'b1;
                 end

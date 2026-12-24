@@ -144,21 +144,7 @@ module gs_border_history #(
         end
     end
     wire [4:0] pixel_state = due ? event_q[4:0] : state;
-    // R9A6: delay only the visible side colors by one HDMI scanline.
-    // Keep event ordering, right-border wrap, foreground and central replay
-    // unchanged. Each HDMI row writes after its old color is sampled.
-    // Seed from the last top-border HDMI row.
-    wire [9:0] side_x = x + 10'd1;
-    wire side_right = side_x >= 680;
-    wire side_pixel = side_x < 40 || side_right;
-    wire [6:0] side_addr = {side_right,x[5:0]};
-    (* syn_ramstyle = "distributed_ram" *) reg [3:0] side_history [0:127];
-    always @(posedge pix)
-        if (enable_p2 && valid && active && side_pixel &&
-            y>=39 && y<439)
-            side_history[side_addr] <= pixel_state[3:0];
-    assign sample = (side_pixel && y>=40 && y<440)
-                  ? side_history[side_addr] : pixel_state[3:0];
+    assign sample = pixel_state[3:0];
     // GSplus distinguishes border from legacy display. Until physical
     // mode decoding is calibrated, restrict forced border to the native
     // 192..199 transition area; earlier SHR-off can be legacy graphics.
