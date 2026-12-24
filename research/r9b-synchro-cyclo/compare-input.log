@@ -1,0 +1,8 @@
+Border PCs: Counter({'000a1e': 45446}) paired palette latency: defaultdict(<class 'collections.Counter'>, {'e19e00': Counter({7.0: 45446}), 'e19e01': Counter({11.0: 45445})})
+Most common intervals: [(58.0, 44763), (9374.0, 194), (9373.0, 73), (9375.0, 73), (8395.0, 1)]
+frame 0 vbl_tick 209822679040 events 134
+frame 1 vbl_tick 232144240640 events 134
+frame 2 vbl_tick 254465802240 events 134
+frame 3 vbl_tick 276787363840 events 134
+frame 4 vbl_tick 299108925440 events 134
+frame 5 vbl_tick 321430487040 events 134
