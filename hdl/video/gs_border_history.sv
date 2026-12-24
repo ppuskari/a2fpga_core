@@ -2,7 +2,7 @@
 // starting at native line 242; right border belongs to preceding native line.
 // Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1200
+    parameter [11:0] FIRST_TICK = 12'd1125
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -26,8 +26,14 @@ module gs_border_history #(
     reg [5:0] phase;
     reg [4:0] last_state;
     reg [17:0] last_pos;
-    wire [6:0] phase_sum = {1'b0,phase} + 7'd16;
-    wire right = tick < 12'd132;
+    // R9B1: four native slow cycles per 40-pixel side border.
+    // FIRST_TICK=1125 is the replay-tested phase compromise (~21.3 cycles).
+    // At the nominal extended-cycle origin, 53 logic clocks ~= one
+    // IIgs slow bus cycle. Retain 16 pixels/cycle for the 640-pixel SHR area.
+    localparam [11:0] SIDE_TICKS = 12'd212;
+    wire right = tick < SIDE_TICKS;
+    wire side_rate = tick < (FIRST_TICK + SIDE_TICKS);
+    wire [6:0] phase_sum = {1'b0,phase} + (side_rate ? 7'd10 : 7'd16);
     wire left_active = tick >= FIRST_TICK;
     wire visible_row = row >= 242 || row < 220;
     wire visible_right = row != 242 && (row > 242 || row <= 220);
@@ -71,8 +77,9 @@ module gs_border_history #(
                 end
             end else begin
                 if (tick!=4095) tick<=tick+1'b1;
-                // 16 pixels per nominal 53 logic clocks (one slow cycle).
-                // Phase is a calibration parameter, not a measured VGC lock.
+                // Advance 10 pixels per nominal slow cycle on the sides,
+                // 16 in the SHR window. The right window still belongs to
+                // the preceding native line; the frame replay is unchanged.
                 if (tick==FIRST_TICK-1'b1) begin
                     cap_x<=0; phase<=0;
                 end else if (right || left_active) begin
