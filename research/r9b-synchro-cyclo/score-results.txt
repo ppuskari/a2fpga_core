@@ -1,0 +1,26 @@
+base
+nominal top L 68 6084 1.12
+nominal top R 61 6160 0.99
+nominal bottom L 5 3744 0.13
+nominal bottom R 0 4320 0.0
+nominal middle L 0 0 0
+nominal middle R 0 0 0
+effective top L 29 6084 0.48
+effective top R 201 6160 3.26
+effective bottom L 5 3744 0.13
+effective bottom R 0 4320 0.0
+effective middle L 0 0 0
+effective middle R 0 0 0
+trial
+nominal top L 8 6084 0.13
+nominal top R 9 6160 0.15
+nominal bottom L 1 3744 0.03
+nominal bottom R 0 4320 0.0
+nominal middle L 0 0 0
+nominal middle R 0 0 0
+effective top L 71 6084 1.17
+effective top R 131 6160 2.13
+effective bottom L 9 3744 0.24
+effective bottom R 0 4320 0.0
+effective middle L 0 0 0
+effective middle R 0 0 0
