@@ -1,0 +1,37 @@
+register accesses (count, op, register, PC, value):
+957 R c019 0009f4 00
+342 R c032 000a0e 00
+342 W c032 000a13 00
+335 R c023 ffbda0 a2
+7 R c023 ffbda0 e2
+1 R c02b 000971 08
+1 W c029 0009a1 41
+1 W c029 0009cd a1
+1 R c023 0009ec 40
+1 W c023 0009f1 42
+1 R c019 0009f4 80
+SCB177 writes [('0009b4', '0a', 11658.0), ('0009c3', '0a', 7391.0), ('0009d6', '4a', 8640.0)]
+C019 polls 958 frames 1
+border writes 45446 frames 342
+palette write delays defaultdict(<class 'collections.Counter'>, {'9e00': Counter({7.0: 45446}), '9e01': Counter({11.0: 45445})})
+IRQ count by line Counter({('irq', '00000100', 177): 341, ('irq', '00000100', 192): 1})
+IRQ to first C034 Counter({182.571: 188, 182.0: 154}) IRQ to C032 Counter({136.571: 188, 136.0: 154})
+Measured instruction loop (native bus cycle units; counts include the software delay loop):
+000a1e 8d 1 2.71564
+000a21 c8 1 0.71426
+000a22 be 1 1.42853
+000a25 88 1 0.71426
+000a26 bd 1 1.42853
+000a29 8f 1 2.71442
+000a2d bd 1 1.42853
+000a30 8f 1 2.57147
+000a34 20 1 2.14279
+000ce9 a2 1 0.71426
+000ceb ca 20 14.28528
+000cec d0 20 21.07079
+000cee 60 1 2.14279
+000a37 c8 1 0.71426
+000a38 c0 1 0.71426
+000a3a d0 1 1.0714
+000a1b b9 1 1.42853
+total 58.0
