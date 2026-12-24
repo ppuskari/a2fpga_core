@@ -1,0 +1,127 @@
+--- a/engine.h
++++ b/engine.h
+@@ -48,7 +48,10 @@
+ 
+ 	while(dfcyc <= g_dcycles_end) {
+ 
++		raster_pc = kpc; raster_start=dfcyc;
+ 		FETCH_OPCODE;
++        raster_opcode=opcode; raster_psr=(psr&~0x82)|(neg7&0x80)|((!zero)<<1); raster_acc=acc; raster_x=xreg; raster_y=yreg; raster_dp=direct; raster_db=dbank;
++        if(raster_ins_on && raster_ins && raster_pc>=0x800 && raster_pc<0x3800) fprintf(raster_ins,"%llu,%06x,%02x,%04x,%04x,%04x,%04x,%04x,%02x,%02x,%02x,%02x\n",(unsigned long long)raster_start,raster_pc,opcode,raster_psr,acc,xreg,yreg,direct,dbank,arg_ptr[1],arg_ptr[2],arg_ptr[3]);
+ 
+ 		LOG_PC_MACRO();
+ 
+--- a/engine_c.c
++++ b/engine_c.c
+@@ -275,6 +275,12 @@
+ 		stack = 0x100 | (stack & 0xff);			\
+ 	}
+ 
++FILE *raster_log;
++word32 raster_pc, raster_opcode, raster_psr, raster_acc, raster_x, raster_y, raster_dp, raster_db;
++dword64 raster_start;
++FILE *raster_ins, *raster_lines, *raster_irqs;
++int raster_ins_on;
++extern void raster_event(dword64 t, char op, word32 addr, word32 val);
+ #define SET_MEMORY8(addr, val)						\
+ 	stat = GET_PAGE_INFO_WR(((addr) >> 8) & 0xffff);		\
+ 	LOG_DATA_MACRO(addr, val, 8, stat);				\
+@@ -428,6 +434,7 @@
+ 		setmem_tmp1 = g_slow_memory_ptr[tmp1];
+ 		*ptr = val;
+ 		g_slow_memory_ptr[tmp1] = val;
++        if((tmp1 >= 0x19d00 && tmp1 < 0x1a000)) raster_event(dfcyc,'P',0xe00000+tmp1,val);
+ 		if(setmem_tmp1 != ((val) & 0xff)) {
+ 			g_slow_mem_changed[tmp1 >> CHANGE_SHIFT] |=
+ 				(1U << ((tmp1 >> SHIFT_PER_CHANGE) & 31));
+@@ -442,6 +449,7 @@
+ 		setmem_tmp1 = g_slow_memory_ptr[tmp1];
+ 		*ptr = val;
+ 		g_slow_memory_ptr[tmp1] = val;
++        if((tmp1 >= 0x19d00 && tmp1 < 0x1a000)) raster_event(dfcyc,'P',0xe00000+tmp1,val);
+ 		if(setmem_tmp1 != ((val) & 0xff)) {
+ 			g_slow_mem_changed[tmp1 >> CHANGE_SHIFT] |=
+ 				(1U << ((tmp1 >> SHIFT_PER_CHANGE) & 31));
+--- a/sim65816.c
++++ b/sim65816.c
+@@ -249,6 +249,18 @@
+ 	}
+ }
+ 
++extern FILE *raster_log,*raster_irqs;
++extern word32 raster_pc, raster_opcode, raster_psr, raster_acc, raster_x, raster_y, raster_dp, raster_db;
++extern dword64 raster_start;
++extern word32 g_c034_val,g_c036_val_speed,g_c029_val_some,g_c035_shadow_reg;
++static int raster_reg(word32 loc) {
++    if ((loc & 0xff00)!=0xc000) return 0;
++    switch(loc&255) {case 0x00: case 0x10: case 0x19: case 0x23: case 0x24: case 0x32: case 0x46: case 0x41: case 0x47: case 0x61: case 0x62: case 0x63: case 0x22: case 0x29: case 0x2b: case 0x2e: case 0x2f: case 0x34: case 0x35: case 0x36: return 1;}
++    return 0;
++}
++void raster_event(dword64 t, char op, word32 addr, word32 val) {
++    if(raster_log && ((addr&0xffff)!=0xc000 || raster_pc<0x3800) && ((addr&0xffff)!=0xc010 || raster_pc<0x3800)) fprintf(raster_log,"%llu,%llu,%c,%06x,%02x,%06x,%llu,%02x,%04x,%04x,%04x,%04x,%04x,%02x,%02x,%02x,%02x,%02x\n",(unsigned long long)t,(unsigned long long)g_last_vbl_dfcyc,op,addr,val&255,raster_pc,(unsigned long long)raster_start,raster_opcode,raster_psr,raster_acc,raster_x,raster_y,raster_dp,raster_db,g_c034_val,g_c036_val_speed,g_c029_val_some,g_c035_shadow_reg);
++}
+ word32
+ get_memory_io(word32 loc, dword64 *dcyc_ptr)
+ {
+@@ -261,7 +273,9 @@
+ 
+ 	tmp = loc & 0xfef000;
+ 	if(tmp == 0xc000 || tmp == 0xe0c000) {
+-		return(io_read(loc & 0xfff, dcyc_ptr));
++		word32 val = io_read(loc & 0xfff, dcyc_ptr);
++		if(raster_reg(loc)) raster_event(*dcyc_ptr,'R',loc,val);
++		return val;
+ 	}
+ 
+ 	/* Else it's an illegal addr...skip if memory sizing */
+@@ -310,6 +324,7 @@
+ 
+ 	tmp = loc & 0xfef000;
+ 	if(tmp == 0xc000 || tmp == 0xe0c000) {
++		if(raster_reg(loc)) raster_event(*dcyc_ptr,'W',loc,val);
+ 		io_write(loc, val, dcyc_ptr);
+ 		return;
+ 	}
+@@ -1119,7 +1134,7 @@
+ 	g_dtime_in_run_16ms += (dtime_end - dtime_start);
+ 
+ 	// If we are ahead, then do the sleep now
+-	micro_sleep(g_dtime_sleep);
++	if(!getenv("RASTER_FAST")) micro_sleep(g_dtime_sleep);
+ 	dtime_end2 = get_dtime();
+ 	//printf("Did sleep for %f, dtime passed:%f\n", g_dtime_sleep,
+ 	//					dtime_end2 - dtime_end);
+@@ -1292,6 +1307,7 @@
+ 				doc_handle_event(type >> 8, dfcyc);
+ 				break;
+ 			case EV_VBL_INT:
++                if(raster_irqs) fprintf(raster_irqs,"%llu,%llu,vbl,%06x,%08x\n",(unsigned long long)dfcyc,(unsigned long long)g_last_vbl_dfcyc,engine.kpc,g_irq_pending);
+ 				do_vbl_int();
+ 				break;
+ 			case EV_SCC:
+@@ -1349,6 +1365,7 @@
+ void
+ take_irq()
+ {
++    if(raster_irqs) fprintf(raster_irqs,"%llu,%llu,irq,%06x,%08x\n",(unsigned long long)g_cur_dfcyc,(unsigned long long)g_last_vbl_dfcyc,engine.kpc,g_irq_pending);
+ 	word32	new_kpc, va;
+ 
+ 	irq_printf("Taking irq, at: %02x/%04x, psw: %02x, dfcyc:%016llx\n",
+--- a/video.c
++++ b/video.c
+@@ -31,6 +31,7 @@
+ extern int g_fatal_log;
+ 
+ extern dword64 g_cur_dfcyc;
++extern FILE *raster_lines;
+ 
+ extern int g_line_ref_amt;
+ 
+@@ -1534,6 +1535,7 @@
+ 	int	j;
+ 
+ 	palette = scan_info & 0xf;
++    if(raster_lines) fprintf(raster_lines,"%llu,%llu,%d,%d,%02x,%02x,%02x\n",(unsigned long long)g_cur_dfcyc,(unsigned long long)g_last_vbl_dfcyc,line,bank,scan_info&255,g_slow_memory_ptr[(bank<<16)+0x9e00+palette*32],g_slow_memory_ptr[(bank<<16)+0x9e01+palette*32]);
+ 
+ 	mem_ptr = (bank << 16) + 0x9e00 + (palette * 0x20);
+ 	ch_mask = video_get_ch_mask(mem_ptr, 0, 0);
