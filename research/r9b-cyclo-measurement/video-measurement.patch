@@ -1,0 +1,65 @@
+--- a/video.c
++++ b/video.c
+@@ -32,6 +32,7 @@
+ 
+ extern dword64 g_cur_dfcyc;
+ extern FILE *raster_lines;
++FILE *raster_segments, *raster_palette;
+ 
+ extern int g_line_ref_amt;
+ 
+@@ -881,6 +882,10 @@
+ 		}
+ 		new_val = g_border_changes[i].val;
+ 		new_line_offset = (new_line << 8) + offset;
++        if(raster_segments) fprintf(raster_segments,"%llu,%d,%u,%d,%d,%d\n",
++            (unsigned long long)g_last_vbl_dfcyc,i,usec,new_line,offset,
++            g_border_changes[i].val & 15);
++
+ 
+ 		if((new_line_offset < -256) ||
+ 					(new_line_offset > (262*256 + 0x80))) {
+@@ -1535,6 +1540,15 @@
+ 	int	j;
+ 
+ 	palette = scan_info & 0xf;
++    if(raster_palette) {
++        fprintf(raster_palette,"%llu,%llu,%d,%d,%02x,",
++            (unsigned long long)g_cur_dfcyc,(unsigned long long)g_last_vbl_dfcyc,
++            line,bank,scan_info & 255);
++        for(int k=0;k<32;k++) fprintf(raster_palette,"%02x",
++            g_slow_memory_ptr[(bank<<16)+0x9e00+palette*32+k]);
++        fputc('\n',raster_palette);
++    }
++
+     if(raster_lines) fprintf(raster_lines,"%llu,%llu,%d,%d,%02x,%02x,%02x\n",(unsigned long long)g_cur_dfcyc,(unsigned long long)g_last_vbl_dfcyc,line,bank,scan_info&255,g_slow_memory_ptr[(bank<<16)+0x9e00+palette*32],g_slow_memory_ptr[(bank<<16)+0x9e01+palette*32]);
+ 
+ 	mem_ptr = (bank << 16) + 0x9e00 + (palette * 0x20);
+--- a/headless.c
++++ b/headless.c
+@@ -3,6 +3,7 @@
+ extern Engine_reg engine;
+ extern FILE *raster_log,*raster_ins,*raster_lines,*raster_irqs;
+ extern int raster_ins_on;
++extern FILE *raster_segments,*raster_palette;
+ extern int adb_update_mouse(Kimage*,int,int,int,int);
+ extern Kimage g_mainwin_kimage;
+ static void snap(const char *name) {
+@@ -30,11 +31,17 @@
+  // Reproduce ProDOS SYS entry bank, emulation mode, IRQ disabled.
+  engine.kpc=base;engine.psr=0x134;engine.acc=0;engine.xreg=0;engine.yreg=0;engine.stack=0x1ff;engine.direct=0;engine.dbank=0;
+  clear_halt();
++ raster_segments=fopen("border_segments.csv","w");
++ raster_palette=fopen("palette_snapshots.csv","w");
++ if(!raster_segments || !raster_palette) return 5;
++ fprintf(raster_segments,"render_vbl,index,integer_cycle,renderer_line,offset,next_color\n");
++ fprintf(raster_palette,"render_tick,render_vbl,line,bank,scb,palette_bytes\n");
+  raster_log=fopen("raster.csv","w"); if(!raster_log)return 4;
+  fprintf(raster_log,"tick,vbl_tick,op,address,value,pc,ins_tick,opcode,psr,acc,x,y,dp,db,border,speed,mode,shadow\n");
+  raster_ins=fopen("instructions.csv","w"); fprintf(raster_ins,"tick,pc,opcode,psr,acc,x,y,dp,db,b1,b2,b3\n");
+  raster_lines=fopen("palette_lines.csv","w"); fprintf(raster_lines,"tick,vbl_tick,line,bank,scb,lo,hi\n"); raster_irqs=fopen("irq.csv","w"); fprintf(raster_irqs,"tick,vbl_tick,event,pc,irq_pending\n");
+  for(int f=0;f<420;f++){if(f==120 || f==510 || f==810) adb_update_mouse(&g_mainwin_kimage,320,200,1,1); if(f==130 || f==520 || f==820) adb_update_mouse(&g_mainwin_kimage,320,200,0,1); if(f==180 || f==480 || f==960) adb_physical_key_update(&g_mainwin_kimage,0x31,32,0); if(f==185 || f==485 || f==965) adb_physical_key_update(&g_mainwin_kimage,0x31,32,1); raster_ins_on=(f%180==40);int ret=run_16ms();if(ret){fprintf(stderr,"stop %d frame %d PC %06x\n",ret,f,engine.kpc);break;} if(f%120==119){char out[32];snprintf(out,sizeof(out),"screen-%03d.ppm",f+1);snap(out);fprintf(stderr,"frame %d PC %06x\n",f+1,engine.kpc);}}
++ fclose(raster_segments);fclose(raster_palette);raster_segments=0;raster_palette=0;
+  fclose(raster_lines);fclose(raster_irqs);fclose(raster_ins);fclose(raster_log); raster_log=0;
+  return 0;
+ }
