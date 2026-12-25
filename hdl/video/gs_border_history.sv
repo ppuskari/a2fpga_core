@@ -2,7 +2,7 @@
 // starting at native line 242; right border belongs to preceding native line.
 // Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1200
+    parameter [11:0] FIRST_TICK = 12'd1194
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
