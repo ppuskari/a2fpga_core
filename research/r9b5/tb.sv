@@ -36,7 +36,8 @@ module tb;
     always @(posedge clk) begin
         ready<=vr;
         cyc<=cyc+1;
-        if(ready && (va==8064 || va==8128) && line<200) fetched[line]<=vd[11:0];
+        // Record entry zero for every selected bank, including interior artwork.
+        if(ready && va>=8064 && va[2:0]==0 && line<200) fetched[line]<=vd[11:0];
         if(active && enable) begin
             pixels<=pixels+1;
             if(scb[line]==8'h20) begin
