@@ -1538,7 +1538,7 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(1)
+        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(2)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),
