@@ -114,6 +114,8 @@ module tb;
         end
         n=$fscanf(fd,"%d%d%d",t,a,v);
         logic_edge;pixel;rst_n=1;
+        // Prime the VGC mode latch before row 0, without starting the writer.
+        play=1;vsync=1;logic_edge;vsync=0;play=0;
         for(i=-20;i<=242;i=i+1) begin
             line=(i+262)%262;
             for(j=0;j<3432;j=j+1) begin
