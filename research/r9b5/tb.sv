@@ -71,6 +71,8 @@ module tb;
     wire [31:0] wd;
     reg [31:0] q;
     bit valid,beat,play;
+    bit [4:0] response_delay;
+    wire [4:0] faults;
     reg [20:0] second;
     wire [23:0] out_rgb;
     wire fb_clk=clk;
@@ -81,9 +83,13 @@ module tb;
             mem[wa]<=wd;
             words<=words+1;
         end
-        valid<=rd||beat;
-        beat<=rd;
-        if(rd) begin q<=mem[ra]; second<=ra+1; end
+        // Allow CDC/service latency before two consecutive returns.
+        // A zero-wait mock can overrun the 3-tick/word unpacker.
+        response_delay<={response_delay[3:0],rd};
+        valid<=response_delay[4]||beat;
+        beat<=response_delay[4];
+        if(rst_n && (faults[1] || faults[0])) $fatal(1,"FIFO drop");
+        if(response_delay[4]) begin q<=mem[ra]; second<=ra+1; end
         else if(beat) q<=mem[second];
     end
     sdram_framebuffer #(.CYCLO_SIDES(1),.RASTER_FOREGROUND(1)) fb (
@@ -97,7 +103,7 @@ module tb;
         .hdmi_cx({1'b0,x}),.hdmi_cy(y),.r_o(out_rgb[23:16]),.g_o(out_rgb[15:8]),.b_o(out_rgb[7:0]),
         .border_color(expand(rgb(sample))),.cyclo_i(p2 && shr),
         .raster_foreground(foreground),.scanline_en(1'b0),.sleep_i(1'b0),
-        .dbg_line_not_ready_o(late));
+        .dbg_fault_event_o(faults),.dbg_line_not_ready_o(late));
     integer fd,t,a,v,n,i,j,h,r,mode,expect_lock,side=0,checked=0,untouched=0;
     task logic_edge; begin #1;clk=1;#1;clk=0;end endtask
     task pixel; begin
