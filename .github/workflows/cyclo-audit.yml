@@ -1,0 +1,22 @@
+name: Cyclo side timing audit
+on:
+  push:
+    branches: [petar/m10-raster-cyclo-audit]
+    paths: ['research/cyclo-audit/tb.sv', 'research/cyclo-audit/run.py', 'research/cyclo-audit/cyclo.json', '.github/workflows/cyclo-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: python3 research/cyclo-audit/run.py ${{ matrix.mode }}
