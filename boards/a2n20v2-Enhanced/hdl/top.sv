@@ -1451,6 +1451,21 @@ module top #(
         gs_shr_p2 <= gs_shr_p1;
     end
     assign gs_history_enable = gs_shr_p2;
+    wire cyclo_locked;
+    gs_cyclo_detect cyclo_detect (
+        .clk(clk_logic_w), .rst_n(device_reset_n_w),
+        .shr(gs_shr_capture && a2mem_if.SHRG_MODE), .vsync(vsync_w),
+        .phi_rise(a2bus_if.phi0_posedge),
+        .wr(a2bus_if.data_in_strobe && !a2bus_if.rw_n),
+        .aux(a2mem_if.aux_mem || a2bus_if.m2b0),
+        .addr(a2bus_if.addr), .data(a2bus_if.data), .locked(cyclo_locked)
+    );
+    (* ASYNC_REG="TRUE" *) reg cyclo_p1, cyclo_p2;
+    always @(posedge clk_pixel_w) begin
+        cyclo_p1 <= cyclo_locked;
+        cyclo_p2 <= cyclo_p1;
+    end
+
     gs_border_history history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
@@ -1526,7 +1541,7 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1)
+        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(1)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),
@@ -1549,6 +1564,7 @@ module top #(
         .b_o(fb_b_w),
 
         .border_color(border_rgb666_w),
+        .cyclo_i(cyclo_p2 && gs_history_enable && !console_border_p2 && !vdp_border_active_w),
         .raster_foreground(gs_history_enable && gs_history_foreground && !console_border_p2),
         .scanline_en(scanlines_w),
         .sleep_i(sleep_w),
