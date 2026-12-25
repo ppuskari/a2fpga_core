@@ -1,0 +1,18 @@
+name: Border schedule RTL research
+on:
+  push:
+    branches: [petar/m10-raster-border-schedule-research]
+    paths: ['research/border-schedule/**', '.github/workflows/border-schedule-research.yml']
+  workflow_dispatch:
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: Compare recorded Cyclo events
+        run: bash research/border-schedule/run.sh
