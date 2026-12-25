@@ -1,0 +1,22 @@
+name: R9B4 replay
+on:
+  push:
+    branches: [petar/m10-raster-r9b4]
+    paths: ['research/r9b4/**', 'hdl/video/**', '.github/workflows/r9b4.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: python3 research/r9b4/run.py ${{ matrix.mode }}
