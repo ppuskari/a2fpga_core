@@ -2,7 +2,8 @@
 // starting at native line 242; right border belongs to preceding native line.
 // Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1194
+    parameter [11:0] FIRST_TICK = 12'd1156,
+    parameter [11:0] RIGHT_TICK = 12'd100
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -26,8 +27,10 @@ module gs_border_history #(
     reg [5:0] phase;
     reg [4:0] last_state;
     reg [17:0] last_pos;
-    wire [6:0] phase_sum = {1'b0,phase} + 7'd16;
-    wire right = tick < 12'd132;
+    wire right = tick >= RIGHT_TICK && tick < RIGHT_TICK + 12'd212;
+    // Border spans 4 slow cycles per 40 pixels, SHR spans 40 per 640.
+    wire border_phase = right || cap_x < 10'd40;
+    wire [6:0] phase_sum = {1'b0,phase} + (border_phase ? 7'd10 : 7'd16);
     wire left_active = tick >= FIRST_TICK;
     wire visible_row = row >= 242 || row < 220;
     wire visible_right = row != 242 && (row > 242 || row <= 220);
@@ -71,13 +74,16 @@ module gs_border_history #(
                 end
             end else begin
                 if (tick!=4095) tick<=tick+1'b1;
-                // 16 pixels per nominal 53 logic clocks (one slow cycle).
+                // Piecewise rates use 53 nominal logic clocks per slow cycle.
                 // Phase is a calibration parameter, not a measured VGC lock.
-                if (tick==FIRST_TICK-1'b1) begin
+                if (tick==RIGHT_TICK-1'b1) begin
+                    cap_x<=10'd680; phase<=0;
+                end else if (tick==FIRST_TICK-1'b1) begin
                     cap_x<=0; phase<=0;
                 end else if (right || left_active) begin
                     if (phase_sum>=53) begin
-                        phase<=phase_sum-7'd53;
+                        if (left_active && cap_x==10'd39) phase<=0;
+                        else phase<=phase_sum-7'd53;
                         if ((right && cap_x<719) || (left_active && cap_x<679))
                             cap_x<=cap_x+1'b1;
                     end else phase<=phase_sum[5:0];
@@ -153,3 +159,4 @@ module gs_border_history #(
     assign replay = enable_p2 && valid && active &&
                     (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground);
 endmodule
+
