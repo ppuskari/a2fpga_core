@@ -1,0 +1,158 @@
+full / partial 1121 93
+lo 149186
+hi 149185
+all regenerated slots 19..132 mismatches Counter()
+verified outputs 127754
+first pass A62 699 A76 422 switches 25
+initial switches [ 29  58  87 116 145 174 203 232 583 612 641 670 699 728 757]
+top table 84..132 rows relative next VBL
+84 (-8, 51)
+93 (0, 53)
+94 (1, 46)
+131 (34, 47)
+132 (35, 40)
+ramp 0 offset range 0 29 first 32 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 28 27
+ramp 1 offset range 0 29 first 32 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0 1 2
+overlap IRQs 761
+first and last edge nonzero samples [0 0] [412 502]
+sampled edges, SCB8 background, first 56 SCBs verified
+upper burst indices 1 1119
+rows 0 55 observations 62664
+L B2 pixels 371615 / 2443896 rows with any error 10003
+L B4 pixels 52026 / 2443896 rows with any error 1334
+R B2 pixels 245633 / 2506560 rows with any error 6407
+R B4 pixels 53360 / 2506560 rows with any error 1334
+tick 6 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 1334 1334 0 16849 1334
+tick 20 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 1334 1334 0 16849 1334
+tick 40 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 1334 1334 0 16849 1334
+tick 60 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 1338 1338 0 16819 1338
+tick 100 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 1338 1338 0 16819 1338
+rows 179 183 observations 5595
+L B2 pixels 129534 / 218205 rows with any error 3357
+L B4 pixels 0 / 218205 rows with any error 0
+R B2 pixels 0 / 223800 rows with any error 0
+R B4 pixels 0 / 223800 rows with any error 0
+tick 6 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 20 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 40 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 60 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 100 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+rows 184 192 observations 10071
+L B2 pixels 43641 / 392769 rows with any error 1119
+L B4 pixels 87282 / 392769 rows with any error 2238
+R B2 pixels 89520 / 402840 rows with any error 2238
+R B4 pixels 89520 / 402840 rows with any error 2238
+tick 6 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 2238 2238 0 0 0
+tick 20 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 2238 2238 0 0 0
+tick 40 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 2238 2238 0 0 0
+tick 60 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 2238 2238 0 0 0
+tick 100 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 2238 2238 0 0 0
+rows 193 194 observations 2238
+L B2 pixels 0 / 87282 rows with any error 0
+L B4 pixels 0 / 87282 rows with any error 0
+R B2 pixels 0 / 89520 rows with any error 0
+R B4 pixels 0 / 89520 rows with any error 0
+tick 6 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 20 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 40 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 60 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+tick 100 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 0 0 0 0 0
+rows 195 199 observations 5595
+L B2 pixels 123942 / 218205 rows with any error 3178
+L B4 pixels 123942 / 218205 rows with any error 3178
+R B2 pixels 37400 / 223800 rows with any error 935
+R B4 pixels 37400 / 223800 rows with any error 935
+tick 6 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 935 935 0 2987 935
+tick 20 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 935 935 0 2987 935
+tick 40 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 935 935 0 2987 935
+tick 60 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 935 935 0 2987 935
+tick 100 mismatched rows middle, +47 only, split, split 1 frame stale, non-LUT colors 935 935 0 2987 935
+motion ramp 0 -1 frames 440 stale mismatches 7974
+motion ramp 0 0 frames 259 stale mismatches 1056
+motion ramp 0 1 frames 419 stale mismatches 7819
+motion ramp 1 -1 frames 454 stale mismatches 8496
+motion ramp 1 0 frames 260 stale mismatches 607
+motion ramp 1 1 frames 404 stale mismatches 7746
+row,scb,ref_tick6,L_h23,mid_h50.8,R_h66,split_adjusted
+179,0,000,000,000,000,000
+180,0,6AF,000,6AF,6AF,6AF
+181,0,22F,6AF,22F,22F,22F
+182,0,22F,22F,22F,22F,22F
+183,0,009,22F,009,009,009
+184,8,009,009,009,009,009
+185,8,009,009,009,009,009
+186,8,009,009,009,009,009
+187,8,009,009,009,009,009
+188,8,009,009,009,009,009
+189,8,009,009,009,009,009
+190,8,009,009,009,009,009
+191,8,009,009,22F,22F,009
+192,8,009,22F,22F,22F,009
+193,0,6AF,6AF,6AF,6AF,6AF
+194,0,000,000,000,000,000
+model only. first C034 at line 179 h54. left,right rows at slot 1,13,15,16
+57 (181, 180) (191, 191) (193, 192) (194, 193)
+58 (181, 180) (192, 191) (193, 193) (194, 194)
+59 (181, 180) (192, 191) (194, 193) (194, 194)
+60 (181, 180) (192, 191) (194, 193) (195, 194)
+61 (181, 180) (192, 192) (194, 193) (195, 194)
+62 (181, 180) (192, 192) (194, 194) (195, 195)
+63 (181, 180) (193, 192) (195, 194) (195, 195)
+64 (181, 180) (193, 192) (195, 194) (196, 195)
+65 (181, 180) (193, 192) (195, 194) (196, 195)
+trace signatures
+ack -> first C034 Counter({np.int64(46): 1122})
+slot 0 line/h [((179, 54), 657), ((179, 53), 462)]
+slot 1 line/h [((180, 47), 657), ((180, 46), 462)]
+slot 4 line/h [((183, 26), 657), ((183, 25), 462)]
+slot 13 line/h [((191, 28), 657), ((191, 27), 462)]
+slot 14 line/h [((192, 21), 657), ((192, 20), 462)]
+slot 15 line/h [((193, 14), 657), ((193, 13), 462)]
+slot 16 line/h [((194, 7), 657), ((194, 6), 462)]
+slot 19 line/h [((196, 51), 657), ((196, 50), 462)]
+slot 67 line/h [((239, 40), 657), ((239, 39), 462)]
+slot 84 line/h [((254, 51), 657), ((254, 50), 462)]
+slot 93 line/h [((0, 53), 657), ((0, 52), 462)]
+slot 132 line/h [((35, 40), 657), ((35, 39), 462)]
+C034 adjacent writes / changes 149185 57350
+FTA 0 adjacent 266 58 +/- 1 slow cycles 0
+FTA 1 adjacent 266 58 +/- 1 slow cycles 0
+FTA 2 adjacent 266 58 +/- 1 slow cycles 0
+FTA 3 adjacent 266 58 +/- 1 slow cycles 0
+FTA 4 adjacent 266 58 +/- 1 slow cycles 0
+FTA 5 adjacent 266 58 +/- 1 slow cycles 0
+FTA 6 adjacent 266 58 +/- 1 slow cycles 0
+FTA 7 adjacent 266 58 +/- 1 slow cycles 0
+first_h period row SHR left right
+53 58 180 6af 6af(39) 6af(40)
+53 58 181 22f 22f(39) 22f(40)
+53 58 182 22f 22f(39) 22f(40)
+53 58 183 009 009(39) 009(40)
+53 58 191 009 22f(39) 22f(40)
+53 58 192 009 22f(39) 22f(40)
+53 58 193 6af 6af(39) 6af(40)
+53 58 194 000 000(39) 000(40)
+53 60 180 6af 6af(39) 6af(40)
+53 60 181 22f 22f(39) 22f(40)
+53 60 182 22f 22f(39) 22f(40)
+53 60 183 009 009(39) 009(40)
+53 60 191 009 009(39) 009(40)
+53 60 192 009 22f(39) 22f(40)
+53 60 193 6af 22f(39) 6af(40)
+53 60 194 000 6af(39) 000(40)
+54 58 180 6af 6af(39) 6af(40)
+54 58 181 22f 22f(39) 22f(40)
+54 58 182 22f 22f(39) 22f(40)
+54 58 183 009 009(39) 009(40)
+54 58 191 009 22f(39) 22f(40)
+54 58 192 009 22f(39) 22f(40)
+54 58 193 6af 6af(39) 6af(40)
+54 58 194 000 000(39) 000(40)
+54 60 180 6af 6af(39) 6af(40)
+54 60 181 22f 22f(39) 22f(40)
+54 60 182 22f 22f(39) 22f(40)
+54 60 183 009 009(39) 009(40)
+54 60 191 009 009(39) 009(40)
+54 60 192 009 22f(39) 22f(40)
+54 60 193 6af 22f(39) 6af(40)
+54 60 194 000 6af(39) 000(40)
