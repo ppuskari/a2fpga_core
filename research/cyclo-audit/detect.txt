@@ -1,0 +1,11 @@
+counts at first write, third verified pair and slot 132
+Cyclo [1122, 1122, 1121]
+missing high byte or ACK rejected
+FTA 0 rejected 267 border writes
+FTA 1 rejected 267 border writes
+FTA 2 rejected 267 border writes
+FTA 3 rejected 267 border writes
+FTA 4 rejected 267 border writes
+FTA 5 rejected 267 border writes
+FTA 6 rejected 267 border writes
+FTA 7 rejected 267 border writes
