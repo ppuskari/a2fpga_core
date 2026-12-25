@@ -8,17 +8,22 @@ module tb;
     wire [3:0] sample,sb;
     gs_border_history d(.*);
     baseline b(.sample(sb),.replay(rb),.foreground(fb),.*);
-    bit [7:0] scb[0:199];
-    bit [11:0] pal;
-    bit [11:0] fetched[0:199];
+    reg [7:0] scb[0:199];
+    reg [11:0] pal=0;
+    reg [11:0] fetched[0:199];
     wire [12:0] va;
     wire vr,active;
     wire [7:0] missed,starved,red,green,blue;
     bit ready;
     integer cyc=0, pixels=0, fill_pixels=0;
     wire enable=cyc%4==0;
+    reg [31:0] scb_word;
+    always @* begin
+        scb_word=0;
+        if(line<200) scb_word=scb[line]*32'h01010101;
+    end
     wire [31:0] vd=va>=8064 ? {16'h0abc,4'b0,pal} :
-                     va>=8000 ? {4{scb[line]}} : va%40==0 ? 32'h10 : 0;
+                     va>=8000 ? scb_word : va%40==0 ? 32'h10 : 0;
     vgc_gen g(.clk_i(clk),.reset_n_i(rst_n),.live_shr(live_shr),
         .ps_pixel_clk_en(enable),.ps_hsync(hsync),.ps_vsync(vsync),.ps_scanline(line),
         .ps_active(active),.ps_r(red),.ps_g(green),.ps_b(blue),
