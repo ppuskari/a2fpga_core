@@ -54,7 +54,7 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
-    parameter CYCLO_SIDES = 0
+    parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -84,7 +84,8 @@ module sdram_framebuffer #(
     // Configuration
     input  logic [COLOR_BITS-1:0] border_color,
     input  logic        raster_foreground,
-    input  logic        cyclo_i,          // qualified in pixel domain
+    input  logic        cyclo_i,          // synchronized detector result
+    input  logic        cyclo_live_i,     // IIgs SHR with no console or VDP override
     input  logic        scanline_en,     // Enable CRT scanline dimming
     input  logic        sleep_i,         // Output black when high
 
@@ -910,9 +911,25 @@ module sdram_framebuffer #(
                 side_color <= lb_rd_data_r;
         end
     end
-    wire use_side = CYCLO_SIDES && cyclo_i && side_row && !raster_foreground;
-    wire [23:0] border_rgb_w = torgb(use_side ? side_color :
-                                      rgb565_to_666(rgb666_to_565(border_color)));
+    // Change the selection only during HDMI blanking. Losing live SHR
+    // cancels it immediately. No changes to line prefetch or history RAM.
+    reg cyclo_frame, marker;
+    always @(posedge clk_pixel) begin
+        if (!rst_n || !cyclo_live_i)
+            cyclo_frame <= 1'b0;
+        else if (hdmi_cx == 0 && hdmi_cy == 480)
+            cyclo_frame <= (CYCLO_SIDES == 2) || cyclo_i;
+        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == 7'd12;
+    end
+    wire diagnostic = (CYCLO_SIDES != 0) && cyclo_live_i;
+    wire use_side = diagnostic && cyclo_frame && side_row && !raster_foreground;
+    // One 8x8 patch inside the left border on a corrected row. It reports
+    // the actual mux select. Magenta = history, green = auto, cyan = force.
+    wire [17:0] marker_color = use_side ?
+        ((CYCLO_SIDES == 2) ? 18'h00fff : 18'h00fc0) : 18'h3f03f;
+    wire [23:0] border_rgb_w = torgb(diagnostic && marker ? marker_color :
+                                    use_side ? side_color :
+                                    rgb565_to_666(rgb666_to_565(border_color)));
 
     wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground)) ? active_rgb_w : border_rgb_w;
 

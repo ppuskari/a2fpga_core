@@ -1455,10 +1455,7 @@ module top #(
     gs_cyclo_detect cyclo_detect (
         .clk(clk_logic_w), .rst_n(device_reset_n_w),
         .shr(gs_shr_capture && a2mem_if.SHRG_MODE), .vsync(vsync_w),
-        .phi_rise(a2bus_if.phi0_posedge),
-        .wr(a2bus_if.data_in_strobe && !a2bus_if.rw_n),
-        .aux(a2mem_if.aux_mem || a2bus_if.m2b0),
-        .addr(a2bus_if.addr), .data(a2bus_if.data), .locked(cyclo_locked)
+        .line(scanline_w), .color(a2mem_if.BORDER_COLOR), .locked(cyclo_locked)
     );
     (* ASYNC_REG="TRUE" *) reg cyclo_p1, cyclo_p2;
     always @(posedge clk_pixel_w) begin
@@ -1564,7 +1561,8 @@ module top #(
         .b_o(fb_b_w),
 
         .border_color(border_rgb666_w),
-        .cyclo_i(cyclo_p2 && gs_history_enable && !console_border_p2 && !vdp_border_active_w),
+        .cyclo_i(cyclo_p2),
+        .cyclo_live_i(gs_history_enable && !console_border_p2 && !vdp_border_active_w),
         .raster_foreground(gs_history_enable && gs_history_foreground && !console_border_p2),
         .scanline_en(scanlines_w),
         .sleep_i(sleep_w),

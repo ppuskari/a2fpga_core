@@ -154,64 +154,49 @@ module gs_border_history #(
                     (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground);
 endmodule
 
-// R9B5. Observe the timed IRQ prologue before history coalesces repeated
-// colors. This monitor never drives a bus strobe, scan counter or RAM port.
+// R9B6. Observe the same registered color used by history. The two
+// scroller rails bracket a dark blue plateau. Repeated writes vanish
+// here, so qualify by native row and transitions, independent of IRQ
+// acknowledgement visibility, aux write strobes or CPU cycle counts.
 module gs_cyclo_detect (
-    input wire clk, rst_n, shr, vsync, phi_rise, wr, aux,
-    input wire [15:0] addr,
-    input wire [7:0] data,
+    input wire clk, rst_n, shr, vsync,
+    input wire [8:0] line,
+    input wire [3:0] color,
     output reg locked
 );
-    reg [5:0] age;
+    reg [3:0] prev_color;
     reg [2:0] step;
-    reg low_seen, pair_seen, found;
-    wire ack_write = wr && addr == 16'hc032 && !data[5];
-    wire border_write = wr && addr == 16'hc034;
-    wire palette_write = wr && aux && addr[15:1] == 15'h4f00;
-    // The first four palette updates predict the next four C034 writes.
-    // AF/6, 2F/2, 2F/2, 09/0. Allow bus phase and speed variation.
-    wire [7:0] low_byte = step == 2 ? 8'haf : step == 5 ? 8'h09 : 8'h2f;
-    wire [3:0] high_byte = step == 2 ? 4'h6 : step == 5 ? 4'h0 : 4'h2;
-    wire [3:0] next_color = step == 2 ? 4'h7 : step == 5 ? 4'h2 : 4'h6;
+    reg found;
+    wire start_window = line[8:3] == 6'd22; // 176..183
+    wire end_window = line[8:3] == 6'd24;   // 192..199
+    wire window = start_window || line[8:3] == 6'd23 || end_window;
     always @(posedge clk) begin
+        prev_color <= color;
         if (!rst_n || !shr) begin
             step <= 0;
-            age <= 0;
-            low_seen <= 0;
-            pair_seen <= 0;
             found <= 0;
             locked <= 0;
-        end else begin
-            if (vsync) begin
-                locked <= found;
-                found <= 0;
-            end
-            if (ack_write || border_write) begin
-                age <= 0;
-                low_seen <= 0;
-                pair_seen <= 0;
-                if (ack_write)
-                    step <= 1;
-                else if (step == 1 && age >= 40 && age < 52 && data[3:0] == 0)
-                    step <= 2;
-                else if (step >= 2 && pair_seen && age >= 55 && age < 63 &&
-                         data[3:0] == next_color) begin
-                    if (step == 5) begin
+        end else if (vsync) begin
+            locked <= found;
+            found <= 0;
+            step <= 0;
+        end else if (!window) begin
+            step <= 0;
+        end else if (color != prev_color) begin
+            if (start_window && prev_color == 0 && color == 7)
+                step <= 1;
+            else case (step)
+                1: step <= color == 6 ? 3'd2 : 3'd0;
+                2: step <= color == 2 ? 3'd3 : 3'd0;
+                3: step <= color == 6 ? 3'd4 : 3'd0;
+                4: step <= color == 7 ? 3'd5 : 3'd0;
+                5: begin
+                    if (end_window && color == 0)
                         found <= 1;
-                        step <= 0;
-                    end else
-                        step <= step + 1'b1;
-                end else
                     step <= 0;
-            end else begin
-                if (phi_rise && age != 63)
-                    age <= age + 1'b1;
-                if (palette_write) begin
-                    low_seen <= !addr[0] && age >= 5 && age <= 9 && data == low_byte;
-                    pair_seen <= addr[0] && low_seen && age >= 10 && age <= 14 &&
-                                 data[3:0] == high_byte;
                 end
-            end
+                default: step <= 0;
+            endcase
         end
     end
 endmodule
