@@ -109,7 +109,12 @@ module gs_border_history #(
     wire active = y<480 && x<720;
     wire [7:0] target_row = preline ? next_y[8:1] : y[8:1];
     wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
-    wire [17:0] target = {target_row,target_x};
+    // R9B4: consume the active row's events during horizontal blanking.
+    // x=448 in the unchanged capture grid is about slow cycle 51.
+    // Hold this color on both sides. Keep the original timeline for
+    // top, bottom and the SHR-to-legacy transition on native rows 192..199.
+    wire side_row = target_row >= 8'd20 && target_row < 8'd212;
+    wire [17:0] target = {target_row,side_row ? 10'd448 : target_x};
     wire due = enable_p2 && valid && ready && cursor<display_count &&
                (active || preline) && event_q[22:5]<=target;
     always @(posedge pix)
