@@ -1,0 +1,23 @@
+name: R9B5 HDMI side replay
+on:
+  push:
+    branches: [petar/m10-raster-r9b5]
+    paths: ['hdl/video/**','research/r9b5/*.sv','research/r9b5/*.py','.github/workflows/r9b5.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [0, 1]
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: python3 research/r9b5/run.py ${{ matrix.mode }} ${{ matrix.shard }}
