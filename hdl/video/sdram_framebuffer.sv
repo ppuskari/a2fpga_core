@@ -53,7 +53,8 @@ module sdram_framebuffer #(
     // EXP 22: Binary threshold diagnostic — all non-zero pixels become white,
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
-    parameter RASTER_FOREGROUND = 0
+    parameter RASTER_FOREGROUND = 0,
+    parameter CYCLO_SIDES = 0
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -83,6 +84,7 @@ module sdram_framebuffer #(
     // Configuration
     input  logic [COLOR_BITS-1:0] border_color,
     input  logic        raster_foreground,
+    input  logic        cyclo_i,          // qualified in pixel domain
     input  logic        scanline_en,     // Enable CRT scanline dimming
     input  logic        sleep_i,         // Output black when high
 
@@ -864,7 +866,10 @@ module sdram_framebuffer #(
         if (next_in_h_active_w && in_v_active_px_w)
             lb_rd_addr <= {rd_bank_w, next_fb_x_w[9:0]};
         else
-            lb_rd_addr <= 11'd0;
+            // During blanking use the existing synchronous read port to
+            // preview pixel zero of the next SHR row. Both copies use one
+            // bank. At odd y, the upcoming bank is the opposite parity.
+            lb_rd_addr <= CYCLO_SIDES ? {~hdmi_cy[1], 10'd0} : 11'd0;
         in_active_s1_r <= next_in_h_active_w && in_v_active_px_w;
         scanline_dim_s1_r <= scanline_en && hdmi_cy[0];
     end
@@ -888,7 +893,26 @@ module sdram_framebuffer #(
     wire [23:0] active_rgb_w = (THRESHOLD_DIAG != 0) ?
         (lb_rd_data_r != {COLOR_BITS{1'b0}} ? 24'hFFFFFF : 24'h000000) :
         torgb(lb_rd_data_r);
-    wire [23:0] border_rgb_w = torgb(rgb565_to_666(rgb666_to_565(border_color)));
+    // The measured Cyclo edge nibbles select entry zero, except on
+    // glyph rows 185..191. Hold row 184's palette-8 background there.
+    // Read the displayed bank after SDRAM prefetch, so even a mixed
+    // palette word follows the same generation as the visible SHR row.
+    reg [COLOR_BITS-1:0] side_color;
+    reg side_row;
+    always @(posedge clk_pixel) begin
+        if (!rst_n)
+            side_row <= 1'b0;
+        else if (hdmi_cx == 11'd840 && hdmi_cy[0]) begin
+            // Previous odd HDMI y = 39 + 2 * native row.
+            side_row <= (hdmi_cy >= 39 && hdmi_cy <= 149) ||
+                        (hdmi_cy >= 397 && hdmi_cy <= 437);
+            if (hdmi_cy < 409 || hdmi_cy > 421)
+                side_color <= lb_rd_data_r;
+        end
+    end
+    wire use_side = CYCLO_SIDES && cyclo_i && side_row && !raster_foreground;
+    wire [23:0] border_rgb_w = torgb(use_side ? side_color :
+                                      rgb565_to_666(rgb666_to_565(border_color)));
 
     wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground)) ? active_rgb_w : border_rgb_w;
 
