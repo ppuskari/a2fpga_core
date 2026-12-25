@@ -11,6 +11,8 @@ module tb;
     reg [7:0] scb[0:199];
     reg [11:0] pal=0;
     reg [11:0] fetched[0:199], reconstructed[0:199];
+    bit synthetic;
+    integer probe_count=0;
     integer hi_at=-1, lo_at=-1, tap_row=-1, taps=0, compared=0;
     wire [11:0] stream_color = rgb(color);
     wire [12:0] va;
@@ -41,8 +43,8 @@ module tb;
             if(va==8128) reconstructed[line]<=12'h009;
             else begin
                 tap_row<=line;
-                hi_at<=cyc+2482; // 47 * 52.8 clocks
-                lo_at<=cyc+2693; // 51 * 52.8 clocks
+                hi_at<=cyc+2482+((synthetic && line>=179) ? 105 : 0); // 47 * 52.8 clocks
+                lo_at<=cyc+2693+((synthetic && line>=179) ? 105 : 0); // 51 * 52.8 clocks
             end
         end
         if(cyc==hi_at) reconstructed[tap_row][11:8]<=stream_color[11:8];
@@ -73,6 +75,7 @@ module tb;
     initial begin
         if(!$value$plusargs("mode=%d",mode)) $fatal;
         if(!$value$plusargs("phase=%d",phase)) phase=0;
+        synthetic=$test$plusargs("stretch");
         fd=$fopen("stim","r");
         if(!fd) $fatal;
         for(i=0;i<200;i=i+1) begin
@@ -121,6 +124,14 @@ module tb;
                     if(mode==1 || r<0 || r>=200) begin
                         if(sample!==sb) $fatal(1,"changed protected pixel row=%d x=%d",r,h);
                     end else if((r<56 || r>=179) && (h<40 || h>=680)) begin
+                        if(synthetic && (r==180 || r==193 || r==194)) begin
+                            // Both copies. Pale blue at 180 remains aligned.
+                            // At 193 only the left side still shows medium blue.
+                            if(r==180 && (sample!==7 || fetched[r]!==12'h6af)) $fatal(1,"top");
+                            if(r==193 && (sample!==(h<40 ? 6 : 7) || fetched[r]!==12'h6af)) $fatal(1,"bottom");
+                            if(r==194 && (sample!==(h<40 ? 7 : 0) || fetched[r]!==0)) $fatal(1,"late");
+                            probe_count=probe_count+1;
+                        end
                         if(^fetched[r]===1'bx || reconstructed[r]!==fetched[r])
                             $fatal(1,"row %d ref=%h got=%h",r,fetched[r],reconstructed[r]);
                         compared=compared+1;
@@ -136,6 +147,10 @@ module tb;
                 end
                 pixel;
             end
+        end
+        if(synthetic) begin
+            if(probe_count!=474) $fatal(1,"probe coverage");
+            $display("SYNTHETIC ONLY: 60-cycle loop reproduced left-only lag across %0d samples",probe_count);
         end
         if(!mode && compared!=77*79*2) $fatal(1,"coverage %d",compared);
         $display("matched=%0d taps=%0d",compared,taps);
