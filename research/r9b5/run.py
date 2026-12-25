@@ -1,0 +1,47 @@
+"""Replay measured Cyclo and FTA events through the board's actual RTL."""
+import json, subprocess, tempfile, sys
+from pathlib import Path
+root = Path.cwd()
+here = Path(__file__).resolve().parent
+video = root/'hdl/video'
+mode = int(sys.argv[1])
+def fixture(rev, path):
+    return json.loads(subprocess.check_output(['git','show',rev+':'+path]))
+if mode:
+    frames = fixture('f9398c010e31b332026d96fe62d13e692f39ed9c','research/r9b4/fta.json')
+else:
+    frames = fixture('ae311f93d36595b31c80d225772b3c02d344fdb1','research/cyclo-audit/cyclo.json')
+vgc = (video/'vgc_gen.sv').read_text().replace('a2mem_if.slave a2mem_if,','input live_shr,').replace('video_control_if.display video_control_if,','').replace('video_control_if.shrg_mode(a2mem_if.SHRG_MODE)','live_shr').replace('a2mem_if.SHRG_MODE','live_shr')
+vgc = vgc.replace('pixel_stream_if.generator pixel_stream,','input ps_pixel_clk_en,ps_hsync,ps_vsync,input [8:0] ps_scanline,output ps_active,output [7:0] ps_r,ps_g,ps_b,').replace('pixel_stream.','ps_')
+fb = (video/'sdram_framebuffer.sv').read_text()
+for port in ('fb_read_port','fb_write_port'):
+    fb=fb.replace('mem_port_if.client  '+port+',',f"""input {port}_available, {port}_ready, input [31:0] {port}_q,
+        output [20:0] {port}_addr, output [31:0] {port}_data, output [3:0] {port}_byte_en,
+        output {port}_wr, {port}_rd, {port}_burst,""").replace(port+'.',port+'_')
+with tempfile.TemporaryDirectory() as tmp:
+    wd=Path(tmp)
+    (wd/'vgc.sv').write_text(vgc)
+    (wd/'fb.sv').write_text(fb)
+    subprocess.run(['iverilog','-g2012','-s','tb','-o','sim',video/'gs_border_history.sv','vgc.sv','fb.sv',here/'tb.sv'],cwd=wd,check=True)
+    for i,f in enumerate(frames):
+        if len(sys.argv)>2 and i%3!=int(sys.argv[2]):continue
+        events,scb=(f,[0]*200) if mode else f
+        scb[110:114]=[32]*4
+        cases=['normal','stretch','badpair','noack'] if i==0 and not mode else ['normal']
+        for case in cases:
+            trial=[]
+            slot=-1
+            for t,a,v in events:
+                if t>=179*3432 and a==52:
+                    slot+=1
+                    if slot==0 and case!='noack':
+                        trial.append((t-round(46*52.8),50,0))
+                if slot==2 and a==61 and case=='badpair':
+                    v ^= 1
+                if case=='stretch':
+                    t += round(max(slot,0)*105.6)
+                trial.append((t,a,v))
+            (wd/'stim').write_text(' '.join(map(str,scb))+'\n'+''.join('%d %d %d\n'%e for e in sorted(trial)))
+            print('mode',mode,'frame',i,case,flush=True)
+            yes=int(not mode and case in ('normal','stretch'))
+            subprocess.run(['vvp','sim',f'+expect_lock={yes}',f'+mode={mode}'],cwd=wd,check=True)
