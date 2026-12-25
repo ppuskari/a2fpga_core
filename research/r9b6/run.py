@@ -5,6 +5,8 @@ root = Path.cwd()
 here = Path(__file__).resolve().parent
 video = root/'hdl/video'
 mode = int(sys.argv[1])
+if mode not in (0, 1, 2):
+    raise SystemExit("Use 0 for Cyclo, 1 for Split or 2 for the forced playback control")
 forced = mode == 2
 def fixture(rev, path):
     return json.loads(subprocess.check_output(['git','show',rev+':'+path]))
@@ -12,6 +14,9 @@ if mode == 1:
     frames = fixture('f9398c010e31b332026d96fe62d13e692f39ed9c','research/r9b4/fta.json')
 else:
     frames = fixture('ae311f93d36595b31c80d225772b3c02d344fdb1','research/cyclo-audit/cyclo.json')
+assert len(frames) == (8 if mode == 1 else 6)
+# Never insert an IRQ acknowledgment or a synthetic bus strobe.
+# The detector only sees the registered border color and native line.
 vgc = (video/'vgc_gen.sv').read_text().replace('a2mem_if.slave a2mem_if,','input live_shr,').replace('video_control_if.display video_control_if,','').replace('video_control_if.shrg_mode(a2mem_if.SHRG_MODE)','live_shr').replace('a2mem_if.SHRG_MODE','live_shr')
 vgc = vgc.replace('pixel_stream_if.generator pixel_stream,','input ps_pixel_clk_en,ps_hsync,ps_vsync,input [8:0] ps_scanline,output ps_active,output [7:0] ps_r,ps_g,ps_b,').replace('pixel_stream.','ps_')
 fb = (video/'sdram_framebuffer.sv').read_text()
