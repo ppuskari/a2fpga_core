@@ -197,6 +197,10 @@ if($Action -eq 'Build') {
        $timingText -notmatch 'Hold Violated Endpoints') {
         throw "Timing report not verified: $report. DO NOT program until inspected."
     }
+    if($branch -in @('petar/m10-raster-r9b6','petar/m10-raster-r9b6-force')) {
+        & $python @pyArgs (Join-Path $root 'tools\check_r9b6_timing.py') $report
+        if($LASTEXITCODE -ne 0){throw "R9B6 timing check failed. Inspect $report before programming."}
+    }
     Write-Host "Fresh FPGA bitstream built: $bitstream" -ForegroundColor Green
     Write-Host "SHA256: $((Get-FileHash -LiteralPath $bitstream -Algorithm SHA256).Hash)"
     Write-Host "Timing report: $report" -ForegroundColor Green
