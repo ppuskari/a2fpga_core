@@ -26,3 +26,17 @@ with tempfile.TemporaryDirectory() as work:
     for phase in ([0,-26,26] if not mode and i==0 else [0]):
         print('frame',i,flush=True)
         subprocess.run(['vvp','sim',f'+mode={mode}',f'+phase={phase}'],check=True)
+
+    if not mode and i==0:
+        # Counterfactual stimulus only. Leave first C034 and the
+        # intra-slot palette spacing intact. Stretch from slot 0 on
+        # row 179 to the end of this fixture, which ends on row 219.
+        trial=[]
+        slot=-1
+        for t,a,v in events:
+            if t>=179*3432 and a==52:
+                slot+=1
+            trial.append((t+round(max(slot,0)*105.6),a,v))
+        assert slot>=20
+        Path('stim').write_text(' '.join(map(str,scb))+'\n'+''.join('%d %d %d\n'%e for e in trial))
+        subprocess.run(['vvp','sim','+mode=0','+phase=0','+stretch'],check=True)
