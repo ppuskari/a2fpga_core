@@ -15,6 +15,7 @@ import struct
 import signal
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import a2xbus_publish as pub
+from a2xbus_resource import ResourceClient
 import a2xbus_radio as pcm
 from a2xbus_capture import FORMAT,SOURCE_PCM
 
@@ -70,11 +71,17 @@ def clear(q):
         try:q.get_nowait()
         except queue.Empty:return
 
+def input_blocks(a,stop):
+    if a.m11_host is not None:
+        # M11 paces its own stream. Use the original, unflagged PCM OPEN.
+        return ResourceClient(a.m11_host).pcm_blocks(a.m11_port,stop)
+    return pub.subscribe_blocks(a.host,a.source,stop,a.port)
+
 def input_loop(a,stop,q,connected,stats):
     attempts=0
     while not stop.is_set():
         try:
-            with closing(pub.subscribe_blocks(a.host,a.source,stop,a.port)) as blocks:
+            with closing(input_blocks(a,stop)) as blocks:
                 first=True
                 for b in blocks:
                     if first:
@@ -150,7 +157,10 @@ def shutdown_guard(worker,stop):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',required=True)
-    p.add_argument('--source',required=True)
+    source=p.add_mutually_exclusive_group(required=True)
+    source.add_argument('--source',help='IPv4 publisher on the A2XBus gateway')
+    source.add_argument('--m11-host',help='Direct M11 replay server, bypassing gateway input')
+    p.add_argument('--m11-port',type=int,default=pcm.REPLAY_PORT)
     p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--port',type=int,default=48725)
     p.add_argument('--engine',required=True)
@@ -158,6 +168,8 @@ def main():
     p.add_argument('--max-threads',type=int,default=256,help='Windows worker thread limit; 0 disables')
     p.add_argument('--skip-midi-mapping',action='store_true',help='Experimental VST3 MIDI mapping bypass for all hosted plugins')
     a=p.parse_args()
+    if not 1 <= a.m11_port <= 65535:p.error('invalid M11 port')
+    if a.m11_host is not None and not a.m11_host.strip():p.error('empty M11 host')
     env=os.environ.copy()
     if a.skip_midi_mapping:env['AUDIOFX_SKIP_MIDI_MAPPING']='1'
     else:env.pop('AUDIOFX_SKIP_MIDI_MAPPING',None)

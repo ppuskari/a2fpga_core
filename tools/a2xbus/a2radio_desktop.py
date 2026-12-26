@@ -5,6 +5,7 @@ from collections import deque
 from tkinter import ttk
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from a2xbus_radio import REPLAY_PORT
 from a2xbus_resource import ResourceClient, discover
 from a2xbus_capture import devices, upload, QueueRate
 from a2xbus_receiver import ReceiverPanel
@@ -89,7 +90,8 @@ class RadioBuffer:
             return None
 
 class App:
-    def __init__(self,root,host,view=None,query=None):
+    def __init__(self,root,host,view=None,query=None,m11_port=REPLAY_PORT):
+        self.m11_port=m11_port
         self.root=root;self.initial_view=view;self.initial_query=query
         root.title("A2XBus Control Center — Windows");root.geometry("1060x740")
         self.host=tk.StringVar(value=host);self.query=tk.StringVar();self.destination=tk.StringVar(value="local")
@@ -293,12 +295,12 @@ class App:
             self.audio.set("Enter Debian audio host");return
         stop=threading.Event();self.stop_event=stop;self.next_id=None
         self.active_destination="local";self.playing_id=None
-        self.audio.set("Connecting to M11 replay port 48724…")
+        self.audio.set(f"Connecting to M11 replay port {self.m11_port}…")
         def run():
             try:
                 import sounddevice as sd
                 c=ResourceClient(host)
-                with closing(c.pcm_blocks(48724,stop)) as blocks:
+                with closing(c.pcm_blocks(self.m11_port,stop)) as blocks:
                     with sd.RawOutputStream(samplerate=44100,channels=2,dtype="int16",latency="high") as out:
                         self.events.put(("audio","M11 register replay"))
                         for b in blocks:
@@ -436,5 +438,6 @@ class App:
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--host",default="");p.add_argument("--view",choices=VIEWS);p.add_argument("--query")
-    a=p.parse_args();root=tk.Tk();App(root,a.host,a.view,a.query);root.mainloop()
+    p.add_argument("--m11-port",type=int,default=REPLAY_PORT)
+    a=p.parse_args();root=tk.Tk();App(root,a.host,a.view,a.query,a.m11_port);root.mainloop()
 if __name__=="__main__":main()

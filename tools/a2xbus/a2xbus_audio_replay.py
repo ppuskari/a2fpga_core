@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 from audio.render import render
-from a2xbus_radio import HEADER, FORMAT, OPEN, PCM, BLOCK, packet, recv_exact
+from a2xbus_radio import REPLAY_PORT, HEADER, FORMAT, OPEN, PCM, BLOCK, packet, recv_exact
 
 RATE = 44100
 
@@ -44,7 +44,7 @@ def main():
     p.add_argument("source", type=Path)
     p.add_argument("--chips", type=int, choices=(2,4), default=2)
     p.add_argument("--bind", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=48724)
+    p.add_argument("--port", type=int, default=REPLAY_PORT)
     p.add_argument("--allow", action="append", required=True)
     a = p.parse_args()
     allowed = {str(ipaddress.IPv4Address(x)) for x in a.allow}

@@ -19,6 +19,7 @@ OPEN, PCM, RESPONSE = 0x10, 0x11, 1
 # Optional request flag, not a change to the reply or PCM wire format.
 # Legacy FPGA clients continue to send flags=0 and are not paced.
 OPEN_PACED = 2
+REPLAY_PORT = 48727  # Keep 48724 available for A5 capture on the same host.
 BLOCK = 1024
 PCM_BYTES_PER_SECOND = 44100 * 2 * 2
 
