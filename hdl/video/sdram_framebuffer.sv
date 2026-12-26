@@ -308,7 +308,17 @@ module sdram_framebuffer #(
 
     // FIFO drain to SDRAM write port
     wire [52:0] fifo_head_w = wr_fifo[fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
-    wire fifo_pop_w = !fifo_empty_w && fb_write_port.available;
+    // SDRAM queues a write on a rising edge. Its registered available
+    // can remain high for another client clock after a request.
+    reg fb_write_prev_r;
+    wire fifo_pop_w = !fifo_empty_w && fb_write_port.available && !fb_write_prev_r;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            fb_write_prev_r <= 1'b0;
+        else
+            fb_write_prev_r <= fifo_pop_w;
+    end
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
