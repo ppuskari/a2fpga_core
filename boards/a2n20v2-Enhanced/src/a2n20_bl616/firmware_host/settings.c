@@ -23,6 +23,9 @@ uint8_t settings_slot_resolve(uint8_t c,int slot)
 {
     if(slot<=0 || slot>7) return 0;
     if(c==0xFF) c=settings_slot_hw_defaults[slot];
+#ifdef A2FPGA_GS_PROFILE
+    if(c==CARD_VIDEX || c==CARD_SERIAL) return 0;
+#endif
     if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
     if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && slot!=3) return 0;
     if(c==CARD_MEDIA_MAILBOX || c==CARD_UTHERNET) return settings_slot_pack(c,0);
@@ -32,7 +35,17 @@ uint8_t settings_slot_effective(int i)
 {
     if(i<=0 || i>7) return 0;
     a2_settings_t *s=settings();
-    if(s->split_tag[0]=='S' && s->split_tag[1]=='2') return s->split_cards[i];
+    if(s->split_tag[0]=='S' && s->split_tag[1]=='2') {
+        uint8_t c=s->split_cards[i];
+#ifdef A2FPGA_GS_PROFILE
+        /* Mask only unavailable owners. Preserve the saved v3 blob for rollback. */
+        uint8_t d=settings_slot_dev(c), o=settings_slot_io(c);
+        if(d==CARD_SERIAL || d==CARD_VIDEX) d=0;
+        if(o==CARD_SERIAL || o==CARD_VIDEX) o=0;
+        c=settings_slot_pack(d,o);
+#endif
+        return c;
+    }
     return settings_slot_resolve(s->slot_cards[i],i);
 }
 bool settings_slot_split_supported(void)
@@ -50,6 +63,9 @@ uint8_t settings_slot_wire(int i)
     if(settings_slot_split_supported()) return settings_slot_effective(i);
     uint8_t c=settings()->slot_cards[i];
     if(c==0xFF) c=settings_slot_hw_defaults[i];
+#ifdef A2FPGA_GS_PROFILE
+    if(c==CARD_VIDEX || c==CARD_SERIAL) return 0;
+#endif
     if(c==CARD_SUPERSPRITE || c>CARD_MEDIA_MAILBOX) return 0;
     if((c==CARD_VIDEX || c==CARD_MEDIA_MAILBOX) && i!=3) return 0;
     return c;
@@ -60,6 +76,9 @@ bool settings_slot_map_valid(const uint8_t map[8],uint8_t audio,bool gs)
     if(map[0]!=0) return false;
     for(int i=1;i<8;i++) {
         uint8_t d=settings_slot_dev(map[i]),o=settings_slot_io(map[i]);
+#ifdef A2FPGA_GS_PROFILE
+        if(d==CARD_SERIAL || o==CARD_SERIAL || d==CARD_VIDEX || o==CARD_VIDEX) return false;
+#endif
         if(d>8 || o>8 || d==1 || o==1 || o==5 || o==8) return false;
         if(map[i] && (map[i]>>4)==0) return false;
         if((d==7 || o==7) && (i!=3 || gs)) return false;

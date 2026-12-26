@@ -161,7 +161,7 @@ target_sources(app PRIVATE
     telnetd.c
     a2xbus_client.c
     a2xbus_radio.c a2xbus_control.c a2xbus_publish.c
-    sscbridge.c
+    $<$<NOT:$<STREQUAL:$ENV{A2FPGA_GS_PROFILE},1>>:sscbridge.c>
     ftpd.c
     lwip_alloc_guard.c
     net_diag.c
@@ -237,7 +237,14 @@ target_compile_definitions(app PRIVATE A2XBUS_RADIO_IP="${A2XBUS_RADIO_IP}" A2XB
 message(STATUS "M9 radio endpoint ${A2XBUS_RADIO_IP}:${A2XBUS_RADIO_PORT} (manual only)")
 # Remote route polling is off by default; fixed trusted gateway only.
 set(A2XBUS_REMOTE_ROUTE 0)
-if("$ENV{A2XBUS_REMOTE_ROUTE}" STREQUAL "1")
+if("$ENV{A2FPGA_GS_PROFILE}" STREQUAL "1")
+    sdk_add_compile_definitions(-DA2FPGA_GS_PROFILE=1)
+    if(A2XBUS_RADIO_IP STREQUAL "0.0.0.0")
+        target_compile_definitions(app PRIVATE A2XBUS_BOOT_GATEWAY=1)
+        message(STATUS "GS1: read a fixed LAN gateway from A2XBUS.TXT on first mount")
+    endif()
+    set(A2XBUS_REMOTE_ROUTE 1)
+elseif("$ENV{A2XBUS_REMOTE_ROUTE}" STREQUAL "1")
     if(A2XBUS_RADIO_IP STREQUAL "0.0.0.0")
         message(FATAL_ERROR "Remote route requires explicit fixed gateway IP")
     endif()

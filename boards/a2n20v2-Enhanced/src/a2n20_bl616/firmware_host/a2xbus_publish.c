@@ -18,7 +18,11 @@
 #include <errno.h>
 #include <string.h>
 
-#ifndef A2XBUS_PUBLISH_IP
+#ifdef A2XBUS_BOOT_GATEWAY
+#include "gs_gateway.h"
+#undef A2XBUS_PUBLISH_IP
+#define A2XBUS_PUBLISH_IP gs_gateway()
+#elif !defined(A2XBUS_PUBLISH_IP)
 #define A2XBUS_PUBLISH_IP "0.0.0.0"
 #endif
 #ifndef A2XBUS_PUBLISH_PORT

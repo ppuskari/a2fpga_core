@@ -103,6 +103,39 @@ static const char *const g_candidates[NDRV][NCAND] = {
 
 static FATFS       g_fs;
 static FIL         g_img[NDRV];
+
+#ifdef A2XBUS_BOOT_GATEWAY
+#include "gs_gateway.h"
+static char gateway_ip[16];
+static unsigned gateway_ready;
+
+const char *gs_gateway(void)
+{
+    return __atomic_load_n(&gateway_ready,__ATOMIC_ACQUIRE) ? gateway_ip : "0.0.0.0";
+}
+
+/* Disk task only. Before any drives open, reuse the inactive first handle.
+ * Never repoint an active network session on a USB/SD remount. */
+static void gs_read_gateway(void)
+{
+    static bool attempted;
+    if (attempted) return;
+    attempted=true;
+    char line[18];
+    UINT n=0;
+    if (f_open(&g_img[0],"0:/A2XBUS.TXT",FA_READ)==FR_OK) {
+        FRESULT fr=f_read(&g_img[0],line,sizeof line,&n);
+        bool complete=(fr==FR_OK && n==f_size(&g_img[0]));
+        f_close(&g_img[0]);
+        if (complete && gs_parse_gateway(line,n,gateway_ip)) {
+            __atomic_store_n(&gateway_ready,1u,__ATOMIC_RELEASE);
+            osd_log("GS1 A2XBUS %s",gateway_ip);
+            return;
+        }
+    }
+    osd_log("GS1 CHECK A2XBUS.TXT - NO ROUTE/PUBLISH");
+}
+#endif
 static bool        g_mounted[NDRV];
 static bool        g_writable[NDRV];
 static disk_fmt_t  g_fmt[NDRV];
@@ -517,6 +550,9 @@ static void disk_remount(void)
         return;   /* leave the console up so the message is visible */
     }
 
+#ifdef A2XBUS_BOOT_GATEWAY
+    gs_read_gateway();
+#endif
     int n_mounted = 0;
     for (int v = 0; v < NDRV; v++) {
         mount_drive(v);

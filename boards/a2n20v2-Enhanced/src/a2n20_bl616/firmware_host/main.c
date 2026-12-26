@@ -1427,7 +1427,11 @@ int main(void)
     telnetd_init();
 
     /* Super Serial Card bridge: 6551 wire <-> Hayes modem / TCP. */
+#ifndef A2FPGA_GS_PROFILE
     sscbridge_init();
+#else
+    osd_log("GS1 NO VIDEX / SSC");
+#endif
 
     /* FTP server for the storage volume (port 21). */
     ftpd_init();

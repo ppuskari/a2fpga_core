@@ -99,7 +99,11 @@ module top #(
     parameter integer MB_SPEECH_GAIN_NUM = 1,
     parameter bit [7:0] MOCKINGBOARD_ID = 2,
 
+`ifdef A2FPGA_GS_PROFILE
+    parameter bit SUPERSERIAL_ENABLE = 0,
+`else
     parameter bit SUPERSERIAL_ENABLE = 1,
+`endif
     parameter bit SUPERSERIAL_IRQ_ENABLE = 1,
     parameter bit [7:0] SUPERSERIAL_ID = 3,
 
@@ -114,7 +118,11 @@ module top #(
 
     // Videx VideoTerm 80-column card: framebuffer (_fb) builds only, and
     // only ever in slot 3 of an Apple ][+ (enforced in videx_card).
+`ifdef A2FPGA_GS_PROFILE
+    parameter bit VIDEX_ENABLE = 0,
+`else
     parameter bit VIDEX_ENABLE = 1, // M8: exclusive slot-3 selection
+`endif
     parameter bit [7:0] VIDEX_ID = 7,
     parameter bit [7:0] MEDIA_MAILBOX_ID = 8,
 
@@ -1337,93 +1345,102 @@ module top #(
 
     // --- Videx VideoTerm 80-column (slot 3, Apple ][+) -> its own writer ---
     wire        videx_mode_w;
-    wire [7:0]  videx_r10_w, videx_r11_w;
-    wire [10:0] videx_start_w, videx_cursor_w;
-    wire        videx_gen_rd_w;
-    wire [8:0]  videx_gen_addr_w;
-    wire [31:0] videx_gen_data_w;
-    wire        videx_gen_valid_w;
-    wire        videx_rom_en_w;
-
-    videx_card #(
-        .ID(VIDEX_ID),
-        .ENABLE(VIDEX_ENABLE)
-    ) videx_card (
-        .a2bus_if(a2bus_if),
-        .a2mem_if(a2mem_if),
-        .slot_if(slot_if),
-
-        .data_o(videx_d_w),
-        .rd_en_o(videx_rd),
-        .rom_en_o(videx_rom_en_w),
-
-        .videx_mode_o(videx_mode_w),
-        .crtc_r10_o(videx_r10_w),
-        .crtc_r11_o(videx_r11_w),
-        .start_addr_o(videx_start_w),
-        .cursor_addr_o(videx_cursor_w),
-
-        .gen_rd_i(videx_gen_rd_w),
-        .gen_addr_i(videx_gen_addr_w),
-        .gen_data_o(videx_gen_data_w),
-        .gen_valid_o(videx_gen_valid_w)
-    );
-
-    pixel_stream_if videx_ps();
-    wire videx_frame_active_w;
-
-    videx_gen videx_gen (
-        .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
-
-        .a2mem_if(a2mem_if),
-        .sw_gs_i(sw_gs_w),
-
-        .pixel_stream(videx_ps),
-
-        .videx_mode_i(videx_mode_w),
-        .crtc_r10_i(videx_r10_w),
-        .crtc_r11_i(videx_r11_w),
-        .start_addr_i(videx_start_w),
-        .cursor_addr_i(videx_cursor_w),
-
-        .vram_rd_o(videx_gen_rd_w),
-        .vram_addr_o(videx_gen_addr_w),
-        .vram_data_i(videx_gen_data_w),
-        .vram_valid_i(videx_gen_valid_w),
-
-        .videx_active_o(videx_frame_active_w)
-    );
-
     wire        videx_fb_we_w;
     wire [17:0] videx_fb_data_w;
     wire        videx_fb_vsync_w;
 
-    framebuffer_writer #(
-        .GAP_CYCLES(4)
-    ) videx_fb_writer (
-        .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
+    generate if (VIDEX_ENABLE) begin : gen_videx
+        wire [7:0]  videx_r10_w, videx_r11_w;
+        wire [10:0] videx_start_w, videx_cursor_w;
+        wire        videx_gen_rd_w;
+        wire [8:0]  videx_gen_addr_w;
+        wire [31:0] videx_gen_data_w;
+        wire        videx_gen_valid_w;
+        wire        videx_rom_en_w;
 
-        .pixel_stream(videx_ps),
+        videx_card #(
+            .ID(VIDEX_ID),
+            .ENABLE(VIDEX_ENABLE)
+        ) videx_card (
+            .a2bus_if(a2bus_if),
+            .a2mem_if(a2mem_if),
+            .slot_if(slot_if),
 
-        .scanline_i(scanline_w),
-        .hsync_i(hsync_w),
-        .vsync_i(vsync_w),
+            .data_o(videx_d_w),
+            .rd_en_o(videx_rd),
+            .rom_en_o(videx_rom_en_w),
 
-        .fb_we_o(videx_fb_we_w),
-        .fb_data_o(videx_fb_data_w),
-        .fb_vsync_o(videx_fb_vsync_w),
+            .videx_mode_o(videx_mode_w),
+            .crtc_r10_o(videx_r10_w),
+            .crtc_r11_o(videx_r11_w),
+            .start_addr_o(videx_start_w),
+            .cursor_addr_o(videx_cursor_w),
 
-        .apple_r_o(),
-        .apple_g_o(),
-        .apple_b_o(),
-        .apple_active_o(),
-        .ssp_r_i(8'd0),
-        .ssp_g_i(8'd0),
-        .ssp_b_i(8'd0),
-        .ssp_active_i(1'b0)
-    );
+            .gen_rd_i(videx_gen_rd_w),
+            .gen_addr_i(videx_gen_addr_w),
+            .gen_data_o(videx_gen_data_w),
+            .gen_valid_o(videx_gen_valid_w)
+        );
+
+        pixel_stream_if videx_ps();
+        wire videx_frame_active_w;
+
+        videx_gen videx_gen (
+            .clk_i(clk_logic_w),
+            .reset_n_i(system_reset_n_w),
+
+            .a2mem_if(a2mem_if),
+            .sw_gs_i(sw_gs_w),
+
+            .pixel_stream(videx_ps),
+
+            .videx_mode_i(videx_mode_w),
+            .crtc_r10_i(videx_r10_w),
+            .crtc_r11_i(videx_r11_w),
+            .start_addr_i(videx_start_w),
+            .cursor_addr_i(videx_cursor_w),
+
+            .vram_rd_o(videx_gen_rd_w),
+            .vram_addr_o(videx_gen_addr_w),
+            .vram_data_i(videx_gen_data_w),
+            .vram_valid_i(videx_gen_valid_w),
+
+            .videx_active_o(videx_frame_active_w)
+        );
+
+        framebuffer_writer #(
+            .GAP_CYCLES(4)
+        ) videx_fb_writer (
+            .clk_i(clk_logic_w),
+            .reset_n_i(system_reset_n_w),
+
+            .pixel_stream(videx_ps),
+
+            .scanline_i(scanline_w),
+            .hsync_i(hsync_w),
+            .vsync_i(vsync_w),
+
+            .fb_we_o(videx_fb_we_w),
+            .fb_data_o(videx_fb_data_w),
+            .fb_vsync_o(videx_fb_vsync_w),
+
+            .apple_r_o(),
+            .apple_g_o(),
+            .apple_b_o(),
+            .apple_active_o(),
+            .ssp_r_i(8'd0),
+            .ssp_g_i(8'd0),
+            .ssp_b_i(8'd0),
+            .ssp_active_i(1'b0)
+        );
+    end else begin : gen_no_videx
+        assign videx_d_w = 8'd0;
+        assign videx_rd = 1'b0;
+        assign videx_mode_w = 1'b0;
+        assign videx_fb_we_w = 1'b0;
+        assign videx_fb_data_w = 18'd0;
+        assign videx_fb_vsync_w = 1'b0;
+    end endgenerate
 
     // Framebuffer source mux — apple or SHR, latched at the frame boundary.
     // Must go through the video_control_if override: when the MCU takeover
@@ -1432,7 +1449,8 @@ module top #(
     // plane — latching raw SHRG here kept displaying the stale VGC plane
     // as garbage.
     reg use_vgc_r;
-    reg use_videx_r;
+    reg videx_latched_r;
+    wire use_videx_r = VIDEX_ENABLE && videx_latched_r;
     always @(posedge clk_logic_w) begin
         if (vsync_w) begin
             use_vgc_r   <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
@@ -1440,7 +1458,7 @@ module top #(
             // except while the MCU console/menu owns the screen (it renders
             // into the APPLE plane). Same vsync edge videx_gen latches its
             // own mode on, so plane and content switch together.
-            use_videx_r <= videx_mode_w && !video_control_if.enable;
+            videx_latched_r <= videx_mode_w && !video_control_if.enable;
         end
     end
 
@@ -2602,25 +2620,34 @@ wire [7:0] doc_128k_status_w;
     assign uart_tx = ssc_uart_tx;
     assign ssc_uart_rx = uart_rx;
 
-    SuperSerial #(
-        .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
-        .ENABLE(SUPERSERIAL_ENABLE),
-        .IRQ_ENABLE(SUPERSERIAL_IRQ_ENABLE),
-        .ID(SUPERSERIAL_ID)
-    ) superserial (
-        .a2bus_if(a2bus_if),
-        .a2mem_if(a2mem_if),
-        .slot_if(slot_if),
+    generate if (SUPERSERIAL_ENABLE) begin : gen_ssc
+        SuperSerial #(
+            .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
+            .ENABLE(SUPERSERIAL_ENABLE),
+            .IRQ_ENABLE(SUPERSERIAL_IRQ_ENABLE),
+            .ID(SUPERSERIAL_ID)
+        ) superserial (
+            .a2bus_if(a2bus_if),
+            .a2mem_if(a2mem_if),
+            .slot_if(slot_if),
 
-        .data_o(ssc_d_w),
-        .rd_en_o(ssc_rd),
-        .irq_n_o(ssc_irq_n),
+            .data_o(ssc_d_w),
+            .rd_en_o(ssc_rd),
+            .irq_n_o(ssc_irq_n),
 
-        .rom_en_o(ssc_rom_en),
-        .uart_rx_i(ssc_uart_rx),
-        .uart_tx_o(ssc_uart_tx),
-        .ssc_ctl_o(ssc_ctl_w)
-    );
+            .rom_en_o(ssc_rom_en),
+            .uart_rx_i(ssc_uart_rx),
+            .uart_tx_o(ssc_uart_tx),
+            .ssc_ctl_o(ssc_ctl_w)
+        );
+    end else begin : gen_no_ssc
+        assign ssc_d_w = 8'd0;
+        assign ssc_rd = 1'b0;
+        assign ssc_irq_n = 1'b1;
+        assign ssc_rom_en = 1'b0;
+        assign ssc_uart_tx = 1'b1;
+        assign ssc_ctl_w = 8'd0;
+    end endgenerate
 
     // Uthernet II (W5100) Ethernet card
 

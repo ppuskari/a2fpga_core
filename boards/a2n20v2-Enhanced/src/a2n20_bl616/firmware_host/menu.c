@@ -289,8 +289,13 @@ static const char *card_name(uint8_t id)
  * Expansion ROM ownership stays with its IOSEL card, not a third map. */
 static uint8_t s_slot_draft[8];
 static bool s_slot_back_warned;
+#ifdef A2FPGA_GS_PROFILE
+static const uint8_t dev_choices[]={0,2,4,5,6,8};
+static const uint8_t io_choices[]={0,2,4,6};
+#else
 static const uint8_t dev_choices[]={0,2,3,4,5,6,7,8};
 static const uint8_t io_choices[]={0,2,3,4,6,7};
+#endif
 
 static bool slots_dirty(void)
 {
@@ -425,14 +430,20 @@ static void slots_build(void)
     m->action=slots_apply_now;
     m=mi_add(MI_ACTION,"LOAD BASELINE DEFAULTS","");
     m->action=slots_load_defaults;
+#ifndef A2FPGA_GS_PROFILE
     m=mi_add(MI_ACTION,"PRESET: APPLE ][+ (VIDEX / MEDIA SLOT 1)","");
     m->action=slots_profile; m->id=0;
     m=mi_add(MI_ACTION,"PRESET: APPLE IIe (MEDIA SLOT 3)","");
     m->action=slots_profile; m->id=1;
+#endif
     m=mi_add(MI_ACTION,"PRESET: IIgs (NATIVE TEXT + MOUSE)","");
     m->action=slots_profile; m->id=2;
     mi_add(MI_INFO,"NATIVE / EMPTY = NO FPGA RESPONSE IN THIS RANGE","");
+#ifdef A2FPGA_GS_PROFILE
+    mi_add(MI_INFO,"GS1: DISK II AND HDD NEED BOTH HALVES","");
+#else
     mi_add(MI_INFO,"VIDEX / SSC / DISK II / HDD NEED BOTH HALVES","");
+#endif
     mi_add(MI_INFO,"CHECK PHYSICAL CARD I/O BEFORE SHARING","");
 }
 static const menu_screen_t SCR_SLOTS={"SLOT ASSIGNMENTS",slots_build,slots_on_back};

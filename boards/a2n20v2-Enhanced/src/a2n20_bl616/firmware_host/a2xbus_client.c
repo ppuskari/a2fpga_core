@@ -17,7 +17,11 @@
 #include <string.h>
 #include <stdint.h>
 
-#ifndef A2XBUS_SERVER_IP
+#ifdef A2XBUS_BOOT_GATEWAY
+#include "gs_gateway.h"
+#undef A2XBUS_SERVER_IP
+#define A2XBUS_SERVER_IP gs_gateway()
+#elif !defined(A2XBUS_SERVER_IP)
 #define A2XBUS_SERVER_IP "0.0.0.0"
 #endif
 #ifndef A2XBUS_SERVER_PORT
