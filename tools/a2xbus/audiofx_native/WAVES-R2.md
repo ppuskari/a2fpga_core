@@ -1,0 +1,3 @@
+# P5 Waves R2 diagnostic revision
+
+Unique numbered menu labels and explicit item IDs; log and reject mismatched instantiated identities. Preserve already-correct stereo layout, reject unsupported layouts; no mono adapter yet. New slots start bypassed: select Slot bypass to activate. Console logs create/layout/prepare phases. Windows relay monitors worker thread count every 500 ms, kills at 256 by default; --max-threads changes limit (0 disables). This interrupts playback; restart relay after failure. No guarantee of V10 compatibility. Test V17 first in fresh process, then V10 separately. Scanner isolation and playhead deferred. Windows compilation and hardware validation pending.

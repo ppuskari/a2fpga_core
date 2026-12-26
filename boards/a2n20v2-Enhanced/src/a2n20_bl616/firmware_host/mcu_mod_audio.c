@@ -68,7 +68,7 @@ static char s_juke_start_file[MOD_PATH_CAP];
 static volatile uint32_t s_juke_seq, s_juke_seen, s_juke_recursive;
 static volatile uint32_t s_juke_count_pub, s_nav, s_once, s_resume;
 static volatile uint32_t s_juke_last_track_pub; /* 1-based last started playlist track */
-static volatile uint32_t s_juke_generation;
+static volatile uint32_t s_juke_generation,s_idle_catalog_release;
 static volatile mod_jukebox_scan_state_t s_juke_scan_state=MOD_JUKE_IDLE;
 static void juke_state(mod_jukebox_scan_state_t state)
 {
@@ -135,6 +135,17 @@ bool mod_audio_jukebox_start_from_file(const char *file)
     dir[len]=0;
     juke_publish(dir,false,file);
     return true;
+}
+void mod_audio_request_idle_catalog_release(void)
+{
+    /* Only switch away from an inactive retained playlist. Never stop audio. */
+    if(s_state==MOD_PCM_STOPPED &&
+       __atomic_load_n(&s_juke_count_pub,__ATOMIC_ACQUIRE))
+        __atomic_store_n(&s_idle_catalog_release,1u,__ATOMIC_RELEASE);
+}
+bool mod_audio_idle_catalog_release_pending(void)
+{
+    return __atomic_load_n(&s_idle_catalog_release,__ATOMIC_ACQUIRE)!=0u;
 }
 void mod_audio_jukebox_from_last(bool recursive)
 {
@@ -533,7 +544,7 @@ static bool start_song(const char *path,unsigned track,unsigned total)
     pcm_perf_reset();
     pcm_control(PCM_CTRL_ENABLE,1u);
     s_state=MOD_PCM_PLAYING;
-    mod_now_playing_publish(path,track,total);
+    mod_now_playing_publish_channels(path,track,total,(unsigned)s_ctx.number_of_channels);
     osd_log("MCU MOD: PLAY %s",path);
     return true;
 }
@@ -548,6 +559,7 @@ static bool playlist_play(unsigned *idx,unsigned start)
         osd_log("MCU JUKE: TRACK %u/%u",start+1u,count);
         return true;
     }
+    mod_now_playing_clear();
     s_state=MOD_PCM_STOPPED;
     osd_log("MOD R7 JUKE PAUSED TRACK %u/%u",start+1u,count);
     return false;
@@ -610,7 +622,7 @@ void mod_audio_task(void *arg)
                     jukedir[0]?jukedir:"/");
             bool scanned=false;
             if(mod_load_enter()){
-                scanned=mod_jukebox_scan(jukedir,recursive);
+                scanned=mod_jukebox_scan_selected(jukedir,recursive,juke_start_file[0]!=0);
                 media_mailbox_mod_leave();
             }else{
                 mod_jukebox_clear();
@@ -671,7 +683,6 @@ void mod_audio_task(void *arg)
             unsigned target;
             const unsigned count=mod_jukebox_count();
             if(playing){player_release();playing=false;}
-            mod_now_playing_clear();
             draining=false;
             target=(nav==1u)?(juke_index+1u)%count:
                               (juke_index?juke_index-1u:count-1u);
@@ -685,6 +696,17 @@ void mod_audio_task(void *arg)
             juke_active=false;
             playing=start_song(s_last_request,0u,0u);
             blocks=window=0;
+        }
+        if(mod_audio_idle_catalog_release_pending()){
+            if(!playing && !jukebox && !selected && !resume && !nav && !replay &&
+               s_state==MOD_PCM_STOPPED) {
+                mod_jukebox_clear();
+                __atomic_store_n(&s_juke_count_pub,0u,__ATOMIC_RELEASE);
+                __atomic_store_n(&s_juke_last_track_pub,0u,__ATOMIC_RELEASE);
+                juke_state(MOD_JUKE_IDLE);
+                osd_log("MCU JUKE: RELEASED IDLE CATALOG FOR NTP");
+            }
+            __atomic_store_n(&s_idle_catalog_release,0u,__ATOMIC_RELEASE);
         }
         axradio_poll(playing,(uint8_t *)s_pcm);
         bool fast_refill=false;
@@ -701,13 +723,15 @@ void mod_audio_task(void *arg)
                 if(pcm_free()>=2048u) {
                     player_release();
                     playing=false;
-                    mod_now_playing_clear();
+                    /* Keep last successfully published title until the
+                     * next track starts; clear on pause/failure/end. */
                     draining=false;
                     if(juke_active && juke_index+1u<mod_jukebox_count()) {
                         juke_active=playlist_play(&juke_index,juke_index+1u);
                         playing=juke_active;
                         blocks=window=0;
                     }else {
+                        mod_now_playing_clear();
                         juke_active=false; /* reached last track, do not loop */
                         s_state=MOD_PCM_STOPPED;
                         osd_log("MCU JUKE: FINISHED / PLAY ONCE DONE");

@@ -1,0 +1,1 @@
+R3 pins JUCE 8.0.6 and patches its VST3 module to retain the selected 128-bit CID across host-context changes, re-resolve metadata by CID, and instantiate using the retained CID. This targets a source-level stale-index hazard, not a proven Waves root cause. R2 identity guard/watchdog remain. Standalone receiver entry point restored. Build and V11/V17/V10 regression tests pending.

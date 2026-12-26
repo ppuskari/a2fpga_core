@@ -1,0 +1,2 @@
+# R4-R2 MIDI mapping experiment
+Run probe.py with and without --skip-midi-mapping. The option sets AUDIOFX_SKIP_MIDI_MAPPING=1 in the child only. relay.py accepts the same flag. This bypasses all VST3 mapping refreshes in that process after acquiring the existing process lock; no changes to audio processing or plugin identity. Default behavior is unchanged. Probe logs sampled thread counts (not exact per-checkpoint counts). Compare V10 Aphex and V17 StudioVerse. Windows compilation and runtime tests pending.

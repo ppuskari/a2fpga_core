@@ -6,6 +6,7 @@
 #define MOD_JUKE_PATH_CAP 128u
 #define MOD_JUKE_MAX_TRACKS 512u
 bool mod_jukebox_scan(const char *root, bool recursive);
+bool mod_jukebox_scan_selected(const char *root,bool recursive,bool allow_shared);
 void mod_jukebox_clear(void);
 unsigned mod_jukebox_count(void);
 const char *mod_jukebox_track(unsigned index);

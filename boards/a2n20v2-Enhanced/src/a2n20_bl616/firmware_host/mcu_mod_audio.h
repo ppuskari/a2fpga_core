@@ -22,6 +22,8 @@ bool mod_audio_jukebox_start_from_file(const char *relative_file);
 /* One-session shortcut after Stop: replay last jukebox track from its start. */
 bool mod_audio_jukebox_resume(void);
 void mod_audio_jukebox_from_last(bool recursive);
+void mod_audio_request_idle_catalog_release(void);
+bool mod_audio_idle_catalog_release_pending(void);
 bool mod_audio_next(void);
 bool mod_audio_previous(void);
 void mod_audio_set_play_once(bool once);

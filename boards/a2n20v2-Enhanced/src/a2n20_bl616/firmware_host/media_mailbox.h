@@ -6,6 +6,7 @@
 #define A2FPGA_MEDIA_MAILBOX_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "catalog_shared.h"
 
 #define MEDIA_SPACE             7u
 #define MEDIA_CMD_PING          0x01u
@@ -36,7 +37,7 @@
 #define MEDIA_CMD_M2_RESUME    0x27u
 #define MEDIA_CMD_M2_SOURCE    0x28u
 #define MEDIA_CMD_M2_STATUS    0x29u
-/* Current MOD filename: reply [1+n, active, basename ASCII n], n <= 63. */
+/* Current MOD filename: reply [1+n, active, display title (optional channel prefix), ASCII n], n <= 63. */
 #define MEDIA_CMD_M2_NOWPLAY   0x2Au
 #define MEDIA_CMD_M2_SEEK      0x2Bu /* ARM + 2-byte LE catalog offset; no rescan */
 #define MEDIA_RESULT_M2_EOF    0xD0u
@@ -131,5 +132,10 @@ bool media_mailbox_ftp_enter_readonly(void);
 void media_mailbox_ftp_leave(void);
 /* -1 = NTP load active; 0 = normal; 1 = isolate FTP filesystem commands. */
 int media_mailbox_toggle_ftp_guard(void);
+/* Borrow a completed, same-folder MOD catalog without copying names. */
+bool media_mailbox_mod_catalog_borrow(const char *root,catalog_track_ref_t *tracks,
+    unsigned track_cap,char **chunks,unsigned chunk_cap,
+    unsigned *out_tracks,unsigned *out_chunks);
+void media_mailbox_mod_catalog_release(char *chunk);
 void media_mailbox_task(void *arg);
 #endif

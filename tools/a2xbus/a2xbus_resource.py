@@ -8,7 +8,7 @@ import socket
 import struct
 import time
 import zlib
-from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT
+from a2xbus_radio import HEADER, packet, recv_exact, OPEN, PCM, FORMAT, OPEN_PACED
 from a2xbus_radio_gateway import DESCRIBE, RESOURCE, SEARCH, SEARCH_HEADER, RECORD, SELECT, STATUS, LOOKUP, ROUTE_SET, NOW_PLAYING
 from a2radio_profiles import Profiles
 from a2xbus_capture import CAPTURE_STATUS, CAPTURE_INFO
@@ -160,22 +160,37 @@ class ResourceClient:
     def route(self,sink,sid=0,stop=False):
         if stop:sid=0
         return struct.unpack("!I",self.rpc(ROUTE_SET,socket.inet_aton(sink)+struct.pack("!BI",2 if stop else 1,sid)))[0]
-    def pcm_blocks(self,port=48722,stop=None):
-        """Validated little-endian 44100 Hz stereo PCM for the local sink."""
+    def pcm_blocks(self,port=48722,stop=None,idle_timeout=3,paced=False):
+        """Validated 44100 Hz stereo PCM; cancel promptly even inside a frame."""
         with socket.create_connection((self.host,port),self.timeout) as s:
-            s.settimeout(12)
-            s.sendall(packet(OPEN,1,b"",0))
-            h=recv_exact(s,HEADER.size)
+            def read(n,timeout):
+                # A short polling timeout is not a stream error. Keep partial
+                # frames until the overall deadline, or cancel explicitly.
+                deadline=time.monotonic()+timeout
+                data=bytearray()
+                while len(data)<n:
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError("radio playback stopped")
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0:raise TimeoutError("radio PCM receive timeout")
+                    s.settimeout(min(0.25,remaining) if stop is not None else remaining)
+                    try:part=s.recv(n-len(data))
+                    except socket.timeout:continue
+                    if not part:raise EOFError("radio gateway closed")
+                    data.extend(part)
+                return bytes(data)
+            s.settimeout(self.timeout)
+            s.sendall(packet(OPEN,1,b"",OPEN_PACED if paced else 0))
+            h=read(HEADER.size,12)
             n=HEADER.unpack(h)[5]
             if n!=8:raise ValueError("unexpected PCM format length")
-            if FORMAT.unpack(unpack_frame(h,recv_exact(s,n),OPEN,1))!=(44100,2,16,1,0):
+            if FORMAT.unpack(unpack_frame(h,read(n,12),OPEN,1))!=(44100,2,16,1,0):
                 raise ValueError("unsupported PCM format")
-            s.settimeout(3)
             seq=2
             while stop is None or not stop.is_set():
-                h=recv_exact(s,HEADER.size)
+                h=read(HEADER.size,idle_timeout)
                 if HEADER.unpack(h)[5]!=1024:raise ValueError("bad PCM length")
-                yield unpack_frame(h,recv_exact(s,1024),PCM,seq)
+                yield unpack_frame(h,read(1024,idle_timeout),PCM,seq)
                 seq=(seq+1)&0xffffffff
     def capture_status(self,sink):
         data=self.rpc(CAPTURE_STATUS,socket.inet_aton(sink))

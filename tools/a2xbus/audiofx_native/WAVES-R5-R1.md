@@ -1,0 +1,2 @@
+# R5-R1
+48-block input queue, 12-block resume prefill, continuous paced processing with bounded occupancy correction. Short starvation is counted, not reported as source loss; concealment ramps to zero. Confirmed disconnect or 250 ms starvation changes state. Five-second queue/drop/retry statistics and timestamped startup logs. No native rebuild. Timing and audio quality require hardware validation; counters are diagnostic estimates. Existing relay unit tests unchanged.
