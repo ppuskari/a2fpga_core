@@ -2,7 +2,11 @@
 // starting at native line 242; right border belongs to preceding native line.
 // Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1194
+    parameter [11:0] FIRST_TICK = 12'd1194,
+    parameter [11:0] FULL_FIRST_TICK = 12'd1162,
+    parameter [11:0] FULL_RIGHT_TICK = 12'd264,
+    parameter [9:0] FULL_EDGE = 10'd645,
+    parameter [6:0] FULL_RATE = 7'd15
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -26,9 +30,19 @@ module gs_border_history #(
     reg [5:0] phase;
     reg [4:0] last_state;
     reg [17:0] last_pos;
-    wire [6:0] phase_sum = {1'b0,phase} + 7'd16;
-    wire right = tick < 12'd132;
-    wire left_active = tick >= FIRST_TICK;
+    // Full top/bottom rows have no SHR content. Map the entire 48-slot
+    // aperture independently of the 640-pixel active/side-border geometry.
+    // The right segment belongs to the previous native row, including
+    // the 261->0 transition and the lower-border 219->220 transition.
+    // Preserve the existing side geometry for native rows 0..199.
+    wire full_row = row >= 242 || (row >= 200 && row < 220);
+    wire full_prev = row > 242 || row == 0 || (row > 200 && row <= 220);
+    wire full_prev_next = line > 242 || line == 0 || (line > 200 && line <= 220);
+    wire [11:0] left_start = full_row ? FULL_FIRST_TICK : FIRST_TICK;
+    wire right = tick < (full_prev ? FULL_RIGHT_TICK : 12'd132);
+    wire left_active = tick >= left_start;
+    wire full_span = right ? full_prev : full_row;
+    wire [6:0] phase_sum = {1'b0,phase} + (full_span ? FULL_RATE : 7'd16);
     wire visible_row = row >= 242 || row < 220;
     wire visible_right = row != 242 && (row > 242 || row <= 220);
     wire [7:0] viewport_row = row >= 242 ? row[7:0]-8'd242 : row[7:0]+8'd20;
@@ -57,7 +71,7 @@ module gs_border_history #(
                 started<=0; bad<=0; count<=0; expected<=242;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
-                row<=line; tick<=0; cap_x<=680; phase<=0;
+                row<=line; tick<=0; cap_x<=full_prev_next ? FULL_EDGE : 10'd680; phase<=0;
                 if (line==242) begin
                     if (started && !bad && expected==242 && count!=0 &&
                         shr && ack2==request) begin
@@ -71,14 +85,14 @@ module gs_border_history #(
                 end
             end else begin
                 if (tick!=4095) tick<=tick+1'b1;
-                // 16 pixels per nominal 53 logic clocks (one slow cycle).
+                // 16 pixels per nominal 53 clocks in normal rows; 15 in full borders.
                 // Phase is a calibration parameter, not a measured VGC lock.
-                if (tick==FIRST_TICK-1'b1) begin
+                if (tick==left_start-1'b1) begin
                     cap_x<=0; phase<=0;
                 end else if (right || left_active) begin
                     if (phase_sum>=53) begin
                         phase<=phase_sum-7'd53;
-                        if ((right && cap_x<719) || (left_active && cap_x<679))
+                        if ((right && cap_x<719) || (left_active && cap_x<(full_row ? FULL_EDGE-1'b1 : 10'd679)))
                             cap_x<=cap_x+1'b1;
                     end else phase<=phase_sum[5:0];
                 end
