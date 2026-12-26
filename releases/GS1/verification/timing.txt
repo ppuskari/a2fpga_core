@@ -1,0 +1,7 @@
+Setup violated endpoints 0
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 122.061 MHz
+clk_sdram target 108.000 MHz, achieved 125.086 MHz
+clk_logic target 54.000 MHz, achieved 57.827 MHz
+clk_pixel target 27.000 MHz, achieved 42.004 MHz
+R9B6 timing PASS. All reported TNS and violation counts are zero.

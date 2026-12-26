@@ -1,0 +1,69 @@
+universal02
+  Logic                       | 19594/20736                         |  95%
+  Register                    | 10775/15915                         |  68%
+  CLS                         | 10217/10368                         |  99%
+  BSRAM                       | 45/46                               | 98%
+  DSP                         | 16.5/24                             | 69%
+Setup violated endpoints 0
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 76.093 MHz
+clk_sdram target 108.000 MHz, achieved 125.487 MHz
+clk_logic target 54.000 MHz, achieved 57.694 MHz
+clk_pixel target 27.000 MHz, achieved 39.000 MHz
+R9B6 timing PASS. All reported TNS and violation counts are zero.
+
+videx02
+  Logic                       | 19212/20736                         |  93%
+  Register                    | 10432/15915                         |  66%
+  CLS                         | 10110/10368                         |  98%
+  BSRAM                       | 42/46                               | 92%
+  DSP                         | 16.25/24                            | 68%
+Setup violated endpoints 0
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 79.255 MHz
+clk_sdram target 108.000 MHz, achieved 111.895 MHz
+clk_logic target 54.000 MHz, achieved 54.760 MHz
+clk_pixel target 27.000 MHz, achieved 40.167 MHz
+R9B6 timing PASS. All reported TNS and violation counts are zero.
+
+ssc02
+  Logic                       | 19325/20736                         |  94%
+  Register                    | 10607/15915                         |  67%
+  CLS                         | 10229/10368                         |  99%
+  BSRAM                       | 44/46                               | 96%
+  DSP                         | 16.5/24                             | 69%
+Setup violated endpoints 408
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 87.780 MHz
+clk_sdram target 108.000 MHz, achieved 114.473 MHz
+clk_logic target 54.000 MHz, achieved 49.199 MHz
+clk_pixel target 27.000 MHz, achieved 34.540 MHz
+Timing unverified or failed. Missing set() set() set(). Violations ['Setup', 'clk_logic', 'clk_logic Setup -220.808 408']
+
+combo02
+  Logic                       | 18970/20736                         |  92%
+  Register                    | 10264/15915                         |  65%
+  CLS                         | 10074/10368                         |  98%
+  BSRAM                       | 41/46                               | 90%
+  DSP                         | 16.25/24                            | 68%
+Setup violated endpoints 46
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 95.675 MHz
+clk_sdram target 108.000 MHz, achieved 115.708 MHz
+clk_logic target 54.000 MHz, achieved 52.015 MHz
+clk_pixel target 27.000 MHz, achieved 37.846 MHz
+Timing unverified or failed. Missing set() set() set(). Violations ['Setup', 'clk_logic', 'clk_logic Setup -8.973 46']
+
+route22
+  Logic                       | 18970/20736                         |  92%
+  Register                    | 10264/15915                         |  65%
+  CLS                         | 10055/10368                         |  97%
+  BSRAM                       | 41/46                               | 90%
+  DSP                         | 16.25/24                            | 68%
+Setup violated endpoints 0
+Hold violated endpoints 0
+spi_sclk target 20.000 MHz, achieved 122.061 MHz
+clk_sdram target 108.000 MHz, achieved 125.086 MHz
+clk_logic target 54.000 MHz, achieved 57.827 MHz
+clk_pixel target 27.000 MHz, achieved 42.004 MHz
+R9B6 timing PASS. All reported TNS and violation counts are zero.

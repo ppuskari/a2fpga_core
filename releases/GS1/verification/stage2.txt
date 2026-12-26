@@ -1,0 +1,16 @@
+GS1 Stage2 firmware_host
+Source 6dd718e7812068535a9b070a90bb3211cbf00ba6
+Bouffalo SDK v2.3.27 (f63a66573fecd4ecbb53f68097b63e50c4631c82)
+Xuantie 2.10.2 GCC 10.4.0, CHIP=bl616 BOARD=bl616dk
+GS1 profile with boot-volume gateway, 20 MHz firmware SPI default
+Length 493680 bytes
+39 marker checks passed. Independent PowerShell 7 build matches after normalizing build times.
+Memory region         Used Size  Region Size  %age Used
+       fw_header:         256 B         4 KB      6.25%
+      rom_header:        4542 B         6 KB     73.93%
+             rom:        473 KB         4 MB     11.55%
+     ram_nocache:       52512 B       415 KB     12.36%
+             ram:      343312 B       415 KB     80.79%
+       ram_psram:          0 GB         4 MB      0.00%
+        ram_wifi:       39344 B        64 KB     60.03%
+      hbn_memory:         128 B         4 KB      3.12%

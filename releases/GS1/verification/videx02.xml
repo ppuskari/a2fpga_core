@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Module name="top" Register="559" Alu="560" Lut="772" Ssram="8" T_Register="10432(559)" T_Alu="2515(560)" T_Lut="15230(772)" T_MULT9X9="3(0)" T_MULT18X18="7(0)" T_MULTADDALU18X18="12(0)" T_Bsram="42(0)" T_Ssram="198(8)" T_ROM16="24(0)">
+ <SubModule name="clk_logic_inst"/>
+ <SubModule name="clk_hdmi_inst"/>
+ <SubModule name="cdc_a2reset" Register="3" T_Register="3(3)"/>
+ <SubModule name="sdram_ports" Lut="12" T_Register="544(0)" T_Alu="28(0)" T_Lut="350(12)">
+  <SubModule name="sdram_inst" Register="544" Alu="28" Lut="338" T_Register="544(544)" T_Alu="28(28)" T_Lut="338(338)"/>
+ </SubModule>
+ <SubModule name="mem_cdc[0].cdc_inst" Register="72" Alu="4" Lut="13" Ssram="8" T_Register="72(72)" T_Alu="4(4)" T_Lut="13(13)" T_Ssram="8(8)"/>
+ <SubModule name="mem_cdc[1].cdc_inst" Register="15" Lut="6" T_Register="15(15)" T_Lut="6(6)"/>
+ <SubModule name="mem_cdc[2].cdc_inst" Register="72" Alu="4" Lut="13" Ssram="8" T_Register="72(72)" T_Alu="4(4)" T_Lut="13(13)" T_Ssram="8(8)"/>
+ <SubModule name="mem_cdc[3].cdc_inst" Register="103" Alu="4" Lut="13" Ssram="8" T_Register="103(103)" T_Alu="4(4)" T_Lut="13(13)" T_Ssram="8(8)"/>
+ <SubModule name="mem_cdc[4].cdc_inst" Register="67" Alu="4" Lut="13" Ssram="8" T_Register="67(67)" T_Alu="4(4)" T_Lut="13(13)" T_Ssram="8(8)"/>
+ <SubModule name="mem_cdc[5].cdc_inst" Register="45" Alu="4" Lut="12" T_Register="45(45)" T_Alu="4(4)" T_Lut="12(12)"/>
+ <SubModule name="mem_cdc[6].cdc_inst" Register="109" Alu="4" Lut="13" Ssram="8" T_Register="109(109)" T_Alu="4(4)" T_Lut="13(13)" T_Ssram="8(8)"/>
+ <SubModule name="apple_bus" Register="93" Alu="11" Lut="454" T_Register="117(93)" T_Alu="11(11)" T_Lut="462(454)">
+  <SubModule name="a2bus_timing_inst" Lut="1" T_Register="24(0)" T_Lut="8(1)">
+   <SubModule name="gen_denoise.cdc_phi0" Register="8" Lut="2" T_Register="8(8)" T_Lut="2(2)"/>
+   <SubModule name="gen_denoise.cdc_phi1" Register="8" Lut="3" T_Register="8(8)" T_Lut="3(3)"/>
+   <SubModule name="gen_denoise.cdc_7M" Register="8" Lut="2" T_Register="8(8)" T_Lut="2(2)"/>
+  </SubModule>
+ </SubModule>
+ <SubModule name="apple_memory" Register="550" Alu="23" Lut="853" T_Register="550(550)" T_Alu="23(23)" T_Lut="853(853)"/>
+ <SubModule name="slotmaker" Register="75" Lut="57" Ssram="16" T_Register="75(75)" T_Lut="57(57)" T_Ssram="16(16)"/>
+ <SubModule name="storage_arb" Register="285" Lut="160" T_Register="285(285)" T_Lut="160(160)"/>
+ <SubModule name="diskii" Register="35" Lut="70" T_Register="143(35)" T_Alu="44(0)" T_Lut="352(70)" T_MULT9X9="2(0)" T_Bsram="1(0)">
+  <SubModule name="ram_disk_mux" Lut="23" T_Lut="23(23)"/>
+  <SubModule name="drive_1" Register="54" Alu="22" Lut="112" MULT9X9="1" T_Register="54(54)" T_Alu="22(22)" T_Lut="112(112)" T_MULT9X9="1(1)"/>
+  <SubModule name="drive_2" Register="54" Alu="22" Lut="147" MULT9X9="1" T_Register="54(54)" T_Alu="22(22)" T_Lut="147(147)" T_MULT9X9="1(1)"/>
+  <SubModule name="diskrom" Bsram="1" T_Bsram="1(1)"/>
+ </SubModule>
+ <SubModule name="hdd" Register="168" Lut="310" Bsram="1" T_Register="168(168)" T_Lut="310(310)" T_Bsram="1(1)"/>
+ <SubModule name="bl616_spi" Register="791" Alu="69" Lut="1055" Bsram="3" Ssram="62" T_Register="1086(791)" T_Alu="92(69)" T_Lut="1701(1055)" T_Bsram="4(3)" T_Ssram="62(62)">
+  <SubModule name="proto" Register="177" Lut="502" T_Register="177(177)" T_Lut="502(502)"/>
+  <SubModule name="stream_lease_control" Register="47" Alu="23" Lut="40" T_Register="47(47)" T_Alu="23(23)" T_Lut="40(40)"/>
+  <SubModule name="sd_burst_inst" Register="16" Lut="31" Bsram="1" T_Register="16(16)" T_Lut="31(31)" T_Bsram="1(1)"/>
+  <SubModule name="fpga_sd_spi_inst" Register="38" Lut="44" T_Register="38(38)" T_Lut="44(44)"/>
+  <SubModule name="debounce_a2reset" Register="15" Lut="27" T_Register="15(15)" T_Lut="27(27)"/>
+  <SubModule name="system_reset_release" Register="2" Lut="2" T_Register="2(2)" T_Lut="2(2)"/>
+ </SubModule>
+ <SubModule name="mcu_status_led_inst" Register="58" Alu="25" Lut="77" T_Register="58(58)" T_Alu="25(25)" T_Lut="77(77)"/>
+ <SubModule name="ws2812_inst" Register="56" Alu="8" Lut="107" T_Register="56(56)" T_Alu="8(8)" T_Lut="107(107)"/>
+ <SubModule name="scan_timer" Register="45" Alu="31" Lut="92" T_Register="45(45)" T_Alu="31(31)" T_Lut="92(92)"/>
+ <SubModule name="apple_video_gen" Register="227" Alu="16" Lut="541" Bsram="1" ROM16="24" T_Register="227(227)" T_Alu="16(16)" T_Lut="541(541)" T_Bsram="1(1)" T_ROM16="24(24)"/>
+ <SubModule name="apple_fb_writer" Register="29" Lut="5" T_Register="29(29)" T_Lut="5(5)"/>
+ <SubModule name="vgc_gen" Register="136" Alu="17" Lut="205" Ssram="3" T_Register="136(136)" T_Alu="17(17)" T_Lut="205(205)" T_Ssram="3(3)"/>
+ <SubModule name="vgc_fb_writer" Register="15" Lut="5" T_Register="15(15)" T_Lut="5(5)"/>
+ <SubModule name="cyclo_detect" Register="9" Alu="4" Lut="21" T_Register="9(9)" T_Alu="4(4)" T_Lut="21(21)"/>
+ <SubModule name="history" Register="142" Alu="46" Lut="289" Bsram="2" T_Register="142(142)" T_Alu="46(46)" T_Lut="289(289)" T_Bsram="2(2)"/>
+ <SubModule name="sdram_framebuffer" Register="259" Alu="113" Lut="514" MULT18X18="1" Bsram="4" Ssram="11" T_Register="259(259)" T_Alu="113(113)" T_Lut="514(514)" T_MULT18X18="1(1)" T_Bsram="4(4)" T_Ssram="11(11)"/>
+ <SubModule name="media_mailbox" Register="192" Alu="116" Lut="312" Bsram="2" T_Register="192(192)" T_Alu="116(116)" T_Lut="312(312)" T_Bsram="2(2)"/>
+ <SubModule name="mcu_stereo_pcm" Register="159" Alu="95" Lut="174" Bsram="4" T_Register="159(159)" T_Alu="95(95)" T_Lut="174(174)" T_Bsram="4(4)"/>
+ <SubModule name="sg" Register="198" Alu="65" Lut="339" Bsram="1" T_Register="1077(198)" T_Alu="323(65)" T_Lut="1950(339)" T_MULT9X9="1(0)" T_Bsram="3(1)" T_Ssram="47(0)">
+  <SubModule name="gen_glu_direct.transport" Register="45" Lut="81" Ssram="7" T_Register="45(45)" T_Lut="81(81)" T_Ssram="7(7)"/>
+  <SubModule name="doc5503" Register="501" Alu="115" Lut="822" MULT9X9="1" T_Register="834(501)" T_Alu="258(115)" T_Lut="1530(822)" T_MULT9X9="1(1)" T_Bsram="2(0)" T_Ssram="40(0)">
+   <SubModule name="fl_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="fh_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="vol_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="wds_ram" Ssram="4" T_Ssram="4(4)"/>
+   <SubModule name="wtp_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="control_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="rts_ram" Lut="8" Ssram="4" T_Lut="8(8)" T_Ssram="4(4)"/>
+   <SubModule name="acc_ram" Lut="24" Ssram="12" T_Lut="24(24)" T_Ssram="12(12)"/>
+   <SubModule name="gen_native_stream.cursor" Register="333" Alu="143" Lut="636" Bsram="2" T_Register="333(333)" T_Alu="143(143)" T_Lut="636(636)" T_Bsram="2(2)"/>
+  </SubModule>
+ </SubModule>
+ <SubModule name="mockingboard" Register="1" Alu="34" Lut="3" T_Register="908(1)" T_Alu="63(34)" T_Lut="1457(3)" T_MULT18X18="2(0)">
+  <SubModule name="speech_socket" Register="38" Alu="21" Lut="17" T_Register="75(38)" T_Alu="21(21)" T_Lut="123(17)" T_MULT18X18="2(0)">
+   <SubModule name="gen_p10_hybrid.controller" Register="37" Lut="106" MULT18X18="2" T_Register="37(37)" T_Lut="106(106)" T_MULT18X18="2(2)"/>
+  </SubModule>
+  <SubModule name="m6522_left" Register="168" Lut="304" T_Register="168(168)" T_Lut="304(304)"/>
+  <SubModule name="psg_left" Register="220" Alu="4" Lut="361" T_Register="220(220)" T_Alu="4(4)" T_Lut="361(361)"/>
+  <SubModule name="ay_capture_left" Register="27" Lut="4" T_Register="27(27)" T_Lut="4(4)"/>
+  <SubModule name="m6522_right" Register="170" Lut="295" T_Register="170(170)" T_Lut="295(295)"/>
+  <SubModule name="psg_right" Register="220" Alu="4" Lut="363" T_Register="220(220)" T_Alu="4(4)" T_Lut="363(363)"/>
+  <SubModule name="ay_capture_right" Register="27" Lut="4" T_Register="27(27)" T_Lut="4(4)"/>
+ </SubModule>
+ <SubModule name="ssi263_hybrid" Register="208" Alu="112" Lut="222" Bsram="4" T_Register="208(208)" T_Alu="112(112)" T_Lut="222(222)" T_Bsram="4(4)"/>
+ <SubModule name="gen_mb_doc_audio.bridge" Register="1205" Alu="134" Lut="2200" MULTADDALU18X18="1" Bsram="4" Ssram="7" T_Register="1205(1205)" T_Alu="134(134)" T_Lut="2200(2200)" T_MULTADDALU18X18="1(1)" T_Bsram="4(4)" T_Ssram="7(7)"/>
+ <SubModule name="gen_ssc.superserial" Register="5" Alu="3" Lut="12" T_Register="162(5)" T_Alu="9(3)" T_Lut="205(12)" T_Bsram="1(0)">
+  <SubModule name="rom" Bsram="1" T_Bsram="1(1)"/>
+  <SubModule name="COM2" Register="67" Lut="50" T_Register="157(67)" T_Alu="6(0)" T_Lut="193(50)">
+   <SubModule name="uart_rx_inst" Register="46" Alu="3" Lut="80" T_Register="46(46)" T_Alu="3(3)" T_Lut="80(80)"/>
+   <SubModule name="uart_tx_inst" Register="44" Alu="3" Lut="63" T_Register="44(44)" T_Alu="3(3)" T_Lut="63(63)"/>
+  </SubModule>
+ </SubModule>
+ <SubModule name="gen_uthernet2.uthernet2" Register="64" Alu="7" Lut="101" Bsram="9" T_Register="64(64)" T_Alu="7(7)" T_Lut="101(101)" T_Bsram="9(9)"/>
+ <SubModule name="apple_speaker" Register="23" Lut="34" T_Register="23(23)" T_Lut="34(34)"/>
+ <SubModule name="audio_timing" Register="25" Lut="50" T_Register="25(25)" T_Lut="50(50)"/>
+ <SubModule name="audio_out" Register="109" Alu="43" Lut="59" T_Register="610(109)" T_Alu="548(43)" T_Lut="329(59)" T_MULT18X18="4(0)" T_MULTADDALU18X18="11(0)">
+  <SubModule name="IIR_filter" Register="133" Alu="40" Lut="39" MULT18X18="1" MULTADDALU18X18="2" T_Register="371(133)" T_Alu="271(40)" T_Lut="158(39)" T_MULT18X18="4(1)" T_MULTADDALU18X18="11(2)">
+   <SubModule name="iir_tap_0" Register="80" Alu="112" Lut="40" MULT18X18="1" MULTADDALU18X18="3" T_Register="80(80)" T_Alu="112(112)" T_Lut="40(40)" T_MULT18X18="1(1)" T_MULTADDALU18X18="3(3)"/>
+   <SubModule name="iir_tap_1" Register="80" Alu="80" Lut="40" MULT18X18="1" MULTADDALU18X18="3" T_Register="80(80)" T_Alu="80(80)" T_Lut="40(40)" T_MULT18X18="1(1)" T_MULTADDALU18X18="3(3)"/>
+   <SubModule name="iir_tap_2" Register="78" Alu="39" Lut="39" MULT18X18="1" MULTADDALU18X18="3" T_Register="78(78)" T_Alu="39(39)" T_Lut="39(39)" T_MULT18X18="1(1)" T_MULTADDALU18X18="3(3)"/>
+  </SubModule>
+  <SubModule name="dcb_l" Register="65" Alu="117" Lut="56" T_Register="65(65)" T_Alu="117(117)" T_Lut="56(56)"/>
+  <SubModule name="dcb_r" Register="65" Alu="117" Lut="56" T_Register="65(65)" T_Alu="117(117)" T_Lut="56(56)"/>
+ </SubModule>
+ <SubModule name="a7_capture" Register="164" Alu="6" Lut="199" Bsram="2" Ssram="4" T_Register="164(164)" T_Alu="6(6)" T_Lut="199(199)" T_Bsram="2(2)" T_Ssram="4(4)"/>
+ <SubModule name="hdmi" Register="64" Lut="52" T_Register="631(64)" T_Alu="60(0)" T_Lut="1014(52)">
+  <SubModule name="true_hdmi_output.packet_picker" Register="438" Lut="332" T_Register="480(438)" T_Alu="20(0)" T_Lut="340(332)">
+   <SubModule name="audio_clock_regeneration_packet" Register="42" Alu="20" Lut="8" T_Register="42(42)" T_Alu="20(20)" T_Lut="8(8)"/>
+  </SubModule>
+  <SubModule name="true_hdmi_output.packet_assembler" Register="45" Alu="4" Lut="348" T_Register="45(45)" T_Alu="4(4)" T_Lut="348(348)"/>
+  <SubModule name="tmds_gen[0].tmds_channel" Register="14" Alu="12" Lut="99" T_Register="14(14)" T_Alu="12(12)" T_Lut="99(99)"/>
+  <SubModule name="tmds_gen[1].tmds_channel" Register="14" Alu="12" Lut="86" T_Register="14(14)" T_Alu="12(12)" T_Lut="86(86)"/>
+  <SubModule name="tmds_gen[2].tmds_channel" Register="14" Alu="12" Lut="89" T_Register="14(14)" T_Alu="12(12)" T_Lut="89(89)"/>
+  <SubModule name="serializer"/>
+ </SubModule>
+ <SubModule name="debounce_a2reset" Register="15" Lut="27" T_Register="15(15)" T_Lut="27(27)"/>
+</Module>

@@ -1,0 +1,165 @@
+test_cancel_and_snapshot_change (test_a5.A5.test_cancel_and_snapshot_change) ... ok
+test_client_owned_recovery (test_a5.A5.test_client_owned_recovery) ... ok
+test_complete_500 (test_a5.A5.test_complete_500) ... ok
+test_icy_metadata (test_a5.A5.test_icy_metadata) ... ok
+test_bounded_startup_and_independent_sessions (test_a5r1.Pacing.test_bounded_startup_and_independent_sessions) ... ok
+test_legacy_and_paced_open (test_a5r1.Pacing.test_legacy_and_paced_open) ... ok
+test_send_timeout_diagnostics_and_legacy_timeout (test_a5r1.Pacing.test_send_timeout_diagnostics_and_legacy_timeout) ... ok
+test_periodic_report_keeps_gap_boundary (test_a5r1.Timing.test_periodic_report_keeps_gap_boundary) ... ok
+test_read_vs_send_and_throttle (test_a5r1.Timing.test_read_vs_send_and_throttle) ... ok
+test_poll (test_a5r2.RouteUDP.test_poll) ... ok
+test_audio_idle_audio_same_tcp_session (test_a5r3.PersistentCapture.test_audio_idle_audio_same_tcp_session) ... AXCAP OPEN TEST-IP -> TEST-IP ID=3F3FE3CC
+AXCAP ROUTE TEST-IP ID=3F3FE3CC PRIME_MS=64.4
+AXCAP PLAY TEST-IP ID=3F3FE3CC SINK_OPEN_MS=0.2
+AXCAP END TEST-IP: client closed
+AXCAP STAT TEST-IP ID=3F3FE3CC PLAY=1 Q=0/48 HIGH=12 RX=970 TX=970 STARTDROP=0 ACTDROP=0
+AXCAP CLOSE TEST-IP BLOCKS=970 DROP=0
+AXCAP STAT TEST-IP ID=3F3FE3CC PLAY=0 Q=0/48 HIGH=12 RX=970 TX=970 STARTDROP=0 ACTDROP=0
+ok
+test_driver_error_is_not_silenced (test_a5r3.PersistentCapture.test_driver_error_is_not_silenced) ... ok
+test_gain (test_a5r3.PersistentCapture.test_gain) ... ok
+test_status_and_drop_phases (test_a5r3.PersistentCapture.test_status_and_drop_phases) ... ok
+test_limit (test_a5r4.ServoTests.test_limit) ... ok
+test_low_queue_fills_and_high_drains (test_a5r4.ServoTests.test_low_queue_fills_and_high_drains) ... ok
+test_stall_hold_and_disconnect (test_a5r4.ServoTests.test_stall_hold_and_disconnect) ... ok
+test_listener_queue_bounds_and_isolation (test_a6_publish.PublishTests.test_listener_queue_bounds_and_isolation) ... ok
+test_listener_reconnect_after_eof (test_a6_publish.PublishTests.test_listener_reconnect_after_eof) ... AXSUB reconnect in 0.001s: source temporarily unavailable
+AXSUB reconnect in 0.001s: server restarted
+ok
+test_publish_and_subscribe_exact_pcm (test_a6_publish.PublishTests.test_publish_and_subscribe_exact_pcm) ... AXPUB OPEN TEST-IP
+AXSUB OPEN TEST-IP <- TEST-IP
+AXA6 END TEST-IP: client closed
+AXPUB CLOSE TEST-IP RX=16
+AXA6 END TEST-IP: publisher closed
+AXSUB CLOSE TEST-IP TX=16 DROP=0
+ok
+test_reject_unauthorized_and_malformed_open (test_a6_publish.PublishTests.test_reject_unauthorized_and_malformed_open) ... AXA6 END TEST-IP: publisher not authorized or already active
+AXA6 END TEST-IP: bad A6 OPEN CRC
+AXPUB OPEN TEST-IP
+AXA6 END TEST-IP: publisher not authorized or already active
+AXA6 END TEST-IP: source unavailable or not authorized
+AXA6 END TEST-IP: client closed
+AXPUB CLOSE TEST-IP RX=0
+ok
+test_attenuation (test_audiofx.AudioFXTests.test_attenuation) ... ok
+test_clip (test_audiofx.AudioFXTests.test_clip) ... ok
+test_invalid (test_audiofx.AudioFXTests.test_invalid) ... ok
+test_unity (test_audiofx.AudioFXTests.test_unity) ... ok
+test_atomic (test_audiofx_control.TestChain.test_atomic) ... ok
+test_bypass (test_audiofx_control.TestChain.test_bypass) ... ok
+test_gain (test_audiofx_control.TestChain.test_gain) ... ok
+test_invalid (test_audiofx_control.TestChain.test_invalid) ... ok
+test_bounded_queue (test_capture.CaptureTests.test_bounded_queue) ... ok
+test_new_radio_selection_not_overwritten_on_disconnect (test_capture.CaptureTests.test_new_radio_selection_not_overwritten_on_disconnect) ... AXCAP OPEN TEST-IP -> TEST-IP ID=3F82FA64
+AXCAP ROUTE TEST-IP ID=3F82FA64 PRIME_MS=0.2
+AXCAP END TEST-IP: client closed
+AXCAP STAT TEST-IP ID=3F82FA64 PLAY=0 Q=0/48 HIGH=12 RX=12 TX=0 STARTDROP=0 ACTDROP=0
+AXCAP CLOSE TEST-IP BLOCKS=12 DROP=0
+ok
+test_reject_unauthorized_and_bad_crc (test_capture.CaptureTests.test_reject_unauthorized_and_bad_crc) ... AXCAP END TEST-IP: capture route not authorized
+ok
+test_uplink_and_unchanged_sink (test_capture.CaptureTests.test_uplink_and_unchanged_sink) ... AXCAP OPEN TEST-IP -> TEST-IP ID=3FBE456D
+AXCAP ROUTE TEST-IP ID=3FBE456D PRIME_MS=2.4
+AXCAP PLAY TEST-IP ID=3FBE456D SINK_OPEN_MS=0.1
+AXCAP END TEST-IP: client closed
+AXCAP STAT TEST-IP ID=3FBE456D PLAY=1 Q=0/48 HIGH=12 RX=12 TX=6 STARTDROP=0 ACTDROP=0
+AXCAP CLOSE TEST-IP BLOCKS=12 DROP=0
+AXCAP STAT TEST-IP ID=3FBE456D PLAY=0 Q=0/48 HIGH=12 RX=12 TX=7 STARTDROP=0 ACTDROP=0
+ok
+test_closed_gateway_and_broadcast_error (test_control_center.DiscoveryTests.test_closed_gateway_and_broadcast_error) ... ok
+test_known_gateway_without_local_broadcast (test_control_center.DiscoveryTests.test_known_gateway_without_local_broadcast) ... ok
+test_config (test_control_center.HostTests.test_config) ... ok
+test_dual_homed_and_persisted_directories (test_control_center.HostTests.test_dual_homed_and_persisted_directories) ... ok
+test_service_lifecycle (test_control_center.HostTests.test_service_lifecycle) ... ok
+test_cancel_before_prefill (test_control_center.RadioBufferTests.test_cancel_before_prefill) ... ok
+test_decoder_failure_drains_available_pcm_then_surfaces_error (test_control_center.RadioBufferTests.test_decoder_failure_drains_available_pcm_then_surfaces_error) ... ok
+test_fragmented_pcm_and_cancellation (test_control_center.RadioBufferTests.test_fragmented_pcm_and_cancellation) ... ok
+test_independent_streams_and_bounded_fifo (test_control_center.RadioBufferTests.test_independent_streams_and_bounded_fifo) ... ok
+test_malformed_frame_no_retry (test_control_center.ReceiverTests.test_malformed_frame_no_retry) ... ok
+test_native_command (test_control_center.ReceiverTests.test_native_command) ... ok
+test_reconnect_and_pcm (test_control_center.ReceiverTests.test_reconnect_and_pcm) ... ok
+test_client_sentinels (test_live_directory.DirectoryTests.test_client_sentinels) ... ok
+test_keyword_union (test_live_directory.DirectoryTests.test_keyword_union) ... ok
+test_live_gateway (test_live_directory.DirectoryTests.test_live_gateway) ... AXDIR radio-browser RESULTS=500
+ok
+test_modern_500 (test_live_directory.DirectoryTests.test_modern_500) ... AXDIR internet-radio PAGE=1 ROWS=25 TOTAL=25 MORE=1
+AXDIR internet-radio PAGE=2 ROWS=25 TOTAL=50 MORE=1
+AXDIR internet-radio PAGE=3 ROWS=25 TOTAL=75 MORE=1
+AXDIR internet-radio PAGE=4 ROWS=25 TOTAL=100 MORE=1
+AXDIR internet-radio PAGE=5 ROWS=25 TOTAL=125 MORE=1
+AXDIR internet-radio PAGE=6 ROWS=25 TOTAL=150 MORE=1
+AXDIR internet-radio PAGE=7 ROWS=25 TOTAL=175 MORE=1
+AXDIR internet-radio PAGE=8 ROWS=25 TOTAL=200 MORE=1
+AXDIR internet-radio PAGE=9 ROWS=25 TOTAL=225 MORE=1
+AXDIR internet-radio PAGE=10 ROWS=25 TOTAL=250 MORE=1
+AXDIR internet-radio PAGE=11 ROWS=25 TOTAL=275 MORE=1
+AXDIR internet-radio PAGE=12 ROWS=25 TOTAL=300 MORE=1
+AXDIR internet-radio PAGE=13 ROWS=25 TOTAL=325 MORE=1
+AXDIR internet-radio PAGE=14 ROWS=25 TOTAL=350 MORE=1
+AXDIR internet-radio PAGE=15 ROWS=25 TOTAL=375 MORE=1
+AXDIR internet-radio PAGE=16 ROWS=25 TOTAL=400 MORE=1
+AXDIR internet-radio PAGE=17 ROWS=25 TOTAL=425 MORE=1
+AXDIR internet-radio PAGE=18 ROWS=25 TOTAL=450 MORE=1
+AXDIR internet-radio PAGE=19 ROWS=25 TOTAL=475 MORE=1
+AXDIR internet-radio PAGE=20 ROWS=25 TOTAL=500 MORE=1
+ok
+test_ported_parser_500 (test_live_directory.DirectoryTests.test_ported_parser_500) ... ok
+test_private_literal_rejection (test_live_directory.DirectoryTests.test_private_literal_rejection) ... ok
+test_redesigned_direct_stream_and_htmx (test_live_directory.DirectoryTests.test_redesigned_direct_stream_and_htmx) ... AXDIR internet-radio PAGE=1 ROWS=1 TOTAL=1 MORE=1
+AXDIR internet-radio PAGE=2 ROWS=1 TOTAL=2 MORE=0
+ok
+test_wire (test_m11_audio_replay.ReplayTest.test_wire) ... ok
+test_bad_id_and_length (test_radio_control.GatewayTest.test_bad_id_and_length) ... ok
+test_caps (test_radio_control.GatewayTest.test_caps) ... ok
+test_pages (test_radio_control.GatewayTest.test_pages) ... ok
+test_selection_isolated_from_active (test_radio_control.GatewayTest.test_selection_isolated_from_active) ... ok
+test_control_and_discovery (test_resource.ResourceTests.test_control_and_discovery) ... ok
+test_catalog (test_resource_a2.A2Tests.test_catalog) ... ok
+test_import (test_resource_a2.A2Tests.test_import) ... ok
+test_internet_radio_import (test_resource_a2.A2Tests.test_internet_radio_import) ... ok
+test_lookup (test_resource_a2.A2Tests.test_lookup) ... ok
+test_pcm_iterator (test_resource_a2.A2Tests.test_pcm_iterator) ... ok
+test_persistence (test_resource_a2.A2Tests.test_persistence) ... ok
+test_route (test_resource_a2.A2Tests.test_route) ... ok
+
+----------------------------------------------------------------------
+Ran 65 tests in 12.396s
+
+OK
+SKIP entry 4: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 5: non-public IP
+SKIP entry 6: non-public IP
+SKIP entry 7: local hostname
+SKIP entry 8: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 9: playlist URL: supply resolved audio stream or downloaded playlist
+SKIP entry 4: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 5: non-public IP
+SKIP entry 6: non-public IP
+SKIP entry 7: local hostname
+SKIP entry 8: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 9: playlist URL: supply resolved audio stream or downloaded playlist
+SKIP entry 4: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 5: non-public IP
+SKIP entry 6: non-public IP
+SKIP entry 7: local hostname
+SKIP entry 8: URL must be HTTP(S), without credentials or fragment; HTTP requires --allow-http
+SKIP entry 9: playlist URL: supply resolved audio stream or downloaded playlist
+test_bounded (test_relay.RelayTests.test_bounded) ... ok
+test_clear (test_relay.RelayTests.test_clear) ... ok
+test_fades (test_relay.RelayTests.test_fades) ... ok
+test_direct_replay (test_replay_input.ReplayInputTests.test_direct_replay) ... ok
+test_existing_gateway (test_replay_input.ReplayInputTests.test_existing_gateway) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.027s
+
+OK
+cc -O2 -Wall -Wextra -std=c11 -Ivendor engine.c vendor/ayumi.c vendor/ssi263.c vendor/ssi263_synth.c -o engine -lm
+python3 test.py
+2 0 440 Hz
+2 1 440 Hz
+4 0 880 Hz
+4 1 880 Hz
+4 2 880 Hz
+4 3 880 Hz
+PASS

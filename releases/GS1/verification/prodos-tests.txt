@@ -1,0 +1,100 @@
+PASS NMOS slot 2: nine visible entries, page boundary selections, title; real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop
+PASS NMOS slot 3: nine visible entries, page boundary selections, title; real ARM, busy polls, local ProDOS profile creation/read/write/reload, stateless lookup, play and stop
+PASS A2MEDIA P0 SYS: {'bytes': 4658, 'load': '$2000', 'file_type': 'SYS ($FF)', 'sha256': '57b7ebe01e0c76814b4ab37e84ba840556bfcf46a736be6523cb6d1287a35470'}
+PASS native cursor/line/page and Videx passthrough 0xd6b
+PATCH A2MEDIA.SYSTEM 1487 -> 1558 sha256 f661243f5b9e61bf5ef7fa6d953da9fc80ccf471be7315e7529ebcb29b48eb75
+PASS native cursor/line/page and Videx passthrough 0x6ce9
+PASS picker arrow aliases and preserved native keys NTPDIAG.SYSTEM
+PASS NTP paused retry retains jukebox; N advances; escape exits; success advances NTPDIAG.SYSTEM
+PASS NTP busy respects same-song retry ceiling NTPDIAG.SYSTEM
+PASS NTP demand retries and nonfatal prefetch miss NTPDIAG.SYSTEM
+PASS NTP fixed Now Playing title and actual 4/8 channels NTPDIAG.SYSTEM
+PASS NTP original 16-bit paging to entry 492 and back NTPDIAG.SYSTEM
+PATCH NTPDIAG.SYSTEM 19689 -> 19968 sha256 904560b359e4a102cc4a2bacc4b9353dfe291a5036e79dbc82957b67c028bd77
+PASS native cursor/line/page and Videx passthrough 0x6cd0
+PASS picker arrow aliases and preserved native keys A2NTP.BIN
+PASS NTP paused retry retains jukebox; N advances; escape exits; success advances A2NTP.BIN
+PASS NTP busy respects same-song retry ceiling A2NTP.BIN
+PASS NTP demand retries and nonfatal prefetch miss A2NTP.BIN
+PASS NTP fixed Now Playing title and actual 4/8 channels A2NTP.BIN
+PASS NTP original 16-bit paging to entry 492 and back A2NTP.BIN
+PATCH A2NTP.BIN 19664 -> 19943 sha256 e44c02ed880f9d51d20181f981b272a528eb4dcb2633741443d1bdeaa7db9dfb
+PASS native cursor/line/page and Videx passthrough 0x3400
+PATCH A2RADIO.BIN 5120 -> 5384 sha256 8098776d46ffd17cb1ef7f14805f9bd518cb6980eb98d4475cb44d5264c28206
+PASS picker arrow aliases and preserved native keys A2MOD.BIN
+Added NTPR5.SYSTEM 19941 0819c148e601fa2bec092e216682240a90e4d3af4f928fbad3aec35917311895
+PASS picker arrow aliases and preserved native keys A2MOD.SYSTEM
+Added A2MOD.SYSTEM 4658 c0f1f7cfd41ccc2013c3ae25cd129948339f75867b401268d23c0fcb33aa4a3c
+Added A2RADIO.SYSTEM 5338 1b69256a700dca4f62c8f7871b5873561edca15db2167ffa644fa14a9975c543
+VIEW.README     type=FC aux=0801 length=512
+BITSY.BOOT      type=FF aux=2000 length=365
+QUIT.SYSTEM     type=FF aux=2000 length=56
+BASIC.SYSTEM    type=FF aux=0000 length=10240
+COPYIIPLUS.8.4  type=FF aux=2000 length=28114
+BLOCKWARDEN     type=FF aux=2000 length=9264
+CAT.DOCTOR      type=FF aux=2000 length=13583
+UNSHRINK        type=FF aux=2000 length=12468
+CD.EXT          type=F1 aux=4000 length=4864
+FASTDSK         type=06 aux=8E00 length=8960
+FASTDSK.CONF    type=06 aux=8C00 length=512
+FASTDSK.SYSTEM  type=FF aux=2000 length=1402
+MAKE.SMALL.P8   type=FC aux=0801 length=343
+MINIBAS         type=FF aux=0000 length=496
+MR.FIXIT.Y2K    type=FF aux=0000 length=9027
+PRODOS          type=FF aux=0000 length=17128
+README          type=04 aux=0000 length=999
+A2MEDIA.SYSTEM  type=FF aux=2000 length=1558
+NTPDIAG.SYSTEM  type=FF aux=2000 length=19968
+MODOLD.SYSTEM   type=FF aux=2000 length=1572
+A2NTP.BIN       type=06 aux=2000 length=19943
+A2MOD.BIN       type=06 aux=2000 length=5850
+A2RADIO.BIN     type=06 aux=2000 length=5384
+NTPR5.SYSTEM    type=FF aux=2000 length=19941
+A2MOD.SYSTEM    type=FF aux=2000 length=4658
+A2RADIO.SYSTEM  type=FF aux=2000 length=5338
+PASS BASE.po 8388608 85f6eb1bdfbc4aee9dcdbc716196bbfdb3e3a6cec41f8de0eb4b466323c5f336
+NTPDIAG-original 19689 bytes 6ff30d90d34b3a912680797a4be589a6561eb81bac9395e0e3ab913c74179533
+NTPDIAG 19925 bytes 1d3e535627cdbd5a7584c01fef1942461d3f394beaada159ea3ae0c720feef14
+A2NTP-original 19664 bytes 8d9e2ed9e78fd0f8a02ec83419aea8dfe2edffd5b1e314b236f7212f51efa8aa
+A2NTP 19644 bytes 5e666e0c39cdedb801801a317fcfa4584ec92ee0b46ce8cdbb822b1a646fceb5
+PASS M10-A2AUDIO-A7R7R2-UNIFIED-UI.po 0fbdf2e8a91d3f5bb668b36a6aecf7f0ba877275f4dc4438b3df2d67f12949c1
+NTPDIAG.SYSTEM
+PASS 80-col native 12/2/0 entries, long names, two song transitions, 4/8 channels
+PASS 80-col Videx 12/2/0 entries, long names, two song transitions, 4/8 channels
+PASS six-attempt demand retry ceiling
+PASS speculative failures do not terminate playback
+PASS NTP single-key next, natural finish/page transition, stop, cleanup failure, error retry/skip/exit
+PASS reproduced NTP header 1_minute_dead_waltz instruments 1 source maps [0, 1, 2, 3]
+PASS reproduced NTP header alf2 instruments 15 source maps [0, 130, 1, 132]
+PASS reproduced NTP header astro2 instruments 34 source maps [128, 130, 132, 134]
+PASS reproduced NTP header barblues instruments 7 source maps [128, 2, 3, 132]
+PASS reproduced NTP header bass_ic_blues instruments 10 source maps [0, 1, 130, 132]
+PASS reproduced NTP header bassic instruments 10 source maps [0, 1, 130, 132]
+PASS reproduced NTP header dontsay instruments 12 source maps [0, 1, 130, 132]
+PASS reproduced NTP header entertainer instruments 2 source maps [0, 1, 2, 3]
+PASS reproduced NTP header fairy instruments 2 source maps [0, 1, 2, 3]
+PASS reproduced NTP header ska-ville_u_k_ instruments 7 source maps [128, 130, 4, 5]
+PASS reproduced NTP header SKA instruments 7 source maps [128, 130, 4, 5]
+PASS reproduced NTP header stahnd instruments 4 source maps [0, 1, 2, 3]
+PASS reproduced NTP header the_end instruments 4 source maps [0, 1, 130, 132]
+PASS max normalized header, 34-instrument playback references, v0/v1 and malformed mapping rejection
+A2NTP.BIN
+PASS 80-col native 12/2/0 entries, long names, two song transitions, 4/8 channels
+PASS 80-col Videx 12/2/0 entries, long names, two song transitions, 4/8 channels
+PASS six-attempt demand retry ceiling
+PASS speculative failures do not terminate playback
+PASS NTP single-key next, natural finish/page transition, stop, cleanup failure, error retry/skip/exit
+PASS reproduced NTP header 1_minute_dead_waltz instruments 1 source maps [0, 1, 2, 3]
+PASS reproduced NTP header alf2 instruments 15 source maps [0, 130, 1, 132]
+PASS reproduced NTP header astro2 instruments 34 source maps [128, 130, 132, 134]
+PASS reproduced NTP header barblues instruments 7 source maps [128, 2, 3, 132]
+PASS reproduced NTP header bass_ic_blues instruments 10 source maps [0, 1, 130, 132]
+PASS reproduced NTP header bassic instruments 10 source maps [0, 1, 130, 132]
+PASS reproduced NTP header dontsay instruments 12 source maps [0, 1, 130, 132]
+PASS reproduced NTP header entertainer instruments 2 source maps [0, 1, 2, 3]
+PASS reproduced NTP header fairy instruments 2 source maps [0, 1, 2, 3]
+PASS reproduced NTP header ska-ville_u_k_ instruments 7 source maps [128, 130, 4, 5]
+PASS reproduced NTP header SKA instruments 7 source maps [128, 130, 4, 5]
+PASS reproduced NTP header stahnd instruments 4 source maps [0, 1, 2, 3]
+PASS reproduced NTP header the_end instruments 4 source maps [0, 1, 130, 132]
+PASS max normalized header, 34-instrument playback references, v0/v1 and malformed mapping rejection

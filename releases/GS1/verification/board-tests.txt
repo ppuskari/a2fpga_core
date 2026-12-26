@@ -1,0 +1,33 @@
+PASS 500-track shared catalog, both release orders, capacity rejection and actual MOD channels
+PASS A7R1 private SDRAM diagnostic and bit-5 injection
+PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release
+PASS A7R1 private SDRAM diagnostic and bit-5 injection
+PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release
+PASS A7R1 private SDRAM diagnostic and bit-5 injection
+PASS 4.5MiB full staging, verified CRC32, relocated base, MOD canary, partial/corrupt failure and release
+PASS A7 capture: endian, immutable banks, CRC16, full/drop, POP and stop/restart
+tests/a7_audio_capture_tb.sv:98: $finish called at 225040000 (1ps)
+PASS VDIAG MICRO sticky faults, atomic snapshot, ownership, age buckets and clear
+tests/video_doc_diag_tb.sv:75: $finish called at 46720000 (1ps)
+PASS IIgs virtual DOC decode and ownership
+/tmp/tmphrsgqhdh/tb.sv:105: $finish called at 80 (1s)
+PASS M1 slot3: ROMless ID/ready, command sequence/reject/ACK
+PASS M1 slot3: Apple-to-MCU FIFO, full/overflow/reset
+PASS M1 slot3: MCU console injection, counters, test length
+boards/a2n20v2-Enhanced/tests/tb_media_mailbox_slot3.sv:117: $finish called at 2320 (1s)
+PASS M2: reply FIFO, held data through Apple phi0, single pop
+PASS M2: independent upload FIFO, protocol1 ABI, overflow/reset
+boards/a2n20v2-Enhanced/tests/tb_media_mailbox_m2.sv:81: $finish called at 1780 (1s)
+PASS M3 HDMI: MOD unity, stereo, -2 dBFS overlap ceiling, silent-MOD native bypass
+boards/a2n20v2-Enhanced/tests/tb_mcu_pcm_hdmi_mix.sv:62: $finish called at 10000 (1ps)
+PASS PCM HDMI: signed 16-bit L/R order and watermark/underrun
+PASS PCM HDMI: restart after underrun, mute, hard reset
+boards/a2n20v2-Enhanced/tests/tb_mcu_stereo_pcm_bridge.sv:121: $finish called at 1120 (1s)
+PASS Universal gateway parsing, slot mapping and saved-state preservation
+PASS GS1 gateway parsing, slot mapping and saved-state preservation
+PASS A5R2 MCU native: underrun telemetry, UDP retry/peer/CRC/sequence checks, duplicate suppression, timeout, socket reuse, TCP fallback
+PASS A7R1 disconnect, backoff reconnect and cancellation
+PASS A7R2 MOD SPSC queue, overflow, no SPI, reconnect, source switch and WRAM release
+PASS A7 native publisher: old FPGA gate, stale bank flush, partial TCP, CRC fallback, stop and bad bank fail-closed
+BINX/FS equal: header=521 payload=907418 CRC=B1792952
+Gowin BINX tests: PASS

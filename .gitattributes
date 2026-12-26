@@ -14,3 +14,7 @@ releases/**        linguist-vendored
 
 # Preserve FPGA bitstreams byte-for-byte
 *.fs -text linguist-generated
+
+# Keep the release manifest valid with Windows autocrlf.
+releases/GS1/** -text
+releases/GS1/verification/GS1-P2R2* -diff

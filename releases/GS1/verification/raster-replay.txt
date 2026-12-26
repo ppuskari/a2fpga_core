@@ -1,0 +1,36 @@
+mode 0 frame 0 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 0 stretch
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 3 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 1 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 1 badrail
+PASS lock=          0 active=     256000 side=          0 fallback=      89056
+mode 0 frame 4 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 2 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 0 frame 2 early
+PASS lock=          0 active=     256000 side=          0 fallback=      89056
+mode 0 frame 5 normal
+PASS lock=          1 active=     256000 side=      12102 fallback=      76954
+mode 1 frame 0 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 3 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 6 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 1 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 4 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 7 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 2 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 1 frame 5 normal
+PASS lock=          0 active=     245760 side=          0 fallback=      99296
+mode 2 frame 0 badrail
+PASS lock=          0 active=     256000 side=      12102 fallback=      76954

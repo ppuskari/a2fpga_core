@@ -1,5 +1,9 @@
 # A2FPGA Multicard Core
 
+**IIgs Enhanced GS1 test build** · [Deployment ZIP](releases/A2FPGA-GS1-P2R2.zip) · [Setup, tradeoffs and timing](releases/GS1/README.md) · [Individual binaries and disk](releases/GS1/)
+
+Use the GS1 release directory on this branch. The M12 host instructions below still apply to the existing audio services.
+
 **[M12 integration and build guide](docs/M12-INTEGRATION.md)** covers automatic R9B6, AudioFX R6-R1 and M11-A2 replay. The historical bitstreams and Stage2 binary in the build directories predate this integration.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/a2fpga/a2fpga_core)
