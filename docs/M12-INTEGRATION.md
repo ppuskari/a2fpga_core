@@ -35,10 +35,10 @@ The Windows rack publishes another stream. It does not replace the FPGA HDMI sam
 py -3 -m pip install bflb-iot-tool pyserial
 .\M4.ps1 Detect
 $env:A2XBUS_SERVER_IP=Read-Host 'Gateway IPv4'; $env:A2XBUS_RADIO_IP=$env:A2XBUS_SERVER_IP; $env:A2XBUS_PUBLISH_IP=$env:A2XBUS_SERVER_IP; $env:A2XBUS_REMOTE_ROUTE='1'; .\M4.ps1 Build
-.\Build-M4-FPGA.ps1 Build -PlaceOption 0 -RouteOption 2
+.\Build-M4-FPGA.ps1 Build -PlaceOption 1 -RouteOption 2
 ~~~
 
-4. Check the BL616 manifest, target and gateway. Require fresh FPGA reports with all clocks met, no unrouted nets, zero setup/hold violations and zero TNS. If P0/R2 fails timing, discard the output. Try P1/R1 and check the new report independently. The M4 Flash and BuildFlash actions are disabled. For a **reviewed release pair only**, the board programmer's explicit Stage2 operation is shown below. Never use auto mode, Stage1, address zero or full erase for this procedure. With the board disconnected and unpowered, hold UPDATE, connect Debug USB-C and release UPDATE. Verify the BootROM port belongs to this board. Cancel on a target or address mismatch.
+4. Check the BL616 manifest, target and gateway. Require fresh FPGA reports with all clocks met, no unrouted nets, zero setup/hold violations and zero TNS. Use the P1/R2 recording candidate described in research/r9b9/R9B9A.md. Discard any build that fails timing. The M4 Flash and BuildFlash actions are disabled. For a **reviewed release pair only**, the board programmer's explicit Stage2 operation is shown below. Never use auto mode, Stage1, address zero or full erase for this procedure. With the board disconnected and unpowered, hold UPDATE, connect Debug USB-C and release UPDATE. Verify the BootROM port belongs to this board. Cancel on a target or address mismatch.
 
 ~~~powershell
 $b='.\boards\a2n20v2-Enhanced\src\a2n20_bl616'; py -3 "$b\tools\a2n20-mcu-program" --stage2 "$b\firmware_host\build\build_out\a2n20_bl616_host_bl616.bin" --verify-flash
@@ -153,7 +153,7 @@ The replay stream is 44.1 kHz stereo signed 16-bit little-endian in 256-frame bl
 
 ## Version record
 
-Integrated branch **petar/m12-integrated-r9b9a-r6r1-m11a2** combines M12 3064884ea0 with R9B9A 025614fe68. The original M12 baseline includes AudioFX 29301f3177, M11-A2 fc407a8c92 and A7R7R2 2162d9b743. Use the recording image from the isolated R9B9A build. Earlier R9B6 marker instructions and example firmware hashes are historical. Release still requires hardware acceptance, a matched site-configured MCU build, recovery testing and end-to-end checks on the target hosts.
+Integrated branch **petar/m12-integrated-r9b9a-r6r1-m11a2** combines M12 3064884ea0 with R9B9A 7d9a71d02c. The original M12 baseline includes AudioFX 29301f3177, M11-A2 fc407a8c92 and A7R7R2 2162d9b743. Use the recording image from the isolated R9B9A build. Earlier R9B6 marker instructions and example firmware hashes are historical. Release still requires hardware acceptance, a matched site-configured MCU build, recovery testing and end-to-end checks on the target hosts.
 
 ### Local replay self-test
 
