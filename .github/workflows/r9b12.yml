@@ -1,0 +1,19 @@
+name: R9B12 memory return test
+on:
+  push:
+    branches: [petar/m10-raster-r9b12, petar/m10-raster-r9b12l]
+permissions:
+  contents: read
+jobs:
+  cdc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 research/r9b12/check.py -v
+      - run: sudo apt-get update && sudo apt-get install -y verilator
+      - run: |
+          verilator --binary --timing -Wno-fatal --top-module tb -j 2 hdl/memory/mem_port_if.sv hdl/sdram/mem_port_cdc.sv research/r9b12/tb.sv
+          for phase in {0..19}; do ./obj_dir/Vtb +phase=$phase; done

@@ -34,9 +34,8 @@
 // Response path (108 MHz → 54 MHz): 8-entry gray-code FIFO. The ready signal
 // is a 1-cycle pulse at 108 MHz that would be missed by 54 MHz sampling.
 // Burst-2 reads produce 2 consecutive ready pulses requiring buffering.
-// Gray-code pointers with 2FF synchronization ensure CDC robustness
-// regardless of routing delays — only one bit changes per pointer increment,
-// so cross-domain reads never see transient garbage values.
+// Register Gray pointers before crossing. The inter-bit skew to the first
+// synchronizer must still be bounded to less than a source clock period.
 //
 
 module mem_port_cdc #(
@@ -130,7 +129,7 @@ module mem_port_cdc #(
     //   - Only one pointer bit changes per increment → no transient glitches
     //   - 2FF synchronizer handles metastability on the single changing bit
     //   - Empty/full detection works directly on gray-coded values
-    //   - Robust regardless of routing delays (no dependency on path matching)
+    //   - Requires a physical skew bound even with two synchronizer stages
     //
     // Depth 8: absorbs 2FF synchronization latency (~2 client cycles) plus
     // burst-2 buffering with margin.
@@ -146,7 +145,11 @@ module mem_port_cdc #(
     reg [PTR_WIDTH-1:0] fifo_rd_ptr;   // 54 MHz domain
 
     // --- Gray-code conversions ---
-    wire [PTR_WIDTH-1:0] wr_ptr_gray = fifo_wr_ptr ^ (fifo_wr_ptr >> 1);
+    // R9B12: do not cross an XOR of a changing binary counter. Register
+    // the next Gray pointer alongside the binary increment and RAM write.
+    // Keep the two client synchronizer stages and existing response latency.
+    wire [PTR_WIDTH-1:0] wr_bin_next = fifo_wr_ptr + 1'b1;
+    (* syn_preserve=1 *) reg [PTR_WIDTH-1:0] wr_ptr_gray;
     wire [PTR_WIDTH-1:0] rd_ptr_gray = fifo_rd_ptr ^ (fifo_rd_ptr >> 1);
 
     // --- 2FF synchronizer: write pointer → 54 MHz (for empty detection) ---
@@ -176,9 +179,11 @@ module mem_port_cdc #(
     always @(posedge clk_sdram or negedge rst_n) begin
         if (!rst_n) begin
             fifo_wr_ptr <= '0;
+            wr_ptr_gray <= '0;
         end else if (sdram.ready) begin
             fifo_mem[fifo_wr_ptr[FIFO_ADDR_BITS-1:0]] <= sdram.q;
-            fifo_wr_ptr <= fifo_wr_ptr + 1'd1;
+            fifo_wr_ptr <= wr_bin_next;
+            wr_ptr_gray <= wr_bin_next ^ (wr_bin_next >> 1);
         end
     end
 
