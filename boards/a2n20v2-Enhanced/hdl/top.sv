@@ -1167,6 +1167,7 @@ module top #(
 
     scan_timer #(
         .VGC_VERTCNT_LOCK(1),
+        .GUARD_GS_REWIND(1),
         .VGC_VBL_LOCK(1),
         .RESYNC_THRESHOLD(2)
     ) scan_timer (

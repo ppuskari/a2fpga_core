@@ -45,6 +45,7 @@
 module scan_timer #(
     parameter VGC_VERTCNT_LOCK = 0,   // 1 = snoop $C02E reads for resync
     parameter VGC_VBL_LOCK = 0,       // 1 = snoop $C019 reads for resync
+    parameter GUARD_GS_REWIND = 0,
     parameter RESYNC_THRESHOLD = 2    // min scanline delta to trigger correction
 ) (
     a2bus_if.slave a2bus_if,
@@ -325,6 +326,12 @@ module scan_timer #(
 
     // Compute absolute distance between two scanline values on the
     // 262-line ring (0-261).  Returns 0..131.
+    // R9B10 diagnostic: the framebuffer appends pixels until VSYNC.
+    // Do not replay already emitted GS rows during the visible interval.
+    // Leave blanking available for acquisition and preserve line 192 entry.
+    wire guard_active_w = GUARD_GS_REWIND && a2bus_if.sw_gs &&
+                          (scanline_counter_r < 9'd192);
+
     function automatic [8:0] abs_delta(input [8:0] a, input [8:0] b);
         reg [8:0] fwd, rev;
         // Forward distance a->b on the 262-line ring
@@ -383,7 +390,8 @@ module scan_timer #(
                 dbg_last_expected_r <= vertcnt_expected_w;
                 dbg_last_actual_r <= scanline_counter_r;
                 dbg_last_raw_data_r <= vertcnt_raw_data_w;
-                if (abs_delta(scanline_counter_r, vertcnt_expected_w) > RESYNC_THRESHOLD) begin
+                if (!(guard_active_w && vertcnt_expected_w < scanline_counter_r) &&
+                    abs_delta(scanline_counter_r, vertcnt_expected_w) > RESYNC_THRESHOLD) begin
                     scanline_counter_r <= vertcnt_expected_w;
                     dbg_vertcnt_correct_r <= dbg_vertcnt_correct_r + 1'b1;
                 end
@@ -398,10 +406,11 @@ module scan_timer #(
                 dbg_last_expected_r <= vbl_expected_w;
                 dbg_last_actual_r <= scanline_counter_r;
                 dbg_last_raw_data_r <= vbl_raw_data_w;
-                if (abs_delta(scanline_counter_r, vbl_expected_w) > RESYNC_THRESHOLD ||
+                if ((!guard_active_w || vbl_expected_w != 9'd0) &&
+                    (abs_delta(scanline_counter_r, vbl_expected_w) > RESYNC_THRESHOLD ||
                     (gs_vbl_entry_w && vbl_expected_w == VBL_START_LINE &&
                      !a2bus_if.extended_cycle &&
-                     (scanline_counter_r == 9'd191 || scanline_counter_r == 9'd193))) begin
+                     (scanline_counter_r == 9'd191 || scanline_counter_r == 9'd193)))) begin
                     scanline_counter_r <= vbl_expected_w;
                     dbg_vbl_correct_r <= dbg_vbl_correct_r + 1'b1;
                 end
