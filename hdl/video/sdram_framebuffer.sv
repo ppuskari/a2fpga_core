@@ -930,22 +930,16 @@ module sdram_framebuffer #(
     end
     // Change the selection only during HDMI blanking. Losing live SHR
     // cancels it immediately. No changes to line prefetch or history RAM.
-    reg cyclo_frame, marker;
+    reg cyclo_frame;
     always @(posedge clk_pixel) begin
         if (!rst_n || !cyclo_live_i)
             cyclo_frame <= 1'b0;
         else if (hdmi_cx == 0 && hdmi_cy == 480)
             cyclo_frame <= (CYCLO_SIDES == 2) || cyclo_i;
-        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == 7'd12;
     end
     wire diagnostic = (CYCLO_SIDES != 0) && cyclo_live_i;
     wire use_side = diagnostic && cyclo_frame && side_row && !raster_foreground;
-    // One 8x8 patch inside the left border on a corrected row. It reports
-    // the actual mux select. Magenta = history, green = auto, cyan = force.
-    wire [17:0] marker_color = use_side ?
-        ((CYCLO_SIDES == 2) ? 18'h00fff : 18'h00fc0) : 18'h3f03f;
-    wire [23:0] border_rgb_w = torgb(diagnostic && marker ? marker_color :
-                                    use_side ? side_color :
+    wire [23:0] border_rgb_w = torgb(use_side ? side_color :
                                     rgb565_to_666(rgb666_to_565(border_color)));
 
     wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground)) ? active_rgb_w : border_rgb_w;
