@@ -54,7 +54,8 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
-    parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
+    parameter CYCLO_SIDES = 0,  // 0 off, 1 automatic correction, 2 forced correction
+    parameter CYCLO_MARKER = 0  // Optional visible diagnostic; not part of detection
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -944,7 +945,7 @@ module sdram_framebuffer #(
     // the actual mux select. Magenta = history, green = auto, cyan = force.
     wire [17:0] marker_color = use_side ?
         ((CYCLO_SIDES == 2) ? 18'h00fff : 18'h00fc0) : 18'h3f03f;
-    wire [23:0] border_rgb_w = torgb(diagnostic && marker ? marker_color :
+    wire [23:0] border_rgb_w = torgb(CYCLO_MARKER && diagnostic && marker ? marker_color :
                                     use_side ? side_color :
                                     rgb565_to_666(rgb666_to_565(border_color)));
 
