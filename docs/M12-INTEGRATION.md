@@ -105,6 +105,7 @@ Stop old gateway and publish processes first. Confirm both listeners. Tab select
 
 | Port | Role |
 |---|---|
+| 48721 | Optional echo probe service for x/X |
 | 48722 | Radio PCM |
 | 48723 | TCP/UDP control and discovery |
 | 48724 | Capture |
@@ -153,3 +154,17 @@ The replay stream is 44.1 kHz stereo signed 16-bit little-endian in 256-frame bl
 ## Version record
 
 Integrated branch **petar/m12-integrated-r9b9a-r6r1-m11a2** combines M12 3064884ea0 with R9B9A 025614fe68. The original M12 baseline includes AudioFX 29301f3177, M11-A2 fc407a8c92 and A7R7R2 2162d9b743. Use the recording image from the isolated R9B9A build. Earlier R9B6 marker instructions and example firmware hashes are historical. Release still requires hardware acceptance, a matched site-configured MCU build, recovery testing and end-to-end checks on the target hosts.
+
+### Local replay self-test
+
+With FFmpeg on PATH and no other replay server on 48727, run the following from tools/a2xbus after make -C audio test. It checks the format, sequence, CRC and presence of signal for 16 packets on loopback. It does not check LAN access.
+
+~~~bash
+python3 check_m11_loopback.py
+~~~
+
+On Windows, use an x64 Visual Studio developer shell. From tools/a2xbus/audio build the renderer and run the tests. The forced header maps the vendor's 32-bit GCC atomic operations to Windows interlocked operations. It does not change the Linux build.
+
+~~~powershell
+cl /nologo /O2 /std:c11 /D_USE_MATH_DEFINES /I. /FImsvc_atomic.h /Ivendor engine.c vendor/ayumi.c vendor/ssi263.c vendor/ssi263_synth.c /Fe:engine.exe && py -3 test.py && py -3 ../check_m11_loopback.py
+~~~
