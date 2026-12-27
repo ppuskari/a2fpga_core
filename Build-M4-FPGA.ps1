@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   Clean/reproducible M4 Enhanced Tang Nano 20K build with automatic
@@ -9,7 +9,7 @@
   No zero-filled or substitute instrument ROM is ever silently used.
 .EXAMPLE
   .\Build-M4-FPGA.ps1 Prepare
-  .\Build-M4-FPGA.ps1 Build -GowinCli 'C:\Gowin\Gowin_V1.9.9Beta-4_Education\IDE\bin\gw_sh.exe'
+  .\Build-M4-FPGA.ps1 Build -GowinCli 'C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
   .\Build-M4-FPGA.ps1 Prepare -Offline -SynthLABDisk 'D:\Archive\synthLAB.po'
 #>
 [CmdletBinding()]
@@ -72,12 +72,15 @@ if($Action -eq 'Prepare'){
     return
 }
 
-# Gowin 1.9.9 Beta/Education gw_sh DOES NOT implement open_project.
+# Prefer the installed stable Windows compiler over any beta on PATH.
+if (-not $GowinCli -and $env:OS -eq 'Windows_NT') {
+    $GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+}
 # Generate a Tcl script from the authoritative .gprj to avoid divergence.
 $generator=Join-Path $root 'tools\generate_m3_gowin_tcl.py'
 $tclScript=Join-Path $board 'impl\m4-headless-build.tcl'
 if(-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-    throw "Missing Gowin 1.9.9 Tcl generator: $generator"
+    throw "Missing Gowin Tcl generator: $generator"
 }
 $flow=if($Action -eq 'Synthesize'){'syn'}else{'all'}
 # -1 means leave the installed Gowin tool's default alone.
@@ -89,8 +92,9 @@ if($LASTEXITCODE -ne 0) {
     throw 'Cannot generate complete headless Tcl: inspect missing project files.'
 }
 if($Action -eq 'Script') {
-    Write-Host "Generated Gowin 1.9.9 compatible Tcl: $tclScript" -ForegroundColor Green
-    Write-Host "Run manually from the board directory: gw_sh.exe `"$tclScript`""
+    Write-Host "Generated Gowin Tcl: $tclScript" -ForegroundColor Green
+    if (-not $GowinCli) { $GowinCli='gw_sh' }
+    Write-Host "Run manually from the board directory: & `"$GowinCli`" `"$tclScript`""
     return
 }
 
@@ -101,7 +105,7 @@ if(-not $GowinCli) {
     }
 }
 if(-not $GowinCli -or -not (Test-Path -LiteralPath $GowinCli -PathType Leaf)) {
-    throw "Gowin gw_sh not found; supply -GowinCli with its full path."
+    throw "Gowin executable unavailable at '$GowinCli'. Supply -GowinCli with its full path."
 }
 
 # Never allow a prior M2/M3 GUI artifact to impersonate a new headless build.
@@ -133,7 +137,7 @@ foreach($file in @($stdoutPath,$stderrPath)) {
         Remove-Item -LiteralPath $file -Force
     }
 }
-Write-Host "Gowin $Action (legacy 1.9.9 Tcl): $GowinCli" -ForegroundColor Cyan
+Write-Host "Gowin $Action (Tcl): $GowinCli" -ForegroundColor Cyan
 Write-Host "Generated source list: $tclScript"
 Write-Host "Build stdout: $stdoutPath"
 
