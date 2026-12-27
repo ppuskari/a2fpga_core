@@ -193,7 +193,7 @@ module sdram_framebuffer #(
     // Write FIFO — buffers packed pixel pairs for SDRAM
     // =========================================================================
     //
-    // Each entry: {21-bit addr, 32-bit data} = 53 bits
+    // R9B12L: 17-bit word offset + 32-bit data. Largest frame = 640x216 / 2 = 69120 words.
     // Depth 256 absorbs full write bursts during uninterrupted line fetches.
     // The fetcher only yields to writes as a safety valve when the FIFO is
     // near full, allowing line fetches to complete as fast as possible.
@@ -203,7 +203,7 @@ module sdram_framebuffer #(
     // Yield reads only as a safety valve when write FIFO backs up.
     localparam FIFO_YIELD_THRESHOLD = 64;
 
-    reg [52:0] wr_fifo [0:FIFO_DEPTH-1];
+    reg [48:0] wr_fifo [0:FIFO_DEPTH-1];
     reg [FIFO_ADDR_BITS:0] fifo_wr_ptr_r, fifo_rd_ptr_r;
 
     wire [FIFO_ADDR_BITS:0] fifo_count_w = fifo_wr_ptr_r - fifo_rd_ptr_r;
@@ -224,8 +224,11 @@ module sdram_framebuffer #(
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
     reg [10:0] wr_width_r;           // latched at vsync
-    reg [20:0] wr_line_base_r;       // y * (fb_width/2)
+    reg [17:0] wr_line_base_r;       // y * (fb_width/2)
     reg [15:0] wr_pixel_even_r;      // buffered even pixel (RGB565)
+    // Bit 17 stops writes beyond the 512 KiB aperture. Saturate the
+    // line base there until the next accepted frame; never alias into DOC.
+    wire [17:0] wr_offset_w = wr_line_base_r + {8'd0, wr_x_r[10:1]};
     reg        frame_pending_r;      // waiting for first fb_we after accepted frame start
     reg        frame_parity_r;      // toggles each frame for TEST_PATTERN==6
     // Reject implausibly short frame-start intervals so a spurious fb_vsync
@@ -257,7 +260,7 @@ module sdram_framebuffer #(
             wr_x_r <= 11'd0;
             wr_y_r <= 10'd0;
             wr_width_r <= 11'd560;
-            wr_line_base_r <= 21'd0;
+            wr_line_base_r <= 18'd0;
             fifo_wr_ptr_r <= '0;
             wr_pixel_even_r <= 16'd0;
             frame_pending_r <= 1'b0;
@@ -276,17 +279,17 @@ module sdram_framebuffer #(
                     // First pixel of new frame: consume as x=0 even pixel.
                     wr_x_r <= 11'd1;
                     wr_y_r <= 10'd0;
-                    wr_line_base_r <= 21'd0;
+                    wr_line_base_r <= 18'd0;
                     wr_pixel_even_r <= rgb666_to_565(wr_pixel_data_w);
                     frame_pending_r <= 1'b0;
                 end else begin
                     if (wr_x_r[0] == 1'b0) begin
                         // Even pixel — buffer as RGB565
                         wr_pixel_even_r <= rgb666_to_565(wr_pixel_data_w);
-                    end else if (!fifo_full_w) begin
+                    end else if (!fifo_full_w && !wr_offset_w[17]) begin
                         // Odd pixel — pack with buffered even and push to FIFO
                         wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
-                            wr_line_base_r + {11'd0, wr_x_r[10:1]},  // packed addr
+                            wr_offset_w[16:0],  // packed addr
                             rgb666_to_565(wr_pixel_data_w),            // odd pixel [31:16]
                             wr_pixel_even_r                            // even pixel [15:0]
                         };
@@ -297,7 +300,8 @@ module sdram_framebuffer #(
                     if (wr_x_r == wr_width_r - 11'd1) begin
                         wr_x_r <= 11'd0;
                         wr_y_r <= wr_y_r + 10'd1;
-                        wr_line_base_r <= wr_line_base_r + {11'd0, wr_width_r[10:1]};
+                        if (!wr_line_base_r[17])
+                            wr_line_base_r <= wr_line_base_r + {8'd0, wr_width_r[10:1]};
                     end else begin
                         wr_x_r <= wr_x_r + 11'd1;
                     end
@@ -307,7 +311,7 @@ module sdram_framebuffer #(
     end
 
     // FIFO drain to SDRAM write port
-    wire [52:0] fifo_head_w = wr_fifo[fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
+    wire [48:0] fifo_head_w = wr_fifo[fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
     // Keep the FIFO head stable for a full client clock before and after
     // the rising-edge write request. The 54/108 MHz crossing is false-pathed;
     // sampling address/data with the strobe on the same fast edge is not
@@ -334,7 +338,7 @@ module sdram_framebuffer #(
         end
     end
 
-    assign fb_write_port.addr    = fifo_head_w[52:32];
+    assign fb_write_port.addr    = {4'b0, fifo_head_w[48:32]};
     assign fb_write_port.data    = fifo_head_w[31:0];
     assign fb_write_port.byte_en = 4'b1111;
     assign fb_write_port.wr      = fifo_pop_w;
@@ -421,8 +425,7 @@ module sdram_framebuffer #(
     reg [1:0]  fetch_state_r;
     reg [8:0]  last_fetched_line_r;  // 9'h1FF = invalid sentinel
     reg [10:0] fetch_word_r;
-    reg [20:0] fetch_addr_r;
-    reg [20:0] fetch_line_base_r;   // Base SDRAM addr of current/last fetched line
+    reg [16:0] fetch_addr_r;
     reg        fetch_bank_r;
     reg [3:0]  fetch_beats_left_r;
 
@@ -461,7 +464,7 @@ module sdram_framebuffer #(
     wire [8:0] next_line_w = display_fb_line_w + 9'd1;
     wire [10:0] fetch_words_left_w = packed_width_r - fetch_word_r;
     wire fetch_use_burst_w = (fetch_words_left_w >= FB_READ_BURST_WORDS[10:0]);
-    wire wr_drop_w = fb_we_r && wr_x_r[0] && fifo_full_w;
+    wire wr_drop_w = fb_we_r && wr_x_r[0] && (fifo_full_w || wr_offset_w[17]);
     wire [8:0] completed_line_for_display_w = display_fb_line_w[0] ? completed_line_odd_r : completed_line_even_r;
     wire line_ready_w = (completed_line_for_display_w == display_fb_line_w);
     wire [8:0] line_lag_w = (completed_line_for_display_w == 9'h1FF ||
@@ -487,7 +490,7 @@ module sdram_framebuffer #(
                               px_empty;
     // Keep the line address absolute, even if a late fetch missed one or
     // more display lines. The previous incremental base assumed no skips.
-    wire [20:0] next_line_base_w = 21'(next_line_w) * 21'(packed_width_r);
+    wire [16:0] next_line_base_w = 17'(next_line_w) * 17'(packed_width_r);
     wire fetch_start_pulse_w = fetch_start_line0_w || fetch_start_next_w;
     wire fetch_done_pulse_w = (fetch_state_r == FETCH_WAIT) &&
                               fb_read_port.ready &&
@@ -592,8 +595,7 @@ module sdram_framebuffer #(
             fetch_state_r <= FETCH_IDLE;
             last_fetched_line_r <= 9'h1FF;
             fetch_word_r <= 11'd0;
-            fetch_addr_r <= 21'd0;
-            fetch_line_base_r <= 21'd0;
+            fetch_addr_r <= 17'd0;
             fetch_bank_r <= 1'b0;
             fetch_beats_left_r <= 4'd0;
         end else begin
@@ -610,8 +612,7 @@ module sdram_framebuffer #(
                     fetch_bank_r <= 1'b0;
                     fetch_word_r <= 11'd0;
                     fetch_beats_left_r <= 4'd0;
-                    fetch_line_base_r <= 21'd0;
-                    fetch_addr_r <= 21'd0;
+                    fetch_addr_r <= 17'd0;
                     fetch_state_r <= FETCH_READ;
                 end else if (fetch_start_next_w) begin
                     // Displaying line N — prefetch line N+1.
@@ -620,7 +621,6 @@ module sdram_framebuffer #(
                     fetch_bank_r <= next_line_w[0];
                     fetch_word_r <= 11'd0;
                     fetch_beats_left_r <= 4'd0;
-                    fetch_line_base_r <= next_line_base_w;
                     fetch_addr_r <= next_line_base_w;
                     fetch_state_r <= FETCH_READ;
                 end
@@ -642,7 +642,7 @@ module sdram_framebuffer #(
                         fetch_state_r <= FETCH_IDLE;
                     end else begin
                         fetch_word_r <= fetch_word_r + 11'd1;
-                        fetch_addr_r <= fetch_addr_r + 21'd1;
+                        fetch_addr_r <= fetch_addr_r + 17'd1;
                         fetch_beats_left_r <= fetch_beats_left_r - 4'd1;
                         // Go through FETCH_GAP between bursts so lower-priority
                         // ports (DOC, FB_WRITE) get a window to be serviced.
@@ -663,7 +663,7 @@ module sdram_framebuffer #(
     end
 
     // Drive read port — SDRAM runs at 108 MHz via CDC, ample bandwidth headroom
-    assign fb_read_port.addr    = fetch_addr_r;
+    assign fb_read_port.addr    = {4'b0, fetch_addr_r};
     assign fb_read_port.data    = 32'd0;
     assign fb_read_port.byte_en = 4'b1111;
     assign fb_read_port.wr      = 1'b0;
