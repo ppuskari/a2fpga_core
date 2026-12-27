@@ -54,7 +54,8 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
-    parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
+    parameter CYCLO_SIDES = 0, // 0 off, 1 automatic diagnostic, 2 forced diagnostic
+    parameter SHR_ROWS = 0
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -62,6 +63,9 @@ module sdram_framebuffer #(
     input  logic        rst_n,
 
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
+    input  logic        shr_selected,
+    input  logic        shr_row_start,
+    input  logic [12:0] shr_row_word,
     input  logic        fb_vsync,        // Frame start pulse
     input  logic        fb_we,           // Pixel write enable
     input  logic [COLOR_BITS-1:0] fb_data, // RGB666 pixel data
@@ -221,6 +225,7 @@ module sdram_framebuffer #(
     // pixels, packs pairs into 32-bit words, and pushes to FIFO for SDRAM.
     // SDRAM address uses packed width (fb_width/2 words per line).
 
+    wire source_rows_w = SHR_ROWS && shr_selected;
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
     reg [10:0] wr_width_r;           // latched at vsync
@@ -267,12 +272,21 @@ module sdram_framebuffer #(
                 frame_parity_r <= ~frame_parity_r;
                 // Arm reset, but align to the first pixel write pulse so
                 // wr_x/wr_y stay phase-locked to the producer's fb_we stream.
-                frame_pending_r <= 1'b1;
+                frame_pending_r <= !source_rows_w;
                 wr_width_r <= fb_width;
             end
 
-            if (fb_we_r) begin
-                if (frame_pending_r || frame_start_w) begin
+            // R9B11: the VGC only issues this strobe for accepted rows.
+            // 40 source words x 8 packed pixel pairs = 320 SDRAM words.
+            // SCB fetch follows the old pixel pipeline and precedes new pixels.
+            // A missing or replayed line cannot move subsequent rows.
+            if (source_rows_w && shr_row_start) begin
+                wr_x_r <= 11'd0;
+                wr_width_r <= 11'd640;
+                wr_line_base_r <= {5'd0, shr_row_word, 3'b000};
+                frame_pending_r <= 1'b0;
+            end else if (fb_we_r) begin
+                if (!source_rows_w && (frame_pending_r || frame_start_w)) begin
                     // First pixel of new frame: consume as x=0 even pixel.
                     wr_x_r <= 11'd1;
                     wr_y_r <= 10'd0;

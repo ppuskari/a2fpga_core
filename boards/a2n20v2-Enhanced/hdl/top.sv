@@ -1292,7 +1292,11 @@ module top #(
     // --- VGC (SHR) generator -> its own framebuffer writer ---
     pixel_stream_if vgc_ps();
 
+    wire vgc_row_start_w;
+    wire [12:0] vgc_row_word_w;
     vgc_gen vgc_gen (
+        .row_start_o(vgc_row_start_w),
+        .row_word_o(vgc_row_word_w),
         .clk_i(clk_logic_w),
         .reset_n_i(system_reset_n_w),
 
@@ -1538,13 +1542,16 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(1)
+        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(1), .SHR_ROWS(1)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),
         .rst_n(device_reset_n_w),
 
         .fb_vsync(fb_vsync_mux_w),
+        .shr_selected(use_vgc_r && !use_videx_r),
+        .shr_row_start(vgc_row_start_w),
+        .shr_row_word(vgc_row_word_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
         .fb_width(fb_width_w),

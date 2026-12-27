@@ -55,7 +55,11 @@ module vgc_gen (
     // had NOT landed (next_word_rdy_r low) — each one repeats a stale word
     // AND phase-slips the rest of the line (the moving horizontal smear on
     // static SHR screens). Resets on vsync; saturates at 8'hFF.
-    output reg [7:0]  dbg_starved_o
+    output reg [7:0]  dbg_starved_o,
+
+    // R9B11: once per accepted row, before palette fetch and pixel output.
+    output reg        row_start_o,
+    output [12:0]     row_word_o
 );
 
     // =========================================================================
@@ -172,7 +176,9 @@ module vgc_gen (
     // Main state machine
     // =========================================================================
 
+    assign row_word_o = pix_addr_r;
     always @(posedge clk_i) begin
+        row_start_o <= 1'b0;
         if (!reset_n_i) begin
             state_r <= ST_IDLE;
             fetch_step_r <= 3'd0;
@@ -239,6 +245,7 @@ module vgc_gen (
             ST_FETCH_SCB: begin
                 case (fetch_step_r)
                     3'd0: begin
+                        row_start_o <= 1'b1;
                         vgc_address_o <= SCB_BASE + {5'b0, render_line_r[7:2]};
                         vgc_rd_o <= 1'b1;
                         fetch_step_r <= 3'd1;
