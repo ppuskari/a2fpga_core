@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   Clean/reproducible M4 Enhanced Tang Nano 20K build with automatic
@@ -9,7 +9,8 @@
   No zero-filled or substitute instrument ROM is ever silently used.
 .EXAMPLE
   .\Build-M4-FPGA.ps1 Prepare
-  .\Build-M4-FPGA.ps1 Build -GowinCli 'C:\Gowin\Gowin_V1.9.9Beta-4_Education\IDE\bin\gw_sh.exe'
+  $GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+  .\Build-M4-FPGA.ps1 Build -GowinCli $GowinCli
   .\Build-M4-FPGA.ps1 Prepare -Offline -SynthLABDisk 'D:\Archive\synthLAB.po'
 #>
 [CmdletBinding()]
@@ -19,6 +20,8 @@ param(
     [string] $Action='Prepare',
     [string] $GowinCli='',
     [string] $SynthLABDisk='',
+    [ValidatePattern('^[0-9]{14}$')]
+    [string] $BuildStamp,
     [switch] $Offline,
     [ValidateRange(-1,1)]
     [int] $PlaceOption=-1,
@@ -32,12 +35,12 @@ $root=$PSScriptRoot
 # All other branches fail closed. This exception exists ONLY on the
 # experimental branch; the production M3 helper is not modified.
 $branch=(& git -C $root branch --show-current | Out-String).Trim()
-$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2','petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a1','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-native-gain-a1','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-a3-release-a1','petar/m4-instrument-a3-release-a2','petar/m4-instrument-retrigger-a1','petar/m4-instrument-transparent-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-instrument-128k-a3-turbo2k','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3','petar/m7-ntp-eight-stream-a3r1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs','petar/m10-a2audio-a7r5-vdiag-gs-lite','petar/m10-a2audio-a7r5-vdiag-gs-micro','petar/m10-raster-r1','petar/m10-raster-r2','petar/m10-raster-r3','petar/m10-raster-r4','petar/m10-raster-r5','petar/m10-raster-r7','petar/m10-raster-r8','petar/m10-raster-r9','petar/m10-raster-r9a1','petar/m10-raster-r9a4','petar/m10-raster-r9a5','petar/m10-raster-r9a6','petar/m10-raster-r9a7','petar/m10-raster-r9b2','petar/m10-raster-r9b5','petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m10-raster-r9b9a','petar/m12-integrated-r9b6-r6r1-m11a2','petar/m12-integrated-r9b9a-r6r1-m11a2')
+$allowedFpgaBranches=@('petar/m4-upstream-enhanced-integration-20261125','petar/m4-p3-speaker-uthernet2','petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a1','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-native-gain-a1','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-a3-release-a1','petar/m4-instrument-a3-release-a2','petar/m4-instrument-retrigger-a1','petar/m4-instrument-transparent-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-instrument-128k-a3-turbo2k','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3','petar/m7-ntp-eight-stream-a3r1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs','petar/m10-a2audio-a7r5-vdiag-gs-lite','petar/m10-a2audio-a7r5-vdiag-gs-micro','petar/m10-raster-r1','petar/m10-raster-r2','petar/m10-raster-r3','petar/m10-raster-r4','petar/m10-raster-r5','petar/m10-raster-r7','petar/m10-raster-r8','petar/m10-raster-r9','petar/m10-raster-r9a1','petar/m10-raster-r9a4','petar/m10-raster-r9a5','petar/m10-raster-r9a6','petar/m10-raster-r9a7','petar/m10-raster-r9b2','petar/m10-raster-r9b5','petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m12-rc1-r9b9')
 if($LASTEXITCODE -ne 0 -or $branch -notin $allowedFpgaBranches) {
     throw "M3 FPGA build requires an approved M4 branch; current '$branch'."
 }
 $board=Join-Path $root 'boards\a2n20v2-Enhanced'
-$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a1','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-native-gain-a1','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-a3-release-a1','petar/m4-instrument-a3-release-a2','petar/m4-instrument-retrigger-a1','petar/m4-instrument-transparent-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-instrument-128k-a3-turbo2k','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3','petar/m7-ntp-eight-stream-a3r1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs','petar/m10-a2audio-a7r5-vdiag-gs-lite','petar/m10-a2audio-a7r5-vdiag-gs-micro','petar/m10-raster-r1','petar/m10-raster-r2','petar/m10-raster-r3','petar/m10-raster-r4','petar/m10-raster-r5','petar/m10-raster-r7','petar/m10-raster-r8','petar/m10-raster-r9','petar/m10-raster-r9a1','petar/m10-raster-r9a4','petar/m10-raster-r9a5','petar/m10-raster-r9a6','petar/m10-raster-r9a7','petar/m10-raster-r9b2','petar/m10-raster-r9b5','petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m10-raster-r9b9a','petar/m12-integrated-r9b6-r6r1-m11a2','petar/m12-integrated-r9b9a-r6r1-m11a2')){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
+$base=if($branch -in @('petar/m4-framebuffer-alpha1','petar/m4-framebuffer-beta1-candidate2','petar/m4-framebuffer-beta1-candidate3','petar/m4-storage-alpha1','petar/m4-storage-alpha1-sdram-opt','petar/m4-storage-alpha1-sdram-opt2','petar/m4-audio-bridge-opt1','petar/m4-piano-pervoice-a1','petar/m4-piano-pervoice-a2','petar/m4-piano-gain-cal-a1','petar/m4-hybrid-audio-a1','petar/m4-instrument-loader-a1','petar/m4-instrument-loader-a2','petar/m4-instrument-a3-native-a1','petar/m4-instrument-a3-native-a2','petar/m4-instrument-a3-native-gain-a1','petar/m4-instrument-a3-sustain-a1','petar/m4-instrument-a3-release-a1','petar/m4-instrument-a3-release-a2','petar/m4-instrument-retrigger-a1','petar/m4-instrument-transparent-a1','petar/m4-instrument-transparent-a2','petar/m4-instrument-trace-a1','petar/m4-instrument-trace-a2','petar/m4-instrument-128k-a1','petar/m4-instrument-128k-a2-80col','petar/m4-instrument-128k-a3-turbo2k','petar/m4-mockingboard-production','petar/m7-upstream-reliability-a2','petar/m7-upstream-reliability-a3','petar/m7-ftp-a1','petar/m7-ftp-a2','petar/m8-videx-a1','petar/m8-split-slots-a2','petar/m8-split-slots-a2r1-lean','petar/m8-native-doc-direct-a1','petar/m8-native-doc-direct-a2-retarget','petar/m8-smm-stream-a1','petar/m7-ntp-eight-stream-a3','petar/m7-ntp-eight-stream-a3r1','petar/m9-external-beta1-unified','petar/m10-a2radio-a1','petar/m10-a2radio-a2','petar/m10-a2radio-a3','petar/m10-a2audio-a7','petar/m10-a2audio-a7r1','petar/m10-a2audio-a7r2','petar/m10-a2audio-a7r3','petar/m10-a2audio-a7r5-vdiag','petar/m10-a2audio-a7r5-vdiag-gs','petar/m10-a2audio-a7r5-vdiag-gs-lite','petar/m10-a2audio-a7r5-vdiag-gs-micro','petar/m10-raster-r1','petar/m10-raster-r2','petar/m10-raster-r3','petar/m10-raster-r4','petar/m10-raster-r5','petar/m10-raster-r7','petar/m10-raster-r8','petar/m10-raster-r9','petar/m10-raster-r9a1','petar/m10-raster-r9a4','petar/m10-raster-r9a5','petar/m10-raster-r9a6','petar/m10-raster-r9a7','petar/m10-raster-r9b2','petar/m10-raster-r9b5','petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m12-rc1-r9b9')){'a2n20v2_enhanced_fb'}else{'a2n20v2_enhanced'}
 $project="$base.gprj"
 $assetTool=Join-Path $root 'tools\prepare_enhanced_assets.py'
 if(-not (Test-Path -LiteralPath $assetTool -PathType Leaf)) {
@@ -72,12 +75,15 @@ if($Action -eq 'Prepare'){
     return
 }
 
-# Gowin 1.9.9 Beta/Education gw_sh DOES NOT implement open_project.
+# Prefer the installed stable Windows compiler over any beta on PATH.
+if (-not $GowinCli -and $env:OS -eq 'Windows_NT') {
+    $GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+}
 # Generate a Tcl script from the authoritative .gprj to avoid divergence.
 $generator=Join-Path $root 'tools\generate_m3_gowin_tcl.py'
 $tclScript=Join-Path $board 'impl\m4-headless-build.tcl'
 if(-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-    throw "Missing Gowin 1.9.9 Tcl generator: $generator"
+    throw "Missing Gowin Tcl generator: $generator"
 }
 $flow=if($Action -eq 'Synthesize'){'syn'}else{'all'}
 # -1 means leave the installed Gowin tool's default alone.
@@ -88,9 +94,26 @@ if($RouteOption -ge 0){$pnrArgs+=@('--route-option',"$RouteOption")}
 if($LASTEXITCODE -ne 0) {
     throw 'Cannot generate complete headless Tcl: inspect missing project files.'
 }
+# Optional fixed version string for route comparisons. Preserve all ROM checks.
+if ($BuildStamp) {
+    $null=[DateTime]::ParseExact($BuildStamp,'yyyyMMddHHmmss',[cultureinfo]::InvariantCulture)
+    $scriptText=[IO.File]::ReadAllText($tclScript)
+    $hook='source {prebuild.tcl}'
+    if (-not $scriptText.Contains($hook)) { throw 'Missing ROM prebuild hook' }
+    $fixed=@'
+source {prebuild.tcl}
+    set stamp_fp [open {hdl/datetime.svh} w]
+    puts $stamp_fp {// Generated build timestamp}
+    puts $stamp_fp {`define BUILD_DATETIME "STAMP_VALUE"}
+    close $stamp_fp
+'@
+    [IO.File]::WriteAllText($tclScript,$scriptText.Replace($hook,$fixed.Replace('STAMP_VALUE',$BuildStamp)))
+    Write-Host "Fixed FPGA version string $BuildStamp"
+}
 if($Action -eq 'Script') {
-    Write-Host "Generated Gowin 1.9.9 compatible Tcl: $tclScript" -ForegroundColor Green
-    Write-Host "Run manually from the board directory: gw_sh.exe `"$tclScript`""
+    Write-Host "Generated Gowin Tcl: $tclScript" -ForegroundColor Green
+    if (-not $GowinCli) { $GowinCli='gw_sh' }
+    Write-Host "Run manually from the board directory: & `"$GowinCli`" `"$tclScript`""
     return
 }
 
@@ -101,7 +124,7 @@ if(-not $GowinCli) {
     }
 }
 if(-not $GowinCli -or -not (Test-Path -LiteralPath $GowinCli -PathType Leaf)) {
-    throw "Gowin gw_sh not found; supply -GowinCli with its full path."
+    throw "Gowin executable unavailable at '$GowinCli'. Supply -GowinCli with its full path."
 }
 
 # Never allow a prior M2/M3 GUI artifact to impersonate a new headless build.
@@ -133,7 +156,7 @@ foreach($file in @($stdoutPath,$stderrPath)) {
         Remove-Item -LiteralPath $file -Force
     }
 }
-Write-Host "Gowin $Action (legacy 1.9.9 Tcl): $GowinCli" -ForegroundColor Cyan
+Write-Host "Gowin $Action (Tcl): $GowinCli" -ForegroundColor Cyan
 Write-Host "Generated source list: $tclScript"
 Write-Host "Build stdout: $stdoutPath"
 
@@ -197,7 +220,7 @@ if($Action -eq 'Build') {
        $timingText -notmatch 'Hold Violated Endpoints') {
         throw "Timing report not verified: $report. DO NOT program until inspected."
     }
-    if($branch -in @('petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m10-raster-r9b9a','petar/m12-integrated-r9b6-r6r1-m11a2','petar/m12-integrated-r9b9a-r6r1-m11a2')) {
+    if($branch -in @('petar/m10-raster-r9b6','petar/m10-raster-r9b6-force','petar/m10-raster-r9b7','petar/m10-raster-r9b9','petar/m12-rc1-r9b9')) {
         & $python @pyArgs (Join-Path $root 'tools\check_r9b6_timing.py') $report
         if($LASTEXITCODE -ne 0){throw "R9B6 timing check failed. Inspect $report before programming."}
     }

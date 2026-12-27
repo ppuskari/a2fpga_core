@@ -2,7 +2,6 @@
 """A2XBus host console. Supervise the existing services; no changes to AXB1."""
 import argparse
 import collections
-import curses
 import ipaddress
 import json
 import os
@@ -53,6 +52,8 @@ def validate(c):
     ports = [c[k] for k in ("port", "control_port", "capture_port", "publish_port")]
     if len(set(ports)) != len(ports) or any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
         raise ValueError("Four distinct valid ports required")
+    if set(ports).intersection({48721, 48726, 48727}):
+        raise ValueError("Ports 48721, 48726 and 48727 are reserved for echo, AudioFX and M11 replay")
     if type(c["gain"]) not in (int,float) or type(c["max_streams"]) is not int or not 0 <= c["gain"] <= 1 or not 1 <= c["max_streams"] <= 8:
         raise ValueError("Invalid gain or max_streams")
     if type(c["default"]) is not int or c["default"] <= 0:
@@ -362,7 +363,10 @@ def main():
     if a.show_commands:
         import shlex
         for name,argv in commands(c).items():print(name+": "+shlex.join(argv))
-    else:curses.wrapper(screen,c,a.config,a.start)
+    else:
+        global curses
+        import curses
+        curses.wrapper(screen,c,a.config,a.start)
 
 
 if __name__=="__main__":

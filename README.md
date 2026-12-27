@@ -1,6 +1,6 @@
 # A2FPGA Multicard Core
 
-**[M12 integration and build guide](docs/M12-INTEGRATION.md)** covers automatic R9B6, AudioFX R6-R1 and M11-A2 replay. The historical bitstreams and Stage2 binary in the build directories predate this integration.
+**[M12 integration and build guide](docs/M12-INTEGRATION.md)** covers RC1 with the unchanged R9B9 FPGA, A7R7R2, AudioFX R6-R1 and M11-A2 replay. The historical bitstreams and Stage2 binary in the build directories predate this integration.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/a2fpga/a2fpga_core)
 

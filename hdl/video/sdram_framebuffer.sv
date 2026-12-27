@@ -54,8 +54,7 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
-    parameter CYCLO_SIDES = 0,  // 0 off, 1 automatic correction, 2 forced correction
-    parameter CYCLO_MARKER = 0  // Optional visible diagnostic; not part of detection
+    parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -937,7 +936,7 @@ module sdram_framebuffer #(
             cyclo_frame <= 1'b0;
         else if (hdmi_cx == 0 && hdmi_cy == 480)
             cyclo_frame <= (CYCLO_SIDES == 2) || cyclo_i;
-        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == (CYCLO_MARKER ? 7'd12 : 7'd80);
+        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == 7'd12;
     end
     wire diagnostic = (CYCLO_SIDES != 0) && cyclo_live_i;
     wire use_side = diagnostic && cyclo_frame && side_row && !raster_foreground;

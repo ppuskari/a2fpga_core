@@ -1,6 +1,6 @@
-# A2FPGA Enhanced and A2XBus | R9B9A field guide
+# M12 RC1 | R9B9 and A2XBus
 
-**Pre-release • Tang Nano 20K a2n20v2-Enhanced only.** For the recording test, load only the R9B9A framebuffer .fs into volatile SRAM. Keep the present BL616, Apple disk, slot map and audio settings. The installer section is for a later migration with a verified firmware pair. No release flash is authorized by this guide.
+**Tang Nano 20K a2n20v2-Enhanced.** Keep the working FPGA and BL616 installed. Test the host tools first, then the Apple disk. The R9B9 diagnostic marker stays intact. Do not apply later SDRAM or marker patches.
 
 ## Follow the signal
 
@@ -20,7 +20,7 @@ The Windows rack publishes another stream. It does not replace the FPGA HDMI sam
 
 1. Retain the known working R9B9 .fs and dated settings. Match the board and inspect the build report. Use Gowin Programmer's SRAM download operation only. Do not use external flash or the MCU updater for this test. Power cycling restores the previously flashed core. Reload R9B9 into SRAM if that was also a volatile test.
 2. Use the ROM 01 IIgs at normal Fast (2.8 MHz), accelerator bypassed. Record board model, speed, bitstream hash, demo and capture settings. The earlier 14.75 MHz run lost effects on composite too.
-3. Check white-on-blue text, 40/80 columns, SHR and return to text. Run FTA Split, Colors by Deluxe and Synchro Cyclo through a complete loop. Watch each side, both staircases and bottom scroller. Look for an intermittent colored rectangle, snow, torn rows or a shift after transitions. Compare composite at the same speed.
+3. Check white-on-blue text, 40/80 columns, SHR and return to text. Run FTA Split, Colors by Deluxe and Synchro Cyclo through a complete loop. Watch each side, both staircases and bottom scroller. Look for an intermittent colored rectangle, snow, torn rows or a shift after transitions. Compare Apple RGB and HDMI simultaneously on stock ROM 01 with 4 MiB. A matching artifact is source behavior. Log HDMI-only half-frame drops separately.
 4. Repeat after reset. Listen for dropouts during DOC, then MOD. If an effect fails on both outputs, check accelerator and source first. For HDMI-only errors save a timecode and the matching R9B9 run. A passing timing report alone does not validate the clock crossings.
 
 ## Moving from the FPGA-only design
@@ -29,16 +29,16 @@ The Windows rack publishes another stream. It does not replace the FPGA HDMI sam
 
 1. Back up storage, slot assignments, the original core and the matching factory MCU recovery files. Keep an independent USB recovery path. Power down before moving the card. Use a data cable, stable power and the board's supported programming configuration. Avoid supplying the board from two sources.
 2. Prepare a spare FAT32 card. Copy media in short folders and keep free space for uploads. Keep the ProDOS image intact. Mount a copy as a block device on your existing Apple storage controller for the first test. Never write the .po over the FAT volume.
-3. Work from the integrated Git checkout. Install Python 3, the BL616 tools and SDK, XuanTie compiler, make, CMake and Gowin 1.9.9. Use a verified SynthLAB disk or cached instrument. Run the following lines separately from the repository root in PowerShell 7. Substitute your gateway when prompted. Keep the build manifest with its .bin. Never use the historical tracked impl/pnr or Stage2 binaries.
+3. Work from the integrated Git checkout. Install Python 3, the BL616 tools and SDK, XuanTie compiler, make, CMake and Gowin 1.9.11.03 Education x64. Use a verified SynthLAB disk or cached instrument. Run the following lines separately from the repository root in PowerShell 7. Substitute your gateway when prompted. Keep the build manifest with its .bin. Never use the historical tracked impl/pnr or Stage2 binaries.
 
 ~~~powershell
 py -3 -m pip install bflb-iot-tool pyserial
 .\M4.ps1 Detect
 $env:A2XBUS_SERVER_IP=Read-Host 'Gateway IPv4'; $env:A2XBUS_RADIO_IP=$env:A2XBUS_SERVER_IP; $env:A2XBUS_PUBLISH_IP=$env:A2XBUS_SERVER_IP; $env:A2XBUS_REMOTE_ROUTE='1'; .\M4.ps1 Build
-.\Build-M4-FPGA.ps1 Build -PlaceOption 1 -RouteOption 2
+$GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'; .\Build-M4-FPGA.ps1 Build -PlaceOption 1 -RouteOption 1 -GowinCli $GowinCli
 ~~~
 
-4. Check the BL616 manifest, target and gateway. Require fresh FPGA reports with all clocks met, no unrouted nets, zero setup/hold violations and zero TNS. Use the P1/R2 recording candidate described in research/r9b9/R9B9A.md. Discard any build that fails timing. The M4 Flash and BuildFlash actions are disabled. For a **reviewed release pair only**, the board programmer's explicit Stage2 operation is shown below. Never use auto mode, Stage1, address zero or full erase for this procedure. With the board disconnected and unpowered, hold UPDATE, connect Debug USB-C and release UPDATE. Verify the BootROM port belongs to this board. Cancel on a target or address mismatch.
+4. Check the BL616 manifest, target and gateway. Require fresh FPGA reports with all clocks met, no unrouted nets, zero setup/hold violations and zero TNS. Treat every rebuild as a new candidate. The local reference used P1/R1. Discard any build that fails timing. The M4 Flash and BuildFlash actions are disabled. For a **reviewed release pair only**, the board programmer's explicit Stage2 operation is shown below. Never use auto mode, Stage1, address zero or full erase for this procedure. With the board disconnected and unpowered, hold UPDATE, connect Debug USB-C and release UPDATE. Verify the BootROM port belongs to this board. Cancel on a target or address mismatch.
 
 ~~~powershell
 $b='.\boards\a2n20v2-Enhanced\src\a2n20_bl616'; py -3 "$b\tools\a2n20-mcu-program" --stage2 "$b\firmware_host\build\build_out\a2n20_bl616_host_bl616.bin" --verify-flash
@@ -153,7 +153,7 @@ The replay stream is 44.1 kHz stereo signed 16-bit little-endian in 256-frame bl
 
 ## Version record
 
-Integrated branch **petar/m12-integrated-r9b9a-r6r1-m11a2** combines M12 3064884ea0 with R9B9A 7d9a71d02c. The original M12 baseline includes AudioFX 29301f3177, M11-A2 fc407a8c92 and A7R7R2 2162d9b743. Use the recording image from the isolated R9B9A build. Earlier R9B6 marker instructions and example firmware hashes are historical. Release still requires hardware acceptance, a matched site-configured MCU build, recovery testing and end-to-end checks on the target hosts.
+Branch **petar/m12-rc1-r9b9** uses FPGA sources from 58e3aa4f70133ebeee225601a5cdf73587445db0 and retains AudioFX R6-R1, M11-A2 and A7R7R2. The host console reserves the default echo, AudioFX and replay ports. Check existing host.json overrides before starting. Hardware acceptance, recovery and LAN tests remain pending.
 
 ### Local replay self-test
 
