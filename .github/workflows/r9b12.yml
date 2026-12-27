@@ -17,3 +17,8 @@ jobs:
       - run: |
           verilator --binary --timing -Wno-fatal --top-module tb -j 2 hdl/memory/mem_port_if.sv hdl/sdram/mem_port_cdc.sv research/r9b12/tb.sv
           for phase in {0..19}; do ./obj_dir/Vtb +phase=$phase; done
+      - run: |
+          verilator --binary --timing -Wno-fatal --top-module tb_bounds -j 2 hdl/memory/mem_port_if.sv hdl/video/sdram_framebuffer.sv research/r9b12/tb_bounds.sv
+          ./obj_dir/Vtb_bounds +width=560 +height=192
+          ./obj_dir/Vtb_bounds +width=640 +height=200
+          ./obj_dir/Vtb_bounds +width=640 +height=216
