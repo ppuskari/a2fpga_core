@@ -937,7 +937,7 @@ module sdram_framebuffer #(
             cyclo_frame <= 1'b0;
         else if (hdmi_cx == 0 && hdmi_cy == 480)
             cyclo_frame <= (CYCLO_SIDES == 2) || cyclo_i;
-        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == 7'd12;
+        marker <= hdmi_cx[10:3] == 8'd2 && hdmi_cy[9:3] == (CYCLO_MARKER ? 7'd12 : 7'd80);
     end
     wire diagnostic = (CYCLO_SIDES != 0) && cyclo_live_i;
     wire use_side = diagnostic && cyclo_frame && side_row && !raster_foreground;
@@ -945,7 +945,7 @@ module sdram_framebuffer #(
     // the actual mux select. Magenta = history, green = auto, cyan = force.
     wire [17:0] marker_color = use_side ?
         ((CYCLO_SIDES == 2) ? 18'h00fff : 18'h00fc0) : 18'h3f03f;
-    wire [23:0] border_rgb_w = torgb(CYCLO_MARKER && diagnostic && marker ? marker_color :
+    wire [23:0] border_rgb_w = torgb(diagnostic && marker ? marker_color :
                                     use_side ? side_color :
                                     rgb565_to_666(rgb666_to_565(border_color)));
 
