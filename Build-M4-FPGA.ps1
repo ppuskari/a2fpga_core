@@ -9,7 +9,8 @@
   No zero-filled or substitute instrument ROM is ever silently used.
 .EXAMPLE
   .\Build-M4-FPGA.ps1 Prepare
-  .\Build-M4-FPGA.ps1 Build -GowinCli 'C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+  $GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+  .\Build-M4-FPGA.ps1 Build -GowinCli $GowinCli
   .\Build-M4-FPGA.ps1 Prepare -Offline -SynthLABDisk 'D:\Archive\synthLAB.po'
 #>
 [CmdletBinding()]
