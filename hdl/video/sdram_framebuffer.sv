@@ -54,7 +54,8 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
-    parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
+    parameter CYCLO_SIDES = 0,  // 0 off, 1 automatic correction, 2 forced correction
+    parameter CYCLO_MARKER = 0  // Optional visible diagnostic; not part of detection
 ) (
     // Clocks and reset
     input  logic        clk,             // 54 MHz logic clock
@@ -308,13 +309,30 @@ module sdram_framebuffer #(
 
     // FIFO drain to SDRAM write port
     wire [52:0] fifo_head_w = wr_fifo[fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
-    wire fifo_pop_w = !fifo_empty_w && fb_write_port.available;
+    // Keep the FIFO head stable for a full client clock before and after
+    // the rising-edge write request. The 54/108 MHz crossing is false-pathed;
+    // sampling address/data with the strobe on the same fast edge is not
+    // sufficient when the FIFO-head and control routes have different delays.
+    // Do not advance the head until the HOLD cycle has completed.
+    localparam [1:0] FB_WR_ARM = 2'd0, FB_WR_SEND = 2'd1, FB_WR_HOLD = 2'd2;
+    reg [1:0] fb_wr_state_r;
+    wire fifo_pop_w = (fb_wr_state_r == FB_WR_SEND) && fb_write_port.available;
 
     always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)
+        if (!rst_n) begin
+            fb_wr_state_r <= FB_WR_ARM;
             fifo_rd_ptr_r <= '0;
-        else if (fifo_pop_w)
-            fifo_rd_ptr_r <= fifo_rd_ptr_r + 1;
+        end else begin
+            case (fb_wr_state_r)
+                FB_WR_ARM:  if (!fifo_empty_w) fb_wr_state_r <= FB_WR_SEND;
+                FB_WR_SEND: if (fifo_pop_w) fb_wr_state_r <= FB_WR_HOLD;
+                FB_WR_HOLD: begin
+                    fifo_rd_ptr_r <= fifo_rd_ptr_r + 1'b1;
+                    fb_wr_state_r <= FB_WR_ARM;
+                end
+                default: fb_wr_state_r <= FB_WR_ARM;
+            endcase
+        end
     end
 
     assign fb_write_port.addr    = fifo_head_w[52:32];
@@ -927,7 +945,7 @@ module sdram_framebuffer #(
     // the actual mux select. Magenta = history, green = auto, cyan = force.
     wire [17:0] marker_color = use_side ?
         ((CYCLO_SIDES == 2) ? 18'h00fff : 18'h00fc0) : 18'h3f03f;
-    wire [23:0] border_rgb_w = torgb(diagnostic && marker ? marker_color :
+    wire [23:0] border_rgb_w = torgb(CYCLO_MARKER && diagnostic && marker ? marker_color :
                                     use_side ? side_color :
                                     rgb565_to_666(rgb666_to_565(border_color)));
 
