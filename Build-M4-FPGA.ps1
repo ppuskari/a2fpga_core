@@ -20,6 +20,8 @@ param(
     [string] $Action='Prepare',
     [string] $GowinCli='',
     [string] $SynthLABDisk='',
+    [ValidatePattern('^[0-9]{14}$')]
+    [string] $BuildStamp,
     [switch] $Offline,
     [ValidateRange(-1,1)]
     [int] $PlaceOption=-1,
@@ -91,6 +93,22 @@ if($RouteOption -ge 0){$pnrArgs+=@('--route-option',"$RouteOption")}
 & $python @pyArgs $generator --project (Join-Path $board $project) --out $tclScript --flow $flow @pnrArgs
 if($LASTEXITCODE -ne 0) {
     throw 'Cannot generate complete headless Tcl: inspect missing project files.'
+}
+# Optional fixed version string for route comparisons. Preserve all ROM checks.
+if ($BuildStamp) {
+    $null=[DateTime]::ParseExact($BuildStamp,'yyyyMMddHHmmss',[cultureinfo]::InvariantCulture)
+    $scriptText=[IO.File]::ReadAllText($tclScript)
+    $hook='source {prebuild.tcl}'
+    if (-not $scriptText.Contains($hook)) { throw 'Missing ROM prebuild hook' }
+    $fixed=@'
+source {prebuild.tcl}
+    set stamp_fp [open {hdl/datetime.svh} w]
+    puts $stamp_fp {// Generated build timestamp}
+    puts $stamp_fp {`define BUILD_DATETIME "STAMP_VALUE"}
+    close $stamp_fp
+'@
+    [IO.File]::WriteAllText($tclScript,$scriptText.Replace($hook,$fixed.Replace('STAMP_VALUE',$BuildStamp)))
+    Write-Host "Fixed FPGA version string $BuildStamp"
 }
 if($Action -eq 'Script') {
     Write-Host "Generated Gowin Tcl: $tclScript" -ForegroundColor Green
