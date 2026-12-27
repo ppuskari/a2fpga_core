@@ -308,23 +308,30 @@ module sdram_framebuffer #(
 
     // FIFO drain to SDRAM write port
     wire [52:0] fifo_head_w = wr_fifo[fifo_rd_ptr_r[FIFO_ADDR_BITS-1:0]];
-    // SDRAM queues a write on a rising edge. Its registered available
-    // can remain high for another client clock after a request.
-    reg fb_write_prev_r;
-    wire fifo_pop_w = !fifo_empty_w && fb_write_port.available && !fb_write_prev_r;
+    // Keep the FIFO head stable for a full client clock before and after
+    // the rising-edge write request. The 54/108 MHz crossing is false-pathed;
+    // sampling address/data with the strobe on the same fast edge is not
+    // sufficient when the FIFO-head and control routes have different delays.
+    // Do not advance the head until the HOLD cycle has completed.
+    localparam [1:0] FB_WR_ARM = 2'd0, FB_WR_SEND = 2'd1, FB_WR_HOLD = 2'd2;
+    reg [1:0] fb_wr_state_r;
+    wire fifo_pop_w = (fb_wr_state_r == FB_WR_SEND) && fb_write_port.available;
 
     always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)
-            fb_write_prev_r <= 1'b0;
-        else
-            fb_write_prev_r <= fifo_pop_w;
-    end
-
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)
+        if (!rst_n) begin
+            fb_wr_state_r <= FB_WR_ARM;
             fifo_rd_ptr_r <= '0;
-        else if (fifo_pop_w)
-            fifo_rd_ptr_r <= fifo_rd_ptr_r + 1;
+        end else begin
+            case (fb_wr_state_r)
+                FB_WR_ARM:  if (!fifo_empty_w) fb_wr_state_r <= FB_WR_SEND;
+                FB_WR_SEND: if (fifo_pop_w) fb_wr_state_r <= FB_WR_HOLD;
+                FB_WR_HOLD: begin
+                    fifo_rd_ptr_r <= fifo_rd_ptr_r + 1'b1;
+                    fb_wr_state_r <= FB_WR_ARM;
+                end
+                default: fb_wr_state_r <= FB_WR_ARM;
+            endcase
+        end
     end
 
     assign fb_write_port.addr    = fifo_head_w[52:32];

@@ -1,0 +1,228 @@
+PHASE=5 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=5 DATA=2 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=5 DATA=5 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=5 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=5 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=5 DATA=8 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=2 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=5 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=8 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=2 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=5 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=8 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+orig +phase=6 +addr_skew=0 +data_skew=3 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=      32082
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+SUMMARY missing=0 outside=0 complete=64000 highwater=2
+orig +phase=6 +addr_skew=3 +data_skew=0 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=      32081
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+SUMMARY missing=13341 outside=0 complete=64000 highwater=2
+orig +phase=6 +addr_skew=2 +data_skew=2 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+SUMMARY missing=13341 outside=0 complete=64000 highwater=2
+orig +phase=6 +addr_skew=0 +data_skew=3 +strobe_skew=0 +traffic=2 +start=75504 +width=560 +lines=192
+wrong_data=      27355
+width=        560 traffic=          2 start=      75504 target=      53760 pops=      53760 consecutive=          0 accepted=      53760 WRITE=      53760 dup=          0 full=          0 readreq=      26880 late=          0
+SUMMARY missing=0 outside=0 complete=53760 highwater=2
+orig +phase=5 +addr_skew=0 +data_skew=0 +strobe_skew=0 +traffic=2 +start=75504 +width=560 +lines=192
+wrong_data=          0
+width=        560 traffic=          2 start=      75504 target=      53760 pops=      53760 consecutive=          0 accepted=      53760 WRITE=      53760 dup=          0 full=          0 readreq=      26880 late=          0
+SUMMARY missing=0 outside=0 complete=53760 highwater=3
+orig +phase=6 +addr_skew=6 +data_skew=3 +strobe_skew=0 +traffic=2 +start=68641
+wrong_data=        103
+width=        640 traffic=          2 start=      68641 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+SUMMARY missing=13341 outside=0 complete=64000 highwater=2
+guard +phase=6 +addr_skew=0 +data_skew=3 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+SUMMARY missing=0 outside=0 complete=64000 highwater=2
+guard +phase=6 +addr_skew=3 +data_skew=0 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+SUMMARY missing=0 outside=0 complete=64000 highwater=2
+guard +phase=6 +addr_skew=2 +data_skew=2 +strobe_skew=0 +traffic=2 +start=68640
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+SUMMARY missing=0 outside=0 complete=64000 highwater=2
+guard +phase=6 +addr_skew=0 +data_skew=3 +strobe_skew=0 +traffic=2 +start=75504 +width=560 +lines=192
+wrong_data=          0
+width=        560 traffic=          2 start=      75504 target=      53760 pops=      53760 consecutive=          0 accepted=      53760 WRITE=      53760 dup=          0 full=          0 readreq=      26880 late=          0
+SUMMARY missing=0 outside=0 complete=53760 highwater=2
+guard +phase=5 +addr_skew=0 +data_skew=0 +strobe_skew=0 +traffic=2 +start=75504 +width=560 +lines=192
+wrong_data=          0
+width=        560 traffic=          2 start=      75504 target=      53760 pops=      53760 consecutive=          0 accepted=      53760 WRITE=      53760 dup=          0 full=          0 readreq=      26880 late=          0
+SUMMARY missing=0 outside=0 complete=53760 highwater=3
+guard +phase=6 +addr_skew=6 +data_skew=3 +strobe_skew=0 +traffic=2 +start=68641
+wrong_data=          0
+width=        640 traffic=          2 start=      68641 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+SUMMARY missing=0 outside=0 complete=64000 highwater=2
+PHASE=4 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=4 DATA=2 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=4 DATA=5 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=4 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=4 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=4 DATA=8 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=2 WR=0
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+Missing by word mod 32         444         489         487         342         510         197         404         517         496         367         501         499         398         298         404         476         476         460         466         342         492         205         404         459         461         351         444         444         311         349         404         444
+PHASE=6 DATA=5 WR=0
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+Missing by word mod 32         444         489         487         342         510         197         404         517         496         367         501         499         398         298         404         476         476         460         466         342         492         205         404         459         461         351         444         444         311         349         404         444
+PHASE=6 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=6 DATA=8 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=2 WR=0
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+Missing by word mod 32         444         489         487         342         510         197         404         517         496         367         501         499         398         298         404         476         476         460         466         342         492         205         404         459         461         351         444         444         311         349         404         444
+PHASE=7 DATA=5 WR=0
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+Missing by word mod 32         444         489         487         342         510         197         404         517         496         367         501         499         398         298         404         476         476         460         466         342         492         205         404         459         461         351         444         444         311         349         404         444
+PHASE=7 DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+PHASE=7 DATA=8 WR=1
+wrong_data=        103
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=      13341 full=          0 readreq=      32000 late=          0
+Missing by word mod 32         444         489         487         342         510         197         404         517         496         367         501         499         398         298         404         476         476         460         466         342         492         205         404         459         461         351         444         444         311         349         404         444
+DATA=0 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=2 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=5 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=8 WR=0
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=0 WR=2
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=0 WR=5
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=0 WR=8
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=3 WR=1
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
+DATA=1 WR=3
+wrong_data=          0
+width=        640 traffic=          2 start=      68640 target=      64000 pops=      64000 consecutive=          0 accepted=      64000 WRITE=      64000 dup=          0 full=          0 readreq=      32000 late=          0
+Missing by word mod 32           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0           0
