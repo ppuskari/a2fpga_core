@@ -36,6 +36,7 @@
 
 module apple_video_gen #(
     parameter VRAM_READ_LATENCY = 2,  // (unused, kept for documentation) 2=BSRAM, ~16=SDRAM
+    parameter GS_MOUSETEXT = 0, // IIgs window-rule replacement
     parameter RASTER_TEXT_COLORS = 0, // live IIgs C022 palette in native-timed framebuffer
     parameter PIXEL_START_TICK = 0    // 0=immediate (BSRAM), >0=fixed delay in pixel_clk_en ticks
                                       // after hsync before pixel output begins, for deterministic
@@ -85,7 +86,16 @@ module apple_video_gen #(
     initial $readmemh("video.hex", viderom_r, 0);
     reg [11:0] viderom_a_r;
     reg [7:0] viderom_d_r;
-    always @(posedge clk_i) viderom_d_r <= ~viderom_r[viderom_a_r];
+    // $47 in alternate MouseText is the IIgs horizontal title rule, not
+    // the early IIe/IIc running-man half. Only that effective address is
+    // overridden; ordinary F/G, flashing text and MCU console are unchanged.
+    always @(posedge clk_i) begin
+        if (GS_MOUSETEXT && sw_gs_i && !video_bank_r &&
+            viderom_a_r[11:3] == 9'h047)
+            viderom_d_r <= {1'b0,{7{!viderom_a_r[0]}}};
+        else
+            viderom_d_r <= ~viderom_r[viderom_a_r];
+    end
 
     // Text FLASH: frame-locked, toggling every 16 frames (~1.875 Hz at 60 Hz),
     // matching a real Apple II. Previously a free-running clock counter
