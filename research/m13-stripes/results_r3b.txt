@@ -1,0 +1,2 @@
+PASS all 2048 byte addresses, four bank quadrants, all cursor XOR cases, and 20,000 arbitration/tag cycles in model
+SDPB primitive width/latency and physical CP/M/PR#3 still require hardware verification.
