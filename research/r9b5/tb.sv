@@ -6,6 +6,7 @@ module tb;
     bit [3:0] color;
     wire replay,foreground;
     wire [3:0] sample;
+    reg [3:0] text_fg=15, text_bg=0;
     gs_border_history history(.*);
     bit wr,aux,phi_rise;
     bit [15:0] addr;
