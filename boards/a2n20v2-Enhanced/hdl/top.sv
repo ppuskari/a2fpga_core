@@ -1477,6 +1477,7 @@ module top #(
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(a2mem_if.SHRG_MODE),
         .legacy(!use_vgc_r),
+        .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
