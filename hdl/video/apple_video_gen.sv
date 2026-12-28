@@ -36,6 +36,7 @@
 
 module apple_video_gen #(
     parameter VRAM_READ_LATENCY = 2,  // (unused, kept for documentation) 2=BSRAM, ~16=SDRAM
+    parameter RASTER_TEXT_COLORS = 0, // live IIgs C022 palette in native-timed framebuffer
     parameter PIXEL_START_TICK = 0    // 0=immediate (BSRAM), >0=fixed delay in pixel_clk_en ticks
                                       // after hsync before pixel output begins, for deterministic
                                       // SSP overlay timing when SDRAM priming latency varies
@@ -519,6 +520,13 @@ module apple_video_gen #(
                 monochrome_mode_r       <= video_control_if.monochrome_mode(a2mem_if.MONOCHROME_MODE);
                 monochrome_dhires_mode_r <= video_control_if.monochrome_dhires_mode(a2mem_if.MONOCHROME_DHIRES_MODE);
                 shrg_mode_r             <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
+            end
+
+            // C022 is a live VGC palette, not a frame-mode switch.
+            // Retain frame-latched colors for MCU takeover and non-GS boards.
+            if (RASTER_TEXT_COLORS && sw_gs_i && !video_control_if.enable) begin
+                text_color_r       <= a2mem_if.TEXT_COLOR;
+                background_color_r <= a2mem_if.BACKGROUND_COLOR;
             end
 
             case (state_r)
