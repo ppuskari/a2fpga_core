@@ -550,6 +550,7 @@ module top #(
     apple_bus #(
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .BUS_DATA_OUT_ENABLE(BUS_DATA_OUT_ENABLE),
+        .PREQUALIFY_GS_ADDR(1),
         .IRQ_OUT_ENABLE(IRQ_OUT_ENABLE)
     ) apple_bus (
         .clk_logic_i(clk_logic_w),
@@ -1243,6 +1244,7 @@ module top #(
 
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
+        .GS_MOUSETEXT(1),         // IIgs $47 window-title glyph
         .RASTER_TEXT_COLORS(1),     // IIgs text palette is beam-sensitive
         .PIXEL_START_TICK(10)        // fixed start for deterministic SSP overlay
     ) apple_video_gen (
@@ -1292,6 +1294,8 @@ module top #(
 
     // --- VGC (SHR) generator -> its own framebuffer writer ---
     pixel_stream_if vgc_ps();
+    pixel_stream_if wide_ps();
+    reg use_videx_r;
 
     vgc_gen vgc_gen (
         .clk_i(clk_logic_w),
@@ -1316,7 +1320,7 @@ module top #(
         .clk_i(clk_logic_w),
         .reset_n_i(system_reset_n_w),
 
-        .pixel_stream(vgc_ps),
+        .pixel_stream(wide_ps),
 
         .scanline_i(scanline_w),
         .hsync_i(hsync_w),
@@ -1378,8 +1382,6 @@ module top #(
         .reset_n_i(system_reset_n_w),
 
         .a2mem_if(a2mem_if),
-        .sw_gs_i(sw_gs_w),
-
         .pixel_stream(videx_ps),
 
         .videx_mode_i(videx_mode_w),
@@ -1396,35 +1398,21 @@ module top #(
         .videx_active_o(videx_frame_active_w)
     );
 
-    wire        videx_fb_we_w;
-    wire [17:0] videx_fb_data_w;
-    wire        videx_fb_vsync_w;
-
-    framebuffer_writer #(
-        .GAP_CYCLES(4)
-    ) videx_fb_writer (
-        .clk_i(clk_logic_w),
-        .reset_n_i(system_reset_n_w),
-
-        .pixel_stream(videx_ps),
-
-        .scanline_i(scanline_w),
-        .hsync_i(hsync_w),
-        .vsync_i(vsync_w),
-
-        .fb_we_o(videx_fb_we_w),
-        .fb_data_o(videx_fb_data_w),
-        .fb_vsync_o(videx_fb_vsync_w),
-
-        .apple_r_o(),
-        .apple_g_o(),
-        .apple_b_o(),
-        .apple_active_o(),
-        .ssp_r_i(8'd0),
-        .ssp_g_i(8'd0),
-        .ssp_b_i(8'd0),
-        .ssp_active_i(1'b0)
-    );
+    // The two 640px planes are mutually exclusive. Both used the same
+    // clocks, cadence and uncomposited writer; select pixels BEFORE the
+    // shared registered adapter instead of duplicating that adapter.
+    assign vgc_ps.pixel_clk_en = wide_ps.pixel_clk_en;
+    assign vgc_ps.hsync = wide_ps.hsync;
+    assign vgc_ps.vsync = wide_ps.vsync;
+    assign vgc_ps.scanline = wide_ps.scanline;
+    assign videx_ps.pixel_clk_en = wide_ps.pixel_clk_en;
+    assign videx_ps.hsync = wide_ps.hsync;
+    assign videx_ps.vsync = wide_ps.vsync;
+    assign videx_ps.scanline = wide_ps.scanline;
+    assign wide_ps.active = use_videx_r ? videx_ps.active : vgc_ps.active;
+    assign wide_ps.r = use_videx_r ? videx_ps.r : vgc_ps.r;
+    assign wide_ps.g = use_videx_r ? videx_ps.g : vgc_ps.g;
+    assign wide_ps.b = use_videx_r ? videx_ps.b : vgc_ps.b;
 
     // Framebuffer source mux — apple or SHR, latched at the frame boundary.
     // Must go through the video_control_if override: when the MCU takeover
@@ -1433,7 +1421,6 @@ module top #(
     // plane — latching raw SHRG here kept displaying the stale VGC plane
     // as garbage.
     reg use_vgc_r;
-    reg use_videx_r;
     always @(posedge clk_logic_w) begin
         if (vsync_w) begin
             use_vgc_r   <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
@@ -1481,9 +1468,9 @@ module top #(
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
-    wire fb_we_mux_w          = use_videx_r ? videx_fb_we_w    : use_vgc_r ? vgc_fb_we_w    : fb_we_w;
-    wire [17:0] fb_data_mux_w = use_videx_r ? videx_fb_data_w  : use_vgc_r ? vgc_fb_data_w  : fb_data_w;
-    wire fb_vsync_mux_w       = use_videx_r ? videx_fb_vsync_w : use_vgc_r ? vgc_fb_vsync_w : fb_vsync_w;
+    wire fb_we_mux_w          = (use_videx_r || use_vgc_r) ? vgc_fb_we_w : fb_we_w;
+    wire [17:0] fb_data_mux_w = (use_videx_r || use_vgc_r) ? vgc_fb_data_w : fb_data_w;
+    wire fb_vsync_mux_w       = (use_videx_r || use_vgc_r) ? vgc_fb_vsync_w : fb_vsync_w;
 
     wire [10:0] fb_width_w  = (use_videx_r || use_vgc_r) ? 11'd640 : 11'd560;
     wire [9:0]  fb_height_w = use_videx_r ? 10'd216 : use_vgc_r ? 10'd200 : 10'd192;
@@ -2686,7 +2673,11 @@ wire [7:0] doc_128k_status_w;
         mb_bus_rd_w,sg_rd_w,ssp_rd,ssc_rd,media_apple_rd_w};
     wire [79:0] bus_read_data_w = {a2bus_if.data,videx_d_w,hdd_d_w,
         diskii_d_w,u2_d_w,mb_d_w,sg_d_w,ssp_d_w,ssc_d_w,media_apple_data_w};
-    a2_priority_read_mux bus_read_mux(
+    // One logic-clock lookahead; IO_WRITE_DATA samples after WRITE_COUNT
+    // and its FSM transition, so address/slot requests have already settled.
+    // Live request keeps bridge OE and bus transaction timing unchanged.
+    a2_grouped_read_mux bus_read_mux(
+        .clk(clk_logic_w), .rst_n(device_reset_n_w),
         .req(bus_read_req_w),.data(bus_read_data_w),.value(data_out_w));
 
     // Interrupts
@@ -3584,6 +3575,33 @@ wire [15:0] audio_sample_word[1:0];
     end
 
 
+endmodule
+
+// Group by original priority. Register each 3-way group and fallback;
+// the final stage chooses among three bytes rather than nine peripherals.
+// 35 registers vs 89 for a full input register bank.
+module a2_grouped_read_mux(
+    input wire clk, rst_n,
+    input wire [8:0] req,
+    input wire [79:0] data,
+    output wire [7:0] value
+);
+    reg [2:0] valid_q;
+    reg [7:0] group_q[0:2];
+    reg [7:0] fallback_q;
+    for(genvar g=0;g<3;g=g+1) begin: gen_group
+        always @(posedge clk) begin
+            if (!rst_n) begin valid_q[g]<=0; group_q[g]<=0; end
+            else begin
+                valid_q[g]<=|req[g*3+:3];
+                group_q[g]<=req[g*3] ? data[g*24+:8] :
+                            req[g*3+1] ? data[g*24+8+:8] : data[g*24+16+:8];
+            end
+        end
+    end
+    always @(posedge clk) fallback_q<=data[79:72];
+    assign value=valid_q[0] ? group_q[0] : valid_q[1] ? group_q[1] :
+                 valid_q[2] ? group_q[2] : fallback_q;
 endmodule
 
  // Priority 0 is highest; byte 9 is the no-request fallback.
