@@ -27,12 +27,13 @@ module gs_border_history #(
     // transitions, not demo identity, speed or fixed colors. Require two
     // matching changes; reject any independent background or foreground write.
     reg [3:0] prev_bg, prev_fg;
-    reg bg_match_one, bg_match_many, bg_unmatched, fg_changed;
+    reg [1:0] bg_state; // 0/1/2 matched transitions, 3 rejected
     reg pending_bg_shift, display_bg_shift;
     reg [3:0] first_color, pending_first_color, display_first_color;
     wire bg_transition = text_bg != prev_bg;
     wire fg_transition = text_fg != prev_fg;
     wire bg_linked = bg_transition && color == text_bg;
+    wire bg_reject = fg_transition || (bg_transition && !bg_linked);
     reg [8:0] expected, row;
     reg [11:0] tick;
     reg [9:0] cap_x;
@@ -70,16 +71,22 @@ module gs_border_history #(
             started<=0; bad<=0; expected<=242; row<=0;
             capture_legacy<=0; pending_legacy<=0;
             prev_bg<=0; prev_fg<=15;
-            bg_match_one<=0; bg_match_many<=0; bg_unmatched<=0; fg_changed<=0;
+            bg_state<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
             prev_bg<=text_bg; prev_fg<=text_fg;
+            // One common saturating classifier; frame-start/reset below
+            // overrides this update. No duplicate hsync/non-hsync logic.
+            if (started && legacy) begin
+                if (bg_reject) bg_state<=2'd3;
+                else if (bg_linked && bg_state<2) bg_state<=bg_state+1'b1;
+            end
             if (!shr || capture_legacy != legacy) begin
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
-                bg_match_one<=0; bg_match_many<=0; bg_unmatched<=0; fg_changed<=0;
+                bg_state<=0;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
@@ -87,33 +94,18 @@ module gs_border_history #(
                     if (started && !bad && expected==first_row && count!=0 &&
                         shr && ack2==request) begin
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
-                        pending_bg_shift<=capture_legacy && bg_match_many && !bg_unmatched && !fg_changed;
+                        pending_bg_shift<=capture_legacy && bg_state==2;
                         pending_first_color<=first_color;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
-                    bg_match_one<=legacy && bg_linked;
-                    bg_match_many<=0;
-                    bg_unmatched<=legacy && bg_transition && !bg_linked;
-                    fg_changed<=legacy && fg_transition;
+                    bg_state<=legacy ? (bg_reject ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
                 end else if (started) begin
-                    if (legacy && bg_linked) begin
-                        bg_match_one<=1; if (bg_match_one) bg_match_many<=1;
-                    end
-                    if (legacy && bg_transition && !bg_linked) bg_unmatched<=1;
-                    if (legacy && fg_transition) fg_changed<=1;
                     if (line!=expected) bad<=1;
                     expected<=line==261 ? 0 : line+1'b1;
                 end
             end else begin
-                if (started && legacy) begin
-                    if (bg_linked) begin
-                        bg_match_one<=1; if (bg_match_one) bg_match_many<=1;
-                    end
-                    if (bg_transition && !bg_linked) bg_unmatched<=1;
-                    if (fg_transition) fg_changed<=1;
-                end
                 if (tick!=4095) tick<=tick+1'b1;
                 // 16 pixels per nominal 53 logic clocks (one slow cycle).
                 // Phase is a calibration parameter, not a measured VGC lock.
@@ -158,7 +150,7 @@ module gs_border_history #(
     // viewport shape, SHR and foreground-only replay identical to R1.
     wire shift_bg = display_legacy && display_bg_shift && legacy_p2;
     wire prefix = shift_bg && raw_target_row < 8'd4;
-    wire [7:0] target_row = shift_bg ? (prefix ? 8'd0 : raw_target_row-8'd4) : raw_target_row;
+    wire [7:0] target_row = raw_target_row - {5'd0,shift_bg,2'b00}; // prefix disables wrap
     wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
     wire [17:0] target = {target_row,target_x};
     wire due = enable_p2 && valid && ready && cursor<display_count &&
