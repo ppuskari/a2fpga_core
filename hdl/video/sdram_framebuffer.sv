@@ -54,6 +54,7 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
+    parameter GS_VIEW = 0, // 0 normal, 320/640 center one SHR line per HDMI line
     parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
 ) (
     // Clocks and reset
@@ -395,12 +396,17 @@ module sdram_framebuffer #(
 
     // Register fb_width/fb_height derivatives to break timing path from
     // use_vgc_r mux (only changes at vsync, 1-cycle latency is fine)
+    // Only SHR uses a 200-row source. Preserve 192-row Apple text,
+    // console, graphics and 216-row Videx timing in every profile.
+    wire native_input = (GS_VIEW != 0) && fb_height == 10'd200;
+    wire [9:0] top_margin = native_input ? 10'd140 :
+                            (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
     reg [10:0] h_border_r;
     reg [9:0]  v_border_r;
     reg [8:0]  fb_height_r;
     always @(posedge clk) begin
         h_border_r <= (HDMI_WIDTH - fb_width) >> 1;
-        v_border_r <= (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
+        v_border_r <= top_margin;
         fb_height_r <= fb_height[8:0];
     end
 
@@ -448,9 +454,11 @@ module sdram_framebuffer #(
 
     // Display position in clk domain (from CDC'd cy)
     wire [9:0] cy_minus_border_w = cy_sync_r - v_border_r;
-    wire [8:0] display_fb_line_w = cy_minus_border_w[9:1];
+    wire native_fetch = (GS_VIEW != 0) && fb_height_r == 9'd200;
+    wire [8:0] display_fb_line_w = native_fetch ? cy_minus_border_w[8:0] :
+                                                cy_minus_border_w[9:1];
     wire       display_in_active_w = (cy_sync_r >= v_border_r) &&
-                                      (cy_sync_r < v_border_r + {fb_height_r, 1'b0});
+                                      (cy_sync_r < v_border_r + (native_fetch ? 10'd200 : {fb_height_r, 1'b0}));
 
     // Approaching active area: prefetch line 0 early in vblank so first active
     // lines are guaranteed ready.
@@ -837,7 +845,8 @@ module sdram_framebuffer #(
     // ---- Read side (clk_pixel domain, 27 MHz) ----
     // Bank = line parity, computed directly from hdmi_cy — no CDC needed.
     wire [9:0] display_cy_offset_px_w = hdmi_cy - v_border_px_r;
-    wire       rd_bank_w = display_cy_offset_px_w[1];
+    wire native_view = (GS_VIEW != 0) && fb_height_px_r == 10'd200;
+    wire rd_bank_w = native_view ? display_cy_offset_px_w[0] : display_cy_offset_px_w[1];
 
     // =========================================================================
     // Output path — clk_pixel domain (27 MHz)
@@ -852,11 +861,11 @@ module sdram_framebuffer #(
         fb_width_px_r <= fb_width;
         fb_height_px_r <= fb_height;
         h_border_px_r <= (HDMI_WIDTH - fb_width) >> 1;
-        v_border_px_r <= (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
+        v_border_px_r <= top_margin;
     end
 
     wire in_v_active_px_w = (hdmi_cy >= v_border_px_r) &&
-                             (hdmi_cy < v_border_px_r + {fb_height_px_r, 1'b0});
+                             (hdmi_cy < v_border_px_r + (native_view ? 10'd200 : {fb_height_px_r[8:0], 1'b0}));
 
     // EXP 20: Explicit BSRAM read register + pipeline alignment.
     //
@@ -889,7 +898,7 @@ module sdram_framebuffer #(
             // bank. At odd y, the upcoming bank is the opposite parity.
             lb_rd_addr <= CYCLO_SIDES ? {~hdmi_cy[1], 10'd0} : 11'd0;
         in_active_s1_r <= next_in_h_active_w && in_v_active_px_w;
-        scanline_dim_s1_r <= scanline_en && hdmi_cy[0];
+        scanline_dim_s1_r <= scanline_en && !native_view && hdmi_cy[0];
     end
 
     // Pipeline stage 2: BSRAM read register + delayed control (posedge N+1)
@@ -948,7 +957,12 @@ module sdram_framebuffer #(
                                  1'b0, pixel_rgb_w[15:9],
                                  1'b0, pixel_rgb_w[7:1]};
 
-    wire [23:0] final_rgb_w = sleep_i ? 24'd0 :
+    // Matte outside the 240-row native raster. The RGB mux is one
+    // HDMI pixel ahead, as in gs_border_history.
+    wire matte = native_view && ((hdmi_cx == 857 ? (hdmi_cy < 119 || hdmi_cy >= 359) :
+                                                       (hdmi_cy < 120 || hdmi_cy >= 360)) ||
+                 (GS_VIEW == 320 && (hdmi_cx < 179 || hdmi_cx >= 539)));
+    wire [23:0] final_rgb_w = (sleep_i || matte) ? 24'd0 :
                                scanline_dim_r ? dimmed_rgb_w : pixel_rgb_w;
 
     assign r_o = final_rgb_w[23:16];

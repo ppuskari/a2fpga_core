@@ -82,6 +82,8 @@
         <File path="../../hdl/support/YM2149.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/support/ws2812.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/video/apple_video.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/video/gs_text_rom.sv" type="file.verilog" enable="1"/>
+        <File path="../../hdl/video/gs_text.hex" type="file.other" enable="1"/>
         <File path="../../hdl/video/apple_video_gen.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/video/vgc.sv" type="file.verilog" enable="1"/>
         <File path="../../hdl/video/vgc_gen.sv" type="file.verilog" enable="1"/>

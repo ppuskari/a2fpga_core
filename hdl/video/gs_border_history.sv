@@ -2,7 +2,10 @@
 // starting at native line 242; right border belongs to preceding native line.
 // Three banks, each 256 entries. Reject incomplete or overflowing frames.
 module gs_border_history #(
-    parameter [11:0] FIRST_TICK = 12'd1194
+    parameter [11:0] FIRST_TICK = 12'd1194,
+    parameter integer GS_VIEW = 0,
+    parameter bit LEFT_DELAY = 0,
+    parameter [7:0] BG_DELAY = 8'd3
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -58,7 +61,10 @@ module gs_border_history #(
     wire visible_right = row != first_row && (row > first_row || row <= end_row);
     wire [7:0] viewport_row = row >= first_row ? row[7:0]-first_row[7:0] : row[7:0]+top_rows;
     wire [7:0] event_row = right ? viewport_row-8'd1 : viewport_row;
-    wire [17:0] pos = {event_row,cap_x};
+    // Collapse duplicate 320-mode dots at capture. Same-coordinate
+    // writes retain the last state, leaving at most one event per pixel.
+    wire [9:0] event_x = (GS_VIEW == 320 && !legacy) ? {1'b0, cap_x[9:1]} : cap_x;
+    wire [17:0] pos = {event_row,event_x};
     wire [4:0] state_now = {!legacy && !live_shr,color};
     wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
@@ -141,7 +147,7 @@ module gs_border_history #(
     end
 
     // Sequential replay. Rewind cursor/state for the second HDMI copy of
-    // each native line. Synchronous RAM read has one bubble after a consume.
+    // each native line. Look ahead on consumption to handle adjacent events without a gap.
     reg [8:0] cursor, saved_cursor;
     reg [4:0] state, saved_state;
     reg [22:0] event_q;
@@ -152,24 +158,26 @@ module gs_border_history #(
         else begin enable_p1<=shr; enable_p2<=enable_p1; legacy_p1<=legacy; legacy_p2<=legacy_p1; end
     end
     wire [9:0] next_y = y==524 ? 10'd0 : y+1'b1;
-    wire preline = x>=850 && next_y<480;
-    wire active = y<480 && x<720;
-    wire [7:0] raw_target_row = preline ? next_y[8:1] : y[8:1];
-    // Empirical R2 alignment: Stripes advances two raw VGC counts per
-    // color band, i.e. four native rows / eight HDMI rows. Delay only
-    // coherent background-linked text frames. Keep capture coordinates,
-    // viewport shape, SHR and foreground-only replay identical to R1.
+    wire native_view = GS_VIEW != 0 && !legacy_p2;
+    wire narrow = GS_VIEW == 320 && !legacy_p2;
+    wire preline = x>=850 && (native_view ? (next_y>=120 && next_y<360) : next_y<480);
+    wire [9:0] raster_y = preline ? next_y : y;
+    wire active = (native_view ? (y>=120 && y<360) : y<480) &&
+                  (narrow ? (x>=179 && x<539) : x<720);
+    wire [7:0] raw_target_row = native_view ? raster_y[7:0]-8'd120 : raster_y[8:1];
+    // Only completed, background-linked text frames use the calibrated
+    // offset. Hold the initial color instead of wrapping at the top.
     wire shift_bg = display_legacy && display_bg_shift && legacy_p2;
-    // R4A trial: downward background-linked borders are one native row late.
-    // Reduce the R2 delay from four to three native rows only.
-    wire prefix = shift_bg && raw_target_row < 8'd3;
-    wire [7:0] target_row = raw_target_row - {6'd0,shift_bg,shift_bg}; // prefix disables wrap
-    wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
+    wire prefix = shift_bg && raw_target_row < BG_DELAY;
+    wire [7:0] target_row = raw_target_row - (shift_bg ? BG_DELAY : 8'd0);
+    wire [9:0] target_x = preline ? 10'd0 : narrow ? x-10'd179 :
+                          (x<718 ? x+10'd1 : 10'd719);
     wire [17:0] target = {target_row,target_x};
     wire due = enable_p2 && valid && ready && cursor<display_count &&
                !prefix && (active || preline) && event_q[22:5]<=target;
+    wire [7:0] read_index = due ? cursor[7:0] + 8'd1 : cursor[7:0];
     always @(posedge pix)
-        if (enable_p2) event_q<=events[{display_bank,cursor[7:0]}];
+        if (enable_p2) event_q<=events[{display_bank,read_index}];
 
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
@@ -190,27 +198,46 @@ module gs_border_history #(
                     display_bg_shift<=pending_bg_shift; display_first_color<=pending_first_color;
                 end
                 cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
-            end else if (x==720 && y<480) begin
+            end else if (x==720 && y<480 && !native_view) begin
                 if (!y[0]) begin
                     cursor<=saved_cursor; state<=saved_state; ready<=0;
                 end else begin
                     saved_cursor<=cursor; saved_state<=state;
                 end
             end else if (due) begin
-                state<=event_q[4:0]; cursor<=cursor+1'b1; ready<=0;
+                state<=event_q[4:0]; cursor<=cursor+1'b1;
             end
         end
     end
     wire [4:0] pixel_state = due ? event_q[4:0] : state;
-    assign sample = prefix ? display_first_color : pixel_state[3:0];
-    // GSplus distinguishes border from legacy display. Until physical
-    // mode decoding is calibrated, restrict forced border to the native
-    // 192..199 transition area; earlier SHR-off can be legacy graphics.
-    assign foreground = enable_p2 && valid && !legacy_p2 && !display_legacy && active && y>=424 && y<440 && pixel_state[4];
-    wire [9:0] replay_x = x + 10'd1;
-    assign replay = enable_p2 && valid && active && (display_legacy==legacy_p2) &&
-                    (legacy_p2 ? (y<48 || y>=432 || replay_x<80 || replay_x>=640) :
-                     (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground));
+    wire [3:0] current_color = prefix ? display_first_color : pixel_state[3:0];
+    // The last eight SHR lines may be intentionally blanked by NEWVIDEO.
+    wire aligned = enable_p2 && valid && display_legacy == legacy_p2;
+    wire shr_window = raw_target_row >= 20 && raw_target_row < 220;
+    wire shr_left = target_x < (narrow ? 20 : 40);
+    assign foreground = aligned && !display_legacy && active && raw_target_row>=212 &&
+                        raw_target_row<220 && pixel_state[4];
+    // The first displayed pixel is supplied during the final blanking
+    // clock. Bypassing replay there left a one-dot live-color seam.
+    wire first_pixel = !narrow && preline && x==857;
+    assign replay = aligned && (active || first_pixel) &&
+                    (legacy_p2 ? (y<48 || y>=432 || target_x<80 || target_x>=640) :
+                     (!shr_window || shr_left || target_x>=(narrow ? 340 : 680) || foreground));
+
+    // Optional LowerPlanes comparison. Store an entire edge, including
+    // intra-line changes. Read old data before writing the final copy.
+    // Preline x=857 supplies dot zero to the HDMI input pipeline.
+    generate if (LEFT_DELAY) begin : delay_left
+        reg [3:0] prior [0:63];
+        wire edge_tick = narrow ? active : ((preline && x==857) || (active && x<39));
+        wire eligible = aligned && !display_legacy && shr_left && edge_tick;
+        always @(posedge pix)
+            if (eligible && (native_view || raster_y[0]))
+                prior[target_x[5:0]] <= current_color;
+        assign sample = eligible && shr_window ? prior[target_x[5:0]] : current_color;
+    end else begin : no_delay
+        assign sample = current_color;
+    end endgenerate
 endmodule
 
 // R9B6. Observe the same registered color used by history. The two

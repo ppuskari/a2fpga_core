@@ -48,6 +48,7 @@ interface a2mem_if;
     logic [2:0] SLOTROM;
 
     // IIgs configuration
+    logic [2:0] GS_LANGUAGE;
     logic [3:0] TEXT_COLOR;
     logic [3:0] BACKGROUND_COLOR;
     logic [3:0] BORDER_COLOR;
@@ -84,6 +85,7 @@ interface a2mem_if;
 
         output SLOTROM,
 
+        output GS_LANGUAGE,
         output TEXT_COLOR,
         output BACKGROUND_COLOR,
         output BORDER_COLOR,
@@ -121,6 +123,7 @@ interface a2mem_if;
 
         input SLOTROM,
 
+        input GS_LANGUAGE,
         input TEXT_COLOR,
         input BACKGROUND_COLOR,
         input BORDER_COLOR,

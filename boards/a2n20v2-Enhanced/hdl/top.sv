@@ -42,6 +42,9 @@
 `include "datetime.svh"
 
 module top #(
+    // R5 build profiles. 0 retains normal mixed-resolution 480p scaling.
+    parameter int GS_VIEW = 0, // 320 or 640 for fixed one-to-one SHR tests
+    parameter bit GS_LEFT_DELAY = 0, // shift only the SHR left edge down one row
     parameter int CLOCK_SPEED_HZ = 54_000_000,
     parameter int MEM_MHZ = CLOCK_SPEED_HZ / 1_000_000,
 
@@ -1244,7 +1247,7 @@ module top #(
 
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
-        .GS_MOUSETEXT(1),         // IIgs $47 window-title glyph
+        .GS_MOUSETEXT(1),         // IIgs localized character ROM
         .RASTER_TEXT_COLORS(1),     // IIgs text palette is beam-sensitive
         .PIXEL_START_TICK(10)        // fixed start for deterministic SSP overlay
     ) apple_video_gen (
@@ -1459,7 +1462,9 @@ module top #(
         cyclo_p2 <= cyclo_p1;
     end
 
-    gs_border_history history (
+    gs_border_history #(
+        .GS_VIEW(GS_VIEW), .LEFT_DELAY(GS_LEFT_DELAY)
+    ) history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(a2mem_if.SHRG_MODE),
@@ -1468,11 +1473,22 @@ module top #(
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
-    wire fb_we_mux_w          = (use_videx_r || use_vgc_r) ? vgc_fb_we_w : fb_we_w;
+    // Each 320-mode pixel is emitted twice by vgc_gen. Compact the pair
+    // BEFORE packing into SDRAM, and count accepted writes, not clocks.
+    wire narrow_shr = (GS_VIEW == 320) && use_vgc_r && !use_videx_r;
+    reg second_dot;
+    always @(posedge clk_logic_w) begin
+        if (!device_reset_n_w || vgc_fb_vsync_w || !narrow_shr)
+            second_dot <= 1'b0;
+        else if (vgc_fb_we_w)
+            second_dot <= !second_dot;
+    end
+    wire wide_we = vgc_fb_we_w && !(narrow_shr && second_dot);
+    wire fb_we_mux_w = (use_videx_r || use_vgc_r) ? wide_we : fb_we_w;
     wire [17:0] fb_data_mux_w = (use_videx_r || use_vgc_r) ? vgc_fb_data_w : fb_data_w;
     wire fb_vsync_mux_w       = (use_videx_r || use_vgc_r) ? vgc_fb_vsync_w : fb_vsync_w;
 
-    wire [10:0] fb_width_w  = (use_videx_r || use_vgc_r) ? 11'd640 : 11'd560;
+    wire [10:0] fb_width_w  = narrow_shr ? 11'd320 : (use_videx_r || use_vgc_r) ? 11'd640 : 11'd560;
     wire [9:0]  fb_height_w = use_videx_r ? 10'd216 : use_vgc_r ? 10'd200 : 10'd192;
 
     // VDP raster counter for SuperSprite — synced to scan_timer; the f18a
@@ -1536,7 +1552,8 @@ module top #(
 
     sdram_framebuffer #(
         .TEST_PATTERN(0),
-        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(1)
+        .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(GS_VIEW == 0),
+        .GS_VIEW(GS_VIEW)
     ) sdram_framebuffer (
         .clk(clk_logic_w),
         .clk_pixel(clk_pixel_w),

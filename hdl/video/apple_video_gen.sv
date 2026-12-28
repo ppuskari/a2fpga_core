@@ -82,20 +82,22 @@ module apple_video_gen #(
     // Video ROM — registered read, 2-cycle latency (set addr@N, valid@N+2)
     // ----------------------------------------------------------------------------------------------------------------
 
-    reg [7:0] viderom_r[4095:0];
-    initial $readmemh("video.hex", viderom_r, 0);
     reg [11:0] viderom_a_r;
-    reg [7:0] viderom_d_r;
-    // $47 in alternate MouseText is the IIgs horizontal title rule, not
-    // the early IIe/IIc running-man half. Only that effective address is
-    // overridden; ordinary F/G, flashing text and MCU console are unchanged.
-    always @(posedge clk_i) begin
-        if (GS_MOUSETEXT && sw_gs_i && !video_bank_r &&
-            viderom_a_r[11:3] == 9'h047)
-            viderom_d_r <= {1'b0,{7{!viderom_a_r[0]}}};
-        else
-            viderom_d_r <= ~viderom_r[viderom_a_r];
-    end
+    wire [7:0] viderom_d_r;
+    reg video_bank_r;
+    generate if (GS_MOUSETEXT) begin : gs_charset
+        gs_text_rom chars (
+            .clk(clk_i), .gs(sw_gs_i && !video_bank_r),
+            .language(a2mem_if.GS_LANGUAGE), .addr(viderom_a_r[10:0]),
+            .dots(viderom_d_r)
+        );
+    end else begin : stock_charset
+        reg [7:0] viderom_r[4095:0];
+        initial $readmemh("video.hex", viderom_r, 0);
+        reg [7:0] data_r;
+        always @(posedge clk_i) data_r <= ~viderom_r[viderom_a_r];
+        assign viderom_d_r = data_r;
+    end endgenerate
 
     // Text FLASH: frame-locked, toggling every 16 frames (~1.875 Hz at 60 Hz),
     // matching a real Apple II. Previously a free-running clock counter
@@ -263,7 +265,7 @@ module apple_video_gen #(
     reg store80_r;
     reg an3_r;
     reg altchar_r;
-    reg video_bank_r;
+
 
     reg [3:0] text_color_r;
     reg [3:0] background_color_r;

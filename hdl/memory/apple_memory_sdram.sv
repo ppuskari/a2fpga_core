@@ -118,6 +118,15 @@ module apple_memory_sdram #(
     reg [2:0] SLOTROM;
     assign a2mem_if.SLOTROM = SLOTROM;
 
+    // Snoop LANGSEL. Bit 4 controls video timing separately. Follow the
+    // Mega II convention used in MAME (bit 3 set selects localized glyphs).
+    always @(posedge a2bus_if.clk_logic or negedge a2bus_if.device_reset_n) begin
+        if (!a2bus_if.device_reset_n)
+            a2mem_if.GS_LANGUAGE <= 3'd0;
+        else if (write_strobe && !a2bus_if.m2sel_n && a2bus_if.addr == 16'hC02B)
+            a2mem_if.GS_LANGUAGE <= a2bus_if.data[3] ? a2bus_if.data[7:5] : 3'd0;
+    end
+
     // capture the soft switches
     always @(posedge a2bus_if.clk_logic or negedge a2bus_if.system_reset_n) begin
         if (!a2bus_if.system_reset_n) begin
