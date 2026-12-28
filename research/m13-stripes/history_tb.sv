@@ -7,6 +7,8 @@ module gs_text_history_tb;
     reg [9:0] x=0, y=500;
     wire replay, foreground;
     wire [3:0] sample;
+    reg [3:0] text_fg=15, text_bg=0;
+    reg linked_bg=0, linked_fg=0;
     gs_border_history dut(.*);
     always #5 clk=~clk;
     always #10 pix=~pix;
@@ -29,7 +31,10 @@ module gs_text_history_tb;
         // Preserve the preceding line's color during the right-border window.
         repeat(200) @(negedge clk);
         color=band(n);
-        repeat(3240) @(negedge clk);
+        repeat(2) @(negedge clk);
+        if(linked_bg) text_bg=color;
+        if(linked_fg) text_fg=color==0 ? 15 : color;
+        repeat(3238) @(negedge clk);
     endtask
 
     task automatic capture_frame(input integer first);
@@ -42,18 +47,21 @@ module gs_text_history_tb;
         repeat(5) @(negedge pix);
     endtask
 
-    task automatic check_viewport(input integer first,input integer top);
-        integer i,j,n;
+    task automatic check_viewport(input integer first,input integer top,input integer shift);
+        integer i,j,n,r;
+        reg [3:0] want;
         for(j=850;j<858;j=j+1) begin
             @(negedge pix); x=j; y=524;
         end
         for(i=0;i<480;i=i+1) begin
-            n=i/2<top ? first+i/2 : i/2-top;
+            r=i/2-shift;
+            n=r<top ? first+r : r-top;
+            want=r<0 ? dut.display_first_color : band(n);
             for(j=0;j<858;j=j+1) begin
                 @(negedge pix); x=j; y=i; #1;
                 if(j==10 || j==710) begin
-                    if(!replay || sample!==band(n))
-                        $fatal(1,"mode %d row %d x %d got %d expected %d replay %d",legacy,i,j,sample,band(n),replay);
+                    if(!replay || sample!==want)
+                        $fatal(1,"mode %d row %d x %d got %d expected %d replay %d",legacy,i,j,sample,want,replay);
                 end
                 if(j==50 && i==100 && replay!==legacy)
                     $fatal(1,"viewport side boundary");
@@ -66,10 +74,16 @@ module gs_text_history_tb;
     initial begin
         repeat(4) @(negedge clk); rst_n=1;
         repeat(4) @(negedge clk);
-        capture_frame(238); check_viewport(238,24);
-        @(negedge clk); legacy=0;
+        capture_frame(238); check_viewport(238,24,0);
+        @(negedge clk); linked_bg=1; text_bg=color;
         repeat(4) @(negedge clk);
-        capture_frame(242); check_viewport(242,20);
+        capture_frame(238); check_viewport(238,24,4);
+        @(negedge clk); linked_bg=0; linked_fg=1; text_bg=0;
+        repeat(4) @(negedge clk);
+        capture_frame(238); check_viewport(238,24,0);
+        @(negedge clk); legacy=0; linked_fg=0; linked_bg=1;
+        repeat(4) @(negedge clk);
+        capture_frame(242); check_viewport(242,20,0);
         $display("PASS: legacy/SHR viewport replay, full top/bottom, both side borders, mode switch");
         $finish;
     end
