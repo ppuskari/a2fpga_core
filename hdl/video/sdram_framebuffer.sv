@@ -501,6 +501,24 @@ module sdram_framebuffer #(
                               fb_read_port.ready &&
                               (fetch_word_r == packed_width_r - 11'd1);
 
+    // Native 640 halves the prefetch interval. When the first beat has
+    // returned, the SDRAM READ has already consumed this port's command.
+    // Queue the next burst now, ahead of the second response. Beat count
+    // 3 means the outstanding tail plus two ordered words. If writes are
+    // backed up, drain the tail normally and return to FETCH_GAP.
+    reg native_fetch_r;
+    wire fast_line = GS_VIEW == 640 && native_fetch_r;
+    wire lb_wr_w = fb_read_port.ready && (fetch_state_r == FETCH_WAIT);
+    wire early_read = fast_line && lb_wr_w && fetch_beats_left_r == 2 &&
+                      fetch_words_left_w > 2 && !fifo_busy_w;
+    wire read_request = ((fetch_state_r == FETCH_READ) && !fifo_busy_w) || early_read;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            native_fetch_r <= 1'b0;
+        else if (fetch_start_pulse_w)
+            native_fetch_r <= native_fetch;
+    end
+
     // Per-frame debug counters and live high-water tracking
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -605,6 +623,10 @@ module sdram_framebuffer #(
             fetch_bank_r <= 1'b0;
             fetch_beats_left_r <= 4'd0;
         end else begin
+            // Fast requests always span two 32-bit words. Move the
+            // address on issue so it is stable before the next request.
+            if (fast_line && read_request)
+                fetch_addr_r <= fetch_addr_r + 21'd2;
             case (fetch_state_r)
 
             FETCH_IDLE: begin
@@ -650,8 +672,9 @@ module sdram_framebuffer #(
                         fetch_state_r <= FETCH_IDLE;
                     end else begin
                         fetch_word_r <= fetch_word_r + 11'd1;
-                        fetch_addr_r <= fetch_addr_r + 21'd1;
-                        fetch_beats_left_r <= fetch_beats_left_r - 4'd1;
+                        if (!fast_line)
+                            fetch_addr_r <= fetch_addr_r + 21'd1;
+                        fetch_beats_left_r <= early_read ? 4'd3 : fetch_beats_left_r - 4'd1;
                         // Go through FETCH_GAP between bursts so lower-priority
                         // ports (DOC, FB_WRITE) get a window to be serviced.
                         fetch_state_r <= (fetch_beats_left_r == 4'd1) ? FETCH_GAP : FETCH_WAIT;
@@ -675,7 +698,7 @@ module sdram_framebuffer #(
     assign fb_read_port.data    = 32'd0;
     assign fb_read_port.byte_en = 4'b1111;
     assign fb_read_port.wr      = 1'b0;
-    assign fb_read_port.rd      = (fetch_state_r == FETCH_READ) && !fifo_busy_w;
+    assign fb_read_port.rd      = read_request;
     assign fb_read_port.burst   = fetch_use_burst_w;
 
     assign dbg_fifo_level_o = fifo_count_clamped_w;
@@ -724,8 +747,6 @@ module sdram_framebuffer #(
     // Each 32-bit SDRAM word contains 2 packed RGB565 pixels.
     // SDRAM ready can pulse on consecutive cycles during burst reads,
     // so we buffer pixels and drain 1 per cycle to the single-port BRAM.
-
-    wire lb_wr_w = fb_read_port.ready && (fetch_state_r == FETCH_WAIT);
 
     // ---- Read FIFO: buffer raw 32-bit SDRAM words (single write port) ----
     // Replaces the 4-entry px_buf that used simultaneous 2-write push.
