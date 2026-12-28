@@ -1,0 +1,7 @@
+PASS R2/R3 classifier equivalence across all abstract transition traces through length 7
+PASS 8192 grouped read priority/fallback vectors (one registered cycle earlier than old bridge sample)
+PASS all eight M2SEL/M2B0 stable-DIP qualification combinations
+PASS all 3,932,160 Videx character addresses and wrap
+PASS shared writer frame-stable pixel selection; transition edge requires RTL/hardware test
+PASS 4096 effective MouseText address combinations; $47 four-rule bitmap candidate only
+Behavioral models pass; no RTL simulation or physical validation implied.
