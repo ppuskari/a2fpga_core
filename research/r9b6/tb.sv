@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 module tb #(parameter SIDES=1);
-    bit clk,pix,rst_n,hsync,vsync,shr=1,live_shr=1;
+    bit clk,pix,rst_n,hsync,vsync,shr=1,live_shr=1,legacy=0;
     bit [8:0] line;
     bit [9:0] x=10,y=500;
     bit [3:0] color;
