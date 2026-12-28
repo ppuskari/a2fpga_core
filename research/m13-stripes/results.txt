@@ -1,0 +1,5 @@
+SHR: left/active and previous-line right cover all 240 viewport rows in order; line 0 -> row 20
+TEXT: left/active and previous-line right cover all 240 viewport rows in order; line 0 -> row 24
+Palette: background and foreground writes preserve the opposite nibble
+Demo sweep: 120 unique even raster lines; top 0, bottom 260, bottom-visible region included
+PASS: reference model only; not a compiled RTL simulation
