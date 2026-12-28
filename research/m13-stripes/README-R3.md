@@ -1,0 +1,14 @@
+# M13 Stripes R3 lean candidate
+
+Based on R2, which failed 54 MHz timing on five routes. R3 aims to recover routing headroom and retain II Plus/IIe Videx and all release features. R2's conditional four-native-line offset is a hypothesis requiring physical validation, not a proven general frame synchronization fix.
+
+Changes:
+- Two-bit saturated/rejected background-frame classifier; same qualification as R2. One subtraction and no redundant prefix clamp (prefix inhibits event consumption).
+- Videx and VGC share the uncomposited 640-pixel framebuffer adapter; separate source generators/VRAM, 640x216 vs 640x200 geometry, timing and mode selection retained. No IIgs palette logic for Videx, since card live is gated by the physical GS DIP. Increment character address rather than re-add base on every glyph. Capture only the addressed VRAM byte. Firmware ROM hints BSRAM instead of distributed RAM, using the last available BSRAM if inferred. Keep 16 CRTC registers and ROM data unaltered.
+- Enhanced-only M2SEL/M2B0 qualification at address capture (DIP sampled during initialization before address cycles). Removes combinational GS mode gating on these bus flags. Other boards retain default path.
+- Preserve exact priority with three groups, 35 registers and a final 3-group selection. Bus OE/request and CPLD write strobe/state timing unchanged; data sampled one 54MHz cycle earlier (~18.5 ns). This is a deliberate small timing change and must be tested for peripheral reads (DOC/MODS, SmartPort/HDD, serial, Uthernet2, Videx/PR#3, slot-specific readback and overlays). Stable-address qualification does not establish external device read timing for all targets.
+- GS-mode MouseText $47 replacement only at the effective $47 character ROM address, not regular F/G, flash text or MCU console. Four alternating solid lines based on native CRT observation and Apple TIL 2911/1991 documentation. Physical row polarity/phase still needs checking. $46 remains the original glyph pending an exact native reference for carriage-return pattern; no global ROM swap.
+
+Tests: `python research/m13-stripes/reference_check_r3.py`; `reference_check_r2.py`. Models, not RTL simulation. Optional grouped read RTL test `grouped_read_tb.sv` can be run using Icarus after extracting the module `a2_grouped_read_mux` from the bottom of the Enhanced top.sv. R2 history_tb.sv remains available.
+
+Hardware acceptance: SRAM only; first ROM 01 stock 2.8 MHz Stripes up/down/full border, title bar, CoGS text, FTA X-MAS, Cyclo and 3200. Then II Plus Videx PR#3/CP/M, IIe 80-col native, IIgs ROM03, and slot/device/audio tests before promoting. LowerPlanes center SHR issue deferred. Keep R1 and RC2 untouched. No MCU/SD/host changes. Require every original clock target, zero setup/hold endpoints, zero TNS and no unrouted nets. No build with relaxed constraints is valid.
