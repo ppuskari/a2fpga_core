@@ -60,8 +60,8 @@ module videx_gen (
     input wire [10:0] cursor_addr_i,
 
     output reg        vram_rd_o,
-    output reg [8:0]  vram_addr_o,
-    input wire [31:0] vram_data_i,
+    output reg [10:0] vram_addr_o,
+    input wire [7:0]  vram_data_i,
     input wire        vram_valid_i,
 
     output wire       videx_active_o        // frame-latched mode (plane select)
@@ -133,7 +133,6 @@ module videx_gen (
     // Fetch FSM
     localparam [2:0] F_IDLE = 3'd0, F_WAIT = 3'd1, F_ROM = 3'd2, F_GLYPH = 3'd3;
     reg [2:0]  fstate_r;
-    reg [1:0]  byte_sel_r;
     reg        cursor_hit_r;
     reg        invert_r;
     reg [7:0]  next_glyph_r;
@@ -199,18 +198,13 @@ module videx_gen (
                 case (fstate_r)
                     F_IDLE: if (!next_valid_r && fetch_idx_r < COLS) begin
                         vram_rd_o    <= 1'b1;
-                        vram_addr_o  <= char_addr_w[10:2];
-                        byte_sel_r   <= char_addr_w[1:0];
+                        vram_addr_o  <= char_addr_w;
                         cursor_hit_r <= cursor_line_r && (char_addr_w == cursor_r);
                         fstate_r     <= F_WAIT;
                     end
                     F_WAIT: if (vram_valid_i) begin
-                        case (byte_sel_r)
-                            2'd0: begin rom_a_r <= {vram_data_i[6:0],   sub_r}; invert_r <= vram_data_i[7]  ^ cursor_hit_r; end
-                            2'd1: begin rom_a_r <= {vram_data_i[14:8],  sub_r}; invert_r <= vram_data_i[15] ^ cursor_hit_r; end
-                            2'd2: begin rom_a_r <= {vram_data_i[22:16], sub_r}; invert_r <= vram_data_i[23] ^ cursor_hit_r; end
-                            2'd3: begin rom_a_r <= {vram_data_i[30:24], sub_r}; invert_r <= vram_data_i[31] ^ cursor_hit_r; end
-                        endcase
+                        rom_a_r <= {vram_data_i[6:0],sub_r};
+                        invert_r <= vram_data_i[7] ^ cursor_hit_r;
                         fstate_r <= F_ROM;
                     end
                     F_ROM:   fstate_r <= F_GLYPH;      // rom_d_r settles
