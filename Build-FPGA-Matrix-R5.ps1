@@ -5,6 +5,7 @@ param(
     [string]$GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe',
     [string]$OutputRoot='C:\AppleIIgsDev_02\BuildMatrices',
     [string]$PianoRom='',
+    [string]$MegaII='',
     [ValidateRange(1,6)][int]$Parallel=6,
     [ValidateRange(1,60)][int]$RefreshSeconds=3,
     [ValidatePattern('^[0-9]{14}$')][string]$Stamp='20261228160000',
@@ -44,12 +45,17 @@ if(!$PianoRom){throw 'Supply -PianoRom with a verified piano_multisustain.mem fr
 $PianoRom=(Resolve-Path -LiteralPath $PianoRom).Path
 $python=if(Get-Command py -ErrorAction SilentlyContinue){'py'}elseif(Get-Command python3 -ErrorAction SilentlyContinue){'python3'}else{'python'}
 $pyArgs=if($python -eq 'py'){'-3'}
+$fontArgs=@()
+if($MegaII){
+    $MegaII=(Resolve-Path -LiteralPath $MegaII).Path
+    $fontArgs=@('--mega-ii',$MegaII)
+}
 $run=Join-Path $OutputRoot ("R5-$Profile-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))")
 $null=New-Item -ItemType Directory -Path $run
 $run=(Resolve-Path -LiteralPath $run).Path
 $width=switch($Profile){'Native320'{320} 'Native640'{640} default{0}}
 $delay=[int]($Profile -eq 'Left1')
-@{Commit=$sha;Profile=$Profile;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
+@{Commit=$sha;Profile=$Profile;LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
 $jobs=@(foreach($p in 0,1){foreach($r in 0,1,2){
     $name="P$($p)R$($r)"
     $dir=Join-Path $run $name
@@ -71,7 +77,11 @@ $jobs=@(foreach($p in 0,1){foreach($r in 0,1,2){
         $path="$work/impl/$sub"
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force -Recurse}
     }
-    & $python @pyArgs "$dir/tools/gs_text_rom.py" --check
+    if($MegaII){
+        & $python @pyArgs "$dir/tools/gs_text_rom.py" @fontArgs
+        if($LASTEXITCODE){throw 'Character ROM import failed'}
+    }
+    & $python @pyArgs "$dir/tools/gs_text_rom.py" --check @fontArgs
     if($LASTEXITCODE){throw 'Character ROM check failed'}
     & "$dir/Build-M4-FPGA.ps1" Script -Offline -PlaceOption $p -RouteOption $r -BuildStamp $Stamp *> "$dir/prepare.log"
     'source {impl/m4-headless-build.tcl}' | Set-Content "$dir/input.tcl" -Encoding ascii
