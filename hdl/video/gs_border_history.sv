@@ -9,6 +9,7 @@ module gs_border_history #(
     input wire [8:0] line,
     input wire [3:0] color,
     input wire shr, live_shr,
+    input wire legacy, // 560x192 text viewport; shr is capture enable
     input wire [9:0] x, y,
     output wire replay, foreground,
     output wire [3:0] sample
@@ -20,6 +21,7 @@ module gs_border_history #(
     reg request, ack, valid;
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
     reg started, bad;
+    reg capture_legacy, pending_legacy, display_legacy;
     reg [8:0] expected, row;
     reg [11:0] tick;
     reg [9:0] cap_x;
@@ -29,13 +31,18 @@ module gs_border_history #(
     wire [6:0] phase_sum = {1'b0,phase} + 7'd16;
     wire right = tick < 12'd132;
     wire left_active = tick >= FIRST_TICK;
-    wire visible_row = row >= 242 || row < 220;
-    wire visible_right = row != 242 && (row > 242 || row <= 220);
-    wire [7:0] viewport_row = row >= 242 ? row[7:0]-8'd242 : row[7:0]+8'd20;
+    // Both viewports have 240 native rows. Legacy text is centered on
+    // 192 active rows (24 each side); SHR has 200 (20 each side).
+    wire [8:0] first_row = legacy ? 9'd238 : 9'd242;
+    wire [8:0] end_row = legacy ? 9'd216 : 9'd220;
+    wire [7:0] top_rows = legacy ? 8'd24 : 8'd20;
+    wire visible_row = row >= first_row || row < end_row;
+    wire visible_right = row != first_row && (row > first_row || row <= end_row);
+    wire [7:0] viewport_row = row >= first_row ? row[7:0]-first_row[7:0] : row[7:0]+top_rows;
     wire [7:0] event_row = right ? viewport_row-8'd1 : viewport_row;
     wire [17:0] pos = {event_row,cap_x};
-    wire [4:0] state_now = {!live_shr,color};
-    wire capture = shr && started && !bad && !hsync &&
+    wire [4:0] state_now = {!legacy && !live_shr,color};
+    wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
     wire replace_last = count != 0 && pos == last_pos;
@@ -50,21 +57,23 @@ module gs_border_history #(
             wr<=0; pending<=2; count<=0; pending_count<=0;
             request<=0; ack1<=0; ack2<=0;
             started<=0; bad<=0; expected<=242; row<=0;
+            capture_legacy<=0; pending_legacy<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
-            if (!shr) begin
-                started<=0; bad<=0; count<=0; expected<=242;
+            if (!shr || capture_legacy != legacy) begin
+                capture_legacy<=legacy;
+                started<=0; bad<=0; count<=0; expected<=first_row;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
-                if (line==242) begin
-                    if (started && !bad && expected==242 && count!=0 &&
+                if (line==first_row) begin
+                    if (started && !bad && expected==first_row && count!=0 &&
                         shr && ack2==request) begin
-                        pending<=wr; pending_count<=count; request<=~request;
+                        pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
-                    started<=1; bad<=0; count<=0; expected<=243;
+                    started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                 end else if (started) begin
                     if (line!=expected) bad<=1;
                     expected<=line==261 ? 0 : line+1'b1;
@@ -99,10 +108,10 @@ module gs_border_history #(
     reg [4:0] state, saved_state;
     reg [22:0] event_q;
     reg ready;
-    (* ASYNC_REG="TRUE" *) reg enable_p1, enable_p2;
+    (* ASYNC_REG="TRUE" *) reg enable_p1, enable_p2, legacy_p1, legacy_p2;
     always @(posedge pix or negedge rst_n) begin
-        if (!rst_n) begin enable_p1<=0; enable_p2<=0; end
-        else begin enable_p1<=shr; enable_p2<=enable_p1; end
+        if (!rst_n) begin enable_p1<=0; enable_p2<=0; legacy_p1<=0; legacy_p2<=0; end
+        else begin enable_p1<=shr; enable_p2<=enable_p1; legacy_p1<=legacy; legacy_p2<=legacy_p1; end
     end
     wire [9:0] next_y = y==524 ? 10'd0 : y+1'b1;
     wire preline = x>=850 && next_y<480;
@@ -118,7 +127,7 @@ module gs_border_history #(
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
             req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
-            display_count<=0; cursor<=0; saved_cursor<=0;
+            display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
             state<=0; saved_state<=0; ready<=0;
         end else begin
             req1<=request; req2<=req1;
@@ -129,7 +138,7 @@ module gs_border_history #(
             end else if (x==0 && y==480) begin
                 if (req2!=ack) begin
                     display_bank<=pending; display_count<=pending_count;
-                    ack<=req2; valid<=1;
+                    ack<=req2; valid<=1; display_legacy<=pending_legacy;
                 end
                 cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
             end else if (x==720 && y<480) begin
@@ -148,10 +157,11 @@ module gs_border_history #(
     // GSplus distinguishes border from legacy display. Until physical
     // mode decoding is calibrated, restrict forced border to the native
     // 192..199 transition area; earlier SHR-off can be legacy graphics.
-    assign foreground = enable_p2 && valid && active && y>=424 && y<440 && pixel_state[4];
+    assign foreground = enable_p2 && valid && !legacy_p2 && !display_legacy && active && y>=424 && y<440 && pixel_state[4];
     wire [9:0] replay_x = x + 10'd1;
-    assign replay = enable_p2 && valid && active &&
-                    (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground);
+    assign replay = enable_p2 && valid && active && (display_legacy==legacy_p2) &&
+                    (legacy_p2 ? (y<48 || y>=432 || replay_x<80 || replay_x>=640) :
+                     (y<40 || y>=440 || replay_x<40 || replay_x>=680 || foreground));
 endmodule
 
 // R9B6. Observe the same registered color used by history. The two
