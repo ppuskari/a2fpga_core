@@ -1243,6 +1243,7 @@ module top #(
 
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
+        .RASTER_TEXT_COLORS(1),     // IIgs text palette is beam-sensitive
         .PIXEL_START_TICK(10)        // fixed start for deterministic SSP overlay
     ) apple_video_gen (
         .clk_i(clk_logic_w),
@@ -1445,12 +1446,20 @@ module top #(
     end
 
     wire gs_shr_capture = a2bus_if.sw_gs && use_vgc_r && !use_videx_r && !video_control_if.enable;
+    // Legacy text needs the same frame-coherent perimeter replay as SHR.
+    // Exclude Videx, IIe, legacy graphics and the MCU console.
+    wire gs_text_capture = a2bus_if.sw_gs && !use_vgc_r && !use_videx_r &&
+                           !video_control_if.enable && a2mem_if.TEXT_MODE;
+    wire gs_capture = gs_shr_capture || gs_text_capture;
+    reg gs_capture_p1, gs_capture_p2;
     reg gs_shr_p1, gs_shr_p2;
     always @(posedge clk_pixel_w) begin
+        gs_capture_p1 <= gs_capture;
+        gs_capture_p2 <= gs_capture_p1;
         gs_shr_p1 <= gs_shr_capture;
         gs_shr_p2 <= gs_shr_p1;
     end
-    assign gs_history_enable = gs_shr_p2;
+    assign gs_history_enable = gs_capture_p2;
     wire cyclo_locked;
     gs_cyclo_detect cyclo_detect (
         .clk(clk_logic_w), .rst_n(device_reset_n_w),
@@ -1466,7 +1475,8 @@ module top #(
     gs_border_history history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
-        .color(a2mem_if.BORDER_COLOR), .shr(gs_shr_capture), .live_shr(a2mem_if.SHRG_MODE),
+        .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(a2mem_if.SHRG_MODE),
+        .legacy(!use_vgc_r),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
@@ -1562,8 +1572,8 @@ module top #(
 
         .border_color(border_rgb666_w),
         .cyclo_i(cyclo_p2),
-        .cyclo_live_i(gs_history_enable && !console_border_p2 && !vdp_border_active_w),
-        .raster_foreground(gs_history_enable && gs_history_foreground && !console_border_p2),
+        .cyclo_live_i(gs_shr_p2 && !console_border_p2 && !vdp_border_active_w),
+        .raster_foreground(gs_shr_p2 && gs_history_foreground && !console_border_p2),
         .scanline_en(scanlines_w),
         .sleep_i(sleep_w),
 
