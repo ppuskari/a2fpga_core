@@ -37,6 +37,7 @@ module apple_bus #(
     parameter bit INH_OUT_ENABLE = 1,
     parameter bit BUS_DATA_OUT_ENABLE = 1,
     parameter bit ENABLE_DENOISE = 1,
+    parameter bit PREQUALIFY_GS_ADDR = 0, // Enhanced: mask M2 lines at capture
     parameter int CLOCK_SPEED_HZ = 54_000_000,
     parameter int APPLE_HZ = 14_318_181,
     parameter int CPU_HZ = APPLE_HZ / 14,                   // 1_022_727
@@ -148,8 +149,8 @@ module apple_bus #(
     assign a2bus_if.sw_gs = sw_gs_w;
 
     assign a2bus_if.addr = addr_r;
-    assign a2bus_if.m2sel_n = sw_gs_w ? m2sel_n_r : 0; 
-    assign a2bus_if.m2b0 = sw_gs_w ? m2b0_r : 0; 
+    assign a2bus_if.m2sel_n = PREQUALIFY_GS_ADDR ? m2sel_n_r : (sw_gs_w ? m2sel_n_r : 1'b0);
+    assign a2bus_if.m2b0 = PREQUALIFY_GS_ADDR ? m2b0_r : (sw_gs_w ? m2b0_r : 1'b0);
     //assign a2bus_if.m2b0 = 0; 
     assign a2bus_if.data = data_r;
     assign a2bus_if.rw_n = rw_n_r;
@@ -207,6 +208,8 @@ module apple_bus #(
 
         if (!a2bus_if.device_reset_n) begin
             data_in_strobe_r <= 1'b0;
+            m2sel_n_r <= 1'b0;
+            m2b0_r <= 1'b0;
 
             a2_bridge_sel_o <= 3'b00;
             a2_bridge_bus_a_oe_n_o <= 1'b1;
@@ -301,8 +304,8 @@ module apple_bus #(
                     end else if (io_cycle == 3'd4) begin
                         // update all address-related lines on the same cycle
                         addr_r <= next_addr_r;
-                        m2b0_r <= a2_bridge_d_i[0];
-                        m2sel_n_r <= a2_bridge_d_i[1];
+                        m2b0_r <= a2_bridge_d_i[0] && (!PREQUALIFY_GS_ADDR || sw_gs_w);
+                        m2sel_n_r <= a2_bridge_d_i[1] && (!PREQUALIFY_GS_ADDR || sw_gs_w);
                         a2_bridge_rd_n_o <= 1'b1;
                         io_state <= IO_IDLE;
                     end  
