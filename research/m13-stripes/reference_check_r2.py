@@ -1,4 +1,4 @@
-"""Independent behavioral check of the R2 background-link qualification and delay."""
+"""Independent behavioral check of the R4A background-link qualification and delay."""
 def classify(legacy, samples):
     matched = 0
     unmatched = foreground = False
@@ -35,17 +35,17 @@ print('PASS: only matched multi-transition legacy background frames qualify; for
 
 def target(y, shift):
     row=y//2
-    return None if shift and row<4 else row-(4 if shift else 0)
+    return None if shift and row<3 else row-(3 if shift else 0)
 
 for y in range(480):
     assert target(y,False)==y//2
-    assert target(y,True)==(None if y<8 else (y-8)//2)
+    assert target(y,True)==(None if y<6 else (y-6)//2)
     if y%2: assert target(y,True)==target(y-1,True)
 # Four native scanline color bands, each eight HDMI rows. Compare transition positions.
 for start in (0,4,24,100,192,232):
     actual=[y for y in range(480) if target(y,True) is not None and start<=target(y,True)<start+4]
-    expected=list(range((start+4)*2,min(480,(start+8)*2)))
+    expected=list(range((start+3)*2,min(480,(start+7)*2)))
     assert actual==expected
-assert target(479,True)==235  # bottom is clipped, never wraps into top
-print('PASS: four-native-row / eight-HDMI-row delay, paired scanlines, top prefix and bottom clipping; no wrap.')
+assert target(479,True)==236  # bottom is clipped, never wraps into top
+print('PASS: three-native-row / six-HDMI-row delay, paired scanlines, top prefix and bottom clipping; no wrap.')
 print('Reference model only; FPGA phase correction requires physical validation.')
