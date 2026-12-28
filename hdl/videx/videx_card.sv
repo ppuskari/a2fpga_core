@@ -133,7 +133,7 @@ module videx_card #(
     // Firmware ROM, 1 KB (VideoTerm 2.4). $C3xx maps to the top 256 bytes,
     // $C800-$CBFF to offsets $000-$3FF.
     // ------------------------------------------------------------------
-    reg [7:0] rom[0:1023] /*synthesis syn_ramstyle="distributed_ram"*/;
+    reg [7:0] rom[0:1023] /*synthesis syn_ramstyle="block_ram"*/;
     initial $readmemh("videx_rom.hex", rom);
 
     wire [9:0] rom_addr = card_io_sel ? {2'b11, a2bus_if.addr[7:0]} : a2bus_if.addr[9:0];
@@ -239,7 +239,7 @@ module videx_card #(
     reg gen_rd_d1, gen_rd_d2;
     reg cpu_rd_d1, cpu_rd_d2;
     reg [1:0] byte_sel_d1, byte_sel_d2;
-    reg [31:0] cpu_hold;
+    reg [7:0] cpu_hold; // capture only the requested byte
 
     always_ff @(posedge a2bus_if.clk_logic) begin
         gen_rd_d1   <= gen_rd_i;
@@ -248,17 +248,20 @@ module videx_card #(
         cpu_rd_d2   <= cpu_rd_d1;
         byte_sel_d1 <= vram_addr[1:0];
         byte_sel_d2 <= byte_sel_d1;
-        if (cpu_rd_d2)
-            cpu_hold <= vram_rd_data;
+        if (cpu_rd_d2) begin
+            case (byte_sel_d2)
+                2'd0: cpu_hold <= vram_rd_data[7:0];
+                2'd1: cpu_hold <= vram_rd_data[15:8];
+                2'd2: cpu_hold <= vram_rd_data[23:16];
+                2'd3: cpu_hold <= vram_rd_data[31:24];
+            endcase
+        end
     end
 
     assign gen_data_o  = vram_rd_data;
     assign gen_valid_o = gen_rd_d2;
 
-    wire [7:0] vram_read_byte = byte_sel_d2 == 2'd0 ? cpu_hold[7:0]   :
-                                byte_sel_d2 == 2'd1 ? cpu_hold[15:8]  :
-                                byte_sel_d2 == 2'd2 ? cpu_hold[23:16] :
-                                                      cpu_hold[31:24];
+    wire [7:0] vram_read_byte = cpu_hold;
 
     // ------------------------------------------------------------------
     // Bus read responses
