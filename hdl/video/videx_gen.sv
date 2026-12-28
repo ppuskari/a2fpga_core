@@ -50,7 +50,6 @@ module videx_gen (
     input wire reset_n_i,
 
     a2mem_if.slave a2mem_if,                // TEXT/BACKGROUND colors
-    input wire sw_gs_i,                     // palette select (0 Apple II, 1 IIgs)
 
     pixel_stream_if.generator pixel_stream,
 
@@ -88,7 +87,6 @@ module videx_gen (
     reg [10:0] start_r, cursor_r;
     reg [7:0]  r10_r, r11_r;
     reg [3:0]  fg_r, bg_r;
-    reg        gsp_r;
     reg [5:0]  frame_cnt_r;
 
     always @(posedge clk_i) begin
@@ -103,7 +101,6 @@ module videx_gen (
             r11_r       <= crtc_r11_i;
             fg_r        <= a2mem_if.TEXT_COLOR;
             bg_r        <= a2mem_if.BACKGROUND_COLOR;
-            gsp_r       <= sw_gs_i;
             frame_cnt_r <= frame_cnt_r + 6'd1;
         end
     end
@@ -121,7 +118,7 @@ module videx_gen (
     // ------------------------------------------------------------------
     reg        line_on_r;
     reg [3:0]  sub_r;            // scanline within the character row, 0-8
-    reg [10:0] line_base_r;      // VRAM address of column 0 of this row
+    reg [10:0] char_addr_r;      // incrementing VRAM character address
     reg [6:0]  fetch_idx_r;      // next column to fetch
     reg        cursor_line_r;    // this scanline is inside the cursor block
 
@@ -142,7 +139,7 @@ module videx_gen (
     reg [7:0]  next_glyph_r;
     reg        next_valid_r;
 
-    wire [10:0] char_addr_w = (line_base_r + {4'd0, fetch_idx_r}) & 11'h7FF;
+    wire [10:0] char_addr_w = char_addr_r;
 
     // Output shifter
     reg [7:0]  cur_glyph_r;
@@ -150,19 +147,16 @@ module videx_gen (
     reg [2:0]  bit_r;
     reg [9:0]  out_cnt_r;
 
-    reg [11:0] palette_rgb_r[0:31] = '{
+    // Videx is hardware-gated off on IIgs; do not instantiate its GS palette.
+    reg [11:0] palette_rgb_r[0:15] = '{
         12'h000, 12'h924, 12'h42a, 12'hd4e,
         12'h064, 12'h888, 12'h39e, 12'hcbf,
         12'h450, 12'hc73, 12'h888, 12'hfac,
-        12'h3c2, 12'hcd6, 12'h7ec, 12'hfff,
-        12'h000, 12'hd03, 12'h009, 12'hd2d,
-        12'h072, 12'h555, 12'h22f, 12'h6af,
-        12'h850, 12'hf60, 12'haaa, 12'hf98,
-        12'h1d0, 12'hff0, 12'h4f9, 12'hfff
+        12'h3c2, 12'hcd6, 12'h7ec, 12'hfff
     };
 
-    wire [11:0] fg_rgb_w = palette_rgb_r[{gsp_r, fg_r}];
-    wire [11:0] bg_rgb_w = palette_rgb_r[{gsp_r, bg_r}];
+    wire [11:0] fg_rgb_w = palette_rgb_r[fg_r];
+    wire [11:0] bg_rgb_w = palette_rgb_r[bg_r];
     wire        pix_w    = cur_glyph_r[bit_r];
     wire [11:0] pix_rgb_w = pix_w ? fg_rgb_w : bg_rgb_w;
 
@@ -190,7 +184,7 @@ module videx_gen (
             if (pixel_stream.hsync) begin
                 line_on_r     <= mode_r && (pixel_stream.scanline < LINES);
                 sub_r         <= sub_w;
-                line_base_r   <= (start_r + row_x80_w) & 11'h7FF;
+                char_addr_r   <= start_r + row_x80_w;
                 cursor_line_r <= cursor_blink_w &&
                                  (sub_w >= r10_r[3:0]) && (sub_w <= r11_r[3:0]);
                 fetch_idx_r   <= 7'd0;
@@ -224,6 +218,7 @@ module videx_gen (
                         next_glyph_r <= rom_d_r ^ {8{invert_r}};
                         next_valid_r <= 1'b1;
                         fetch_idx_r  <= fetch_idx_r + 7'd1;
+                        char_addr_r  <= char_addr_r + 1'b1;
                         fstate_r     <= F_IDLE;
                     end
                     default: fstate_r <= F_IDLE;
