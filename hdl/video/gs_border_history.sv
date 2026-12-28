@@ -149,8 +149,10 @@ module gs_border_history #(
     // coherent background-linked text frames. Keep capture coordinates,
     // viewport shape, SHR and foreground-only replay identical to R1.
     wire shift_bg = display_legacy && display_bg_shift && legacy_p2;
-    wire prefix = shift_bg && raw_target_row < 8'd4;
-    wire [7:0] target_row = raw_target_row - {5'd0,shift_bg,2'b00}; // prefix disables wrap
+    // R4A trial: downward background-linked borders are one native row late.
+    // Reduce the R2 delay from four to three native rows only.
+    wire prefix = shift_bg && raw_target_row < 8'd3;
+    wire [7:0] target_row = raw_target_row - {6'd0,shift_bg,shift_bg}; // prefix disables wrap
     wire [9:0] target_x = preline ? 10'd0 : (x<718 ? x+10'd1 : 10'd719);
     wire [17:0] target = {target_row,target_x};
     wire due = enable_p2 && valid && ready && cursor<display_count &&
