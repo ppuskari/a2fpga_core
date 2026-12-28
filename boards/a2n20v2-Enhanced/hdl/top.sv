@@ -1345,8 +1345,8 @@ module top #(
     wire [7:0]  videx_r10_w, videx_r11_w;
     wire [10:0] videx_start_w, videx_cursor_w;
     wire        videx_gen_rd_w;
-    wire [8:0]  videx_gen_addr_w;
-    wire [31:0] videx_gen_data_w;
+    wire [10:0] videx_gen_addr_w;
+    wire [7:0]  videx_gen_data_w;
     wire        videx_gen_valid_w;
     wire        videx_rom_en_w;
 
