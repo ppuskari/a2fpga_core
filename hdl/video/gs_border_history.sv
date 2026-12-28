@@ -33,7 +33,13 @@ module gs_border_history #(
     wire bg_transition = text_bg != prev_bg;
     wire fg_transition = text_fg != prev_fg;
     wire bg_linked = bg_transition && color == text_bg;
-    wire bg_reject = fg_transition || (bg_transition && !bg_linked);
+    // R4B: C022 and C034 are separate bus writes. Allow a bounded
+    // interval for the border to catch up to a new background.
+    reg [8:0] bg_wait;
+    wire bg_reject = fg_transition ||
+                     (bg_transition && bg_wait != 0) ||
+                     (bg_wait == 1 && color != text_bg);
+    wire bg_match = bg_linked || (bg_wait != 0 && color == text_bg);
     reg [8:0] expected, row;
     reg [11:0] tick;
     reg [9:0] cap_x;
@@ -71,7 +77,7 @@ module gs_border_history #(
             started<=0; bad<=0; expected<=242; row<=0;
             capture_legacy<=0; pending_legacy<=0;
             prev_bg<=0; prev_fg<=15;
-            bg_state<=0;
+            bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
@@ -80,13 +86,17 @@ module gs_border_history #(
             // One common saturating classifier; frame-start/reset below
             // overrides this update. No duplicate hsync/non-hsync logic.
             if (started && legacy) begin
-                if (bg_reject) bg_state<=2'd3;
-                else if (bg_linked && bg_state<2) bg_state<=bg_state+1'b1;
+                if (bg_reject) begin bg_state<=2'd3; bg_wait<=0; end
+                else if (bg_match) begin
+                    bg_wait<=0;
+                    if (bg_state<2) bg_state<=bg_state+1'b1;
+                end else if (bg_transition) bg_wait<=9'd511;
+                else if (bg_wait!=0) bg_wait<=bg_wait-1'b1;
             end
             if (!shr || capture_legacy != legacy) begin
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
-                bg_state<=0;
+                bg_state<=0; bg_wait<=0;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
@@ -94,13 +104,14 @@ module gs_border_history #(
                     if (started && !bad && expected==first_row && count!=0 &&
                         shr && ack2==request) begin
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
-                        pending_bg_shift<=capture_legacy && bg_state==2;
+                        pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
-                    bg_state<=legacy ? (bg_reject ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
+                    bg_state<=legacy ? (fg_transition ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
+                    bg_wait<=legacy && !fg_transition && bg_transition && !bg_linked ? 9'd511 : 9'd0;
                 end else if (started) begin
                     if (line!=expected) bad<=1;
                     expected<=line==261 ? 0 : line+1'b1;
