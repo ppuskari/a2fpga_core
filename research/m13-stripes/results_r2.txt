@@ -1,0 +1,3 @@
+PASS: only matched multi-transition legacy background frames qualify; foreground, mixed, static, independent and SHR frames unchanged.
+PASS: four-native-row / eight-HDMI-row delay, paired scanlines, top prefix and bottom clipping; no wrap.
+Reference model only; FPGA phase correction requires physical validation.
