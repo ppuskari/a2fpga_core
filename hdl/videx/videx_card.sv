@@ -65,8 +65,8 @@ module videx_card #(
     output [10:0]    cursor_addr_o,     // R14:R15 cursor address
 
     input            gen_rd_i,          // generator VRAM read (has priority)
-    input  [8:0]     gen_addr_i,        // 32-bit word address
-    output [31:0]    gen_data_o,        // valid when gen_valid_o
+    input  [10:0]    gen_addr_i,        // byte address
+    output [7:0]     gen_data_o,        // valid when gen_valid_o
     output           gen_valid_o        // 2 clk after gen_rd_i
 );
 
@@ -197,7 +197,7 @@ module videx_card #(
     assign videx_mode_o  = live && a2mem_if.TEXT_MODE && a2mem_if.AN0;
 
     // ------------------------------------------------------------------
-    // VRAM: 2 KB in one SDPB (8-bit write, 32-bit read, 2-cycle latency)
+    // VRAM: 2 KB in one SDPB (8-bit write, 8-bit read, 2-cycle latency)
     // ------------------------------------------------------------------
     wire [10:0] vram_addr = {bank_sel, a2bus_if.addr[8:0]};
 
@@ -209,7 +209,7 @@ module videx_card #(
     // generator is simply retried on the next clock.
     wire cpu_vram_rd = rom_c8_active && a2bus_if.phi0 && vram_window && a2bus_if.rw_n;
     wire        cpu_rd_go    = cpu_vram_rd && !gen_rd_i;
-    wire [8:0]  vram_rd_addr = gen_rd_i ? gen_addr_i : vram_addr[10:2];
+    wire [10:0] vram_rd_addr = gen_rd_i ? gen_addr_i : vram_addr;
     wire        vram_rd_en   = gen_rd_i || cpu_vram_rd;
     wire [31:0] vram_rd_data;
 
@@ -226,19 +226,18 @@ module videx_card #(
         .RESETB(1'b0),
         .OCE(1'b1),
         .BLKSELB(3'b000),
-        .ADB({vram_rd_addr, 5'b00000}),
+        .ADB({vram_rd_addr, 3'b000}),
         .DO(vram_rd_data)
     );
     defparam videx_vram.READ_MODE   = 1'b1;
     defparam videx_vram.BIT_WIDTH_0 = 8;
-    defparam videx_vram.BIT_WIDTH_1 = 32;
+    defparam videx_vram.BIT_WIDTH_1 = 8;
     defparam videx_vram.RESET_MODE  = "SYNC";
     defparam videx_vram.BLK_SEL_0   = 3'b000;
     defparam videx_vram.BLK_SEL_1   = 3'b000;
 
     reg gen_rd_d1, gen_rd_d2;
     reg cpu_rd_d1, cpu_rd_d2;
-    reg [1:0] byte_sel_d1, byte_sel_d2;
     reg [7:0] cpu_hold; // capture only the requested byte
 
     always_ff @(posedge a2bus_if.clk_logic) begin
@@ -246,19 +245,10 @@ module videx_card #(
         gen_rd_d2   <= gen_rd_d1;
         cpu_rd_d1   <= cpu_rd_go;
         cpu_rd_d2   <= cpu_rd_d1;
-        byte_sel_d1 <= vram_addr[1:0];
-        byte_sel_d2 <= byte_sel_d1;
-        if (cpu_rd_d2) begin
-            case (byte_sel_d2)
-                2'd0: cpu_hold <= vram_rd_data[7:0];
-                2'd1: cpu_hold <= vram_rd_data[15:8];
-                2'd2: cpu_hold <= vram_rd_data[23:16];
-                2'd3: cpu_hold <= vram_rd_data[31:24];
-            endcase
-        end
+        if (cpu_rd_d2) cpu_hold <= vram_rd_data[7:0];
     end
 
-    assign gen_data_o  = vram_rd_data;
+    assign gen_data_o  = vram_rd_data[7:0];
     assign gen_valid_o = gen_rd_d2;
 
     wire [7:0] vram_read_byte = cpu_hold;
