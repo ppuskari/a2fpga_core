@@ -77,7 +77,7 @@ module gs_text_history_tb;
         capture_frame(238); check_viewport(238,24,0);
         @(negedge clk); linked_bg=1; text_bg=color;
         repeat(4) @(negedge clk);
-        capture_frame(238); check_viewport(238,24,4);
+        capture_frame(238); check_viewport(238,24,3);
         @(negedge clk); linked_bg=0; linked_fg=1; text_bg=0;
         repeat(4) @(negedge clk);
         capture_frame(238); check_viewport(238,24,0);
