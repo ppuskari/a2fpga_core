@@ -5,7 +5,8 @@ module gs_border_history #(
     parameter [11:0] FIRST_TICK = 12'd1194,
     parameter integer GS_VIEW = 0,
     parameter bit LEFT_DELAY = 0,
-    parameter [7:0] BG_DELAY = 8'd3
+    parameter [7:0] BG_DELAY = 8'd3,
+    parameter bit LOCK_LEGACY_FB = 0
 )(
     input wire clk, pix, rst_n,
     input wire hsync, vsync,
@@ -16,7 +17,11 @@ module gs_border_history #(
     input wire [3:0] text_fg, text_bg,
     input wire [9:0] x, y,
     output wire replay, foreground,
-    output wire [3:0] sample
+    output wire [3:0] sample,
+    // R64: legacy SDRAM and perimeter use the same bank lease.
+    input wire fb_complete_i, fb_mixed_i,
+    output wire [1:0] capture_bank_o, display_bank_o,
+    output wire capture_write_o, display_locked_o, display_mixed_o
 );
     // {native viewport row, HDMI x, SHR-disabled, color}
     reg [22:0] events [0:1023];
@@ -26,6 +31,16 @@ module gs_border_history #(
     (* ASYNC_REG="TRUE" *) reg ack1, ack2, req1, req2;
     reg started, bad;
     reg capture_legacy, pending_legacy, display_legacy;
+    reg pending_mixed, display_mixed;
+    reg mixed_clean, pending_mixed_clean, display_mixed_clean;
+    // Capture begins during the preceding vertical blank. The writer
+    // takes this lease at native vsync, and may publish only after the
+    // complete 192-row image (including all FIFO writes) is available.
+    assign capture_bank_o = wr;
+    assign capture_write_o = LOCK_LEGACY_FB && shr && started && capture_legacy && legacy;
+    assign display_bank_o = display_bank;
+    assign display_locked_o = LOCK_LEGACY_FB && aligned && display_legacy;
+    assign display_mixed_o = display_mixed;
     // R2: classify background-linked raster frames from actual palette
     // transitions, not demo identity, speed or fixed colors. Require two
     // matching changes; reject any independent background or foreground write.
@@ -93,7 +108,8 @@ module gs_border_history #(
             wr<=0; pending<=2; count<=0; pending_count<=0;
             request<=0; ack1<=0; ack2<=0;
             started<=0; bad<=0; expected<=242; row<=0;
-            capture_legacy<=0; pending_legacy<=0;
+            capture_legacy<=0; pending_legacy<=0; pending_mixed<=0;
+            mixed_clean<=0; pending_mixed_clean<=0;
             prev_bg<=0; prev_fg<=15;
             bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
@@ -107,6 +123,8 @@ module gs_border_history #(
             // hidden interval between right and left is the only safe
             // place to advance a whole right edge (not an intra-edge dot).
             if (started && legacy) begin
+                if (live_shr && border_transition && (hsync || right || left_active))
+                    mixed_clean<=0;
                 if (live_shr || (hsync && right_pending)) right_clean<=0;
                 if (border_transition) begin
                     if (hsync || right || left_active || right_pending)
@@ -114,7 +132,8 @@ module gs_border_history #(
                     right_pending<=1;
                 end
                 if (fg_transition || bg_transition) begin
-                    if (right_pending && paired_text && !border_transition) begin
+                    if (right_pending && paired_text && !border_transition &&
+                        (!LOCK_LEGACY_FB || (tick>=192 && tick<=2100))) begin
                         right_pending<=0;
                         if (right_pairs < 2) right_pairs<=right_pairs+1'b1;
                     end else right_clean<=0;
@@ -134,23 +153,28 @@ module gs_border_history #(
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
                 bg_state<=0; bg_wait<=0;
-                right_clean<=0; right_pending<=0; right_pairs<=0;
+                right_clean<=0; right_pending<=0; right_pairs<=0; mixed_clean<=0;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
                 if (line==first_row) begin
                     if (started && !bad && expected==first_row && count!=0 &&
-                        shr && ack2==request) begin
+                        shr && ack2==request &&
+                        (!LOCK_LEGACY_FB || !capture_legacy || fb_complete_i)) begin
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
+                        pending_mixed<=LOCK_LEGACY_FB && capture_legacy && fb_mixed_i;
+                        pending_mixed_clean<=mixed_clean;
                         pending_right_advance<=capture_legacy && right_clean &&
                             right_pairs==2 && !right_pending && !live_shr &&
+                            (!LOCK_LEGACY_FB || !fb_mixed_i) &&
                             !border_transition && !fg_transition && !bg_transition;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
+                    mixed_clean<=1;
                     right_clean<=legacy && !live_shr && !border_transition &&
                                  !fg_transition && !bg_transition;
                     right_pending<=0; right_pairs<=0;
@@ -205,7 +229,13 @@ module gs_border_history #(
     wire [7:0] raw_target_row = native_view ? raster_y[7:0]-8'd120 : raster_y[8:1];
     // Only completed, background-linked text frames use the calibrated
     // offset. Hold the initial color instead of wrapping at the top.
-    wire shift_bg = display_legacy && display_bg_shift && legacy_p2;
+    // With matching framebuffer generations the historical 3-row BG
+    // shift and 1-row right advance no longer model this paired effect.
+    // GS2+renderer trace: first text pixel at tick 62, final at 2298;
+    // C022 commits at H19..25 (~1007..1325). Thus left sees PREVIOUS
+    // palette on the transition row and right sees CURRENT palette.
+    wire paired_lock = display_locked_o && display_right_advance && !display_mixed;
+    wire shift_bg = display_legacy && display_bg_shift && legacy_p2 && !paired_lock;
     wire prefix = shift_bg && raw_target_row < BG_DELAY;
     wire [7:0] target_row = raw_target_row - (shift_bg ? BG_DELAY : 8'd0);
     wire [9:0] target_x = preline ? 10'd0 : narrow ? x-10'd179 :
@@ -220,7 +250,7 @@ module gs_border_history #(
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
             req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
-            display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
+            display_mixed<=0; display_mixed_clean<=0; display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
             display_bg_shift<=0; display_first_color<=0; display_right_advance<=0;
             state<=0; saved_state<=0; ready<=0;
         end else begin
@@ -233,6 +263,7 @@ module gs_border_history #(
                 if (req2!=ack) begin
                     display_bank<=pending; display_count<=pending_count;
                     ack<=req2; valid<=1; display_legacy<=pending_legacy;
+                    display_mixed<=pending_mixed; display_mixed_clean<=pending_mixed_clean;
                     display_bg_shift<=pending_bg_shift; display_first_color<=pending_first_color;
                     display_right_advance<=pending_right_advance;
                 end
@@ -254,14 +285,39 @@ module gs_border_history #(
     // Peek at the existing read-ahead; do not advance the cursor or change
     // saved_state. Both HDMI copies therefore use exactly the same edge.
     // Keep the upper/lower borders, left side and all SHR/mixed paths intact.
-    wire right_advance = aligned && display_legacy && display_right_advance &&
+    wire right_advance = !LOCK_LEGACY_FB && aligned && display_legacy && display_right_advance &&
                          active && !prefix && !due && ready && cursor<display_count &&
                          raw_target_row>=24 && raw_target_row<216 && target_x>=640 &&
                          target_row<239 && event_q[22:15]==target_row+8'd1 &&
                          event_q[14:5]==0;
-    wire [3:0] current_color = prefix ? display_first_color :
+    wire [3:0] replay_color = prefix ? display_first_color :
                                right_advance ? event_q[3:0] : pixel_state[3:0];
     // The last eight SHR lines may be intentionally blanked by NEWVIDEO.
+    // R64: LowerPlanes blue rails are one native row early on hardware.
+    // Delay ONLY interior mixed SHR rails. Capture after both copies of
+    // the preceding native row, leave entry/exit masks and all text alone.
+    // No shift of the SHR pixels, full SHR, Cyclo or the PLL displacement.
+    reg [4:0] previous_native_state;
+    reg previous_native_valid;
+    always @(posedge pix or negedge rst_n) begin
+        if (!rst_n) begin
+            previous_native_state<=0; previous_native_valid<=0;
+        end else if (!aligned || (x==0 && y==480)) begin
+            previous_native_valid<=0;
+        end else if (display_locked_o && x==720 && y<480 && y[0]) begin
+            previous_native_state<=state; previous_native_valid<=1;
+        end
+    end
+    // Include the preline dot zero on both duplicates; otherwise a
+    // one-dot seam would show the uncorrected border at x=0.
+    wire edge_dot = active || (!narrow && preline && x==857);
+    wire active_text_row = raw_target_row>=24 && raw_target_row<216;
+    wire previous_row = edge_dot && active_text_row && previous_native_valid;
+    wire paired_left = paired_lock && previous_row && target_x<80;
+    wire mixed_rail = display_locked_o && display_mixed && display_mixed_clean &&
+                      previous_row && !pixel_state[4] && !previous_native_state[4] &&
+                      (target_x<40 || target_x>=680);
+    wire [3:0] current_color = (mixed_rail || paired_left) ? previous_native_state[3:0] : replay_color;
     wire shr_window = raw_target_row >= 20 && raw_target_row < 220;
     wire shr_left = target_x < (narrow ? 20 : 40);
     // Reuse the SHR-disabled bit for the legacy margins. It changes

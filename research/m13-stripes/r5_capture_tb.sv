@@ -10,7 +10,8 @@ module r5_capture_tb;
     wire [3:0] sample;
     always #5 clk=~clk;
     always #9 pix=~pix;
-    gs_border_history #(.GS_VIEW(320)) dut(.*);
+    gs_border_history #(.GS_VIEW(320)) dut(.fb_complete_i(1'b0), .fb_mixed_i(1'b0), .capture_bank_o(), .display_bank_o(),
+        .capture_write_o(), .display_locked_o(), .display_mixed_o(), .*);
 
     task automatic pulse(input integer n);
         @(negedge clk); line=n; hsync=1;

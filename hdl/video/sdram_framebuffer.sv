@@ -55,6 +55,7 @@ module sdram_framebuffer #(
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
     parameter MIXED_ROWS = 0,
+    parameter LOCK_LEGACY_FB = 0,
     parameter GS_VIEW = 0, // 0 normal, 320/640 center one SHR line per HDMI line
     parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
 ) (
@@ -72,6 +73,15 @@ module sdram_framebuffer #(
     input  logic [COLOR_BITS-1:0] fb_data, // RGB666 pixel data
     input  logic [10:0] fb_width,        // Active width: 560 or 640
     input  logic [9:0]  fb_height,       // Active height: 192 or 200
+    // R64: bank lease from completed perimeter capture. No new SDRAM
+    // port; four disjoint regions share the original 1 MiB reservation.
+    input  logic        capture_write_i,
+    input  logic [1:0]  capture_bank_i,
+    input  logic        display_locked_i,
+    input  logic [1:0]  display_bank_i,
+    input  logic        display_mixed_i,
+    output wire         capture_complete_o,
+    output wire         capture_mixed_o,
 
     // SDRAM port interfaces
     mem_port_if.client  fb_write_port,   // For writing pixels to SDRAM
@@ -241,6 +251,34 @@ module sdram_framebuffer #(
     reg [20:0] wr_line_base_r;       // y * (fb_width/2)
     reg [15:0] wr_pixel_even_r;      // buffered even pixel (RGB565)
     reg        frame_pending_r;      // waiting for first fb_we after accepted frame start
+    // Bank 0..2 offsets: 0x11000, 0x21000, 0x31000 (32-bit words).
+    // 640*192/2 = 0xF000 words; the last bank ends at 0x40000.
+    // Unbanked 640*216/2 = 0x10E00 words ends before bank zero.
+    function automatic [20:0] legacy_base(input [1:0] bank);
+        case (bank)
+            0: legacy_base=21'h11000;
+            1: legacy_base=21'h21000;
+            default: legacy_base=21'h31000;
+        endcase
+    endfunction
+    reg capture_owned_r, capture_drop_r;
+    reg [1:0] capture_bank_r;
+    wire capture_this = LOCK_LEGACY_FB && capture_write_i && fb_height==192 &&
+                       (fb_width==560 || fb_width==640);
+    wire [20:0] capture_base = capture_owned_r ? legacy_base(capture_bank_r) : 21'd0;
+    assign capture_complete_o = LOCK_LEGACY_FB && capture_owned_r &&
+        capture_bank_r==capture_bank_i && wr_y_r==192 && wr_x_r==0 &&
+        !frame_pending_r && !capture_drop_r && fifo_empty_w &&
+        !marker_pending_r && gap_words_r==0 && fb_write_port.available;
+    assign capture_mixed_o = wr_width_r==640;
+    // Frame lease is latched on accepted native vsync, NOT per line.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin capture_owned_r<=0; capture_bank_r<=0; capture_drop_r<=0; end
+        else if (frame_start_w) begin
+            capture_owned_r<=capture_this; capture_bank_r<=capture_bank_i;
+            capture_drop_r<=0;
+        end else if (wr_drop_w || (capture_owned_r && wr_y_r>=192 && fb_we_r && !frame_pending_r)) capture_drop_r<=1;
+    end
     reg        frame_parity_r;      // toggles each frame for TEST_PATTERN==6
     // Reject implausibly short frame-start intervals so a spurious fb_vsync
     // pulse cannot reset write/read tracking mid-frame.
@@ -309,7 +347,7 @@ module sdram_framebuffer #(
                 fifo_wr_ptr_r <= fifo_wr_ptr_r + 1'b1;
                 gap_words_r <= gap_words_r - 1'b1;
             end
-            if (fb_we_r) begin
+            if (fb_we_r && (!capture_owned_r || wr_y_r<192 || frame_pending_r || frame_start_w)) begin
                 if (frame_pending_r || frame_start_w || wr_x_r == 0) begin
                     gap_words_r <= pad_text ? text_shift_words_i : 4'd0;
                     marker_pending_r <= pad_text;
@@ -320,7 +358,7 @@ module sdram_framebuffer #(
                     // First pixel of new frame: consume as x=0 even pixel.
                     wr_x_r <= pad_text ? 11'd41 : 11'd1;
                     wr_y_r <= 10'd0;
-                    wr_line_base_r <= 21'd0;
+                    wr_line_base_r <= frame_start_w ? (capture_this ? legacy_base(capture_bank_i) : 21'd0) : capture_base;
                     wr_pixel_even_r <= rgb666_to_565(wr_pixel_data_w);
                     frame_pending_r <= 1'b0;
                 end else begin
@@ -441,23 +479,40 @@ module sdram_framebuffer #(
     // use_vgc_r mux (only changes at vsync, 1-cycle latency is fine)
     // Only SHR uses a 200-row source. Preserve 192-row Apple text,
     // console, graphics and 216-row Videx timing in every profile.
-    wire native_input = (GS_VIEW != 0) && fb_height == 10'd200;
+    // Display lease changes at y=480, >45 HDMI lines before line-zero
+    // prefetch. Bundled bank/stride settle long before the next read.
+    wire locked_px = LOCK_LEGACY_FB && display_locked_i;
+    wire [2:0] lease_px = {locked_px,display_bank_i};
+    (* ASYNC_REG="TRUE" *) reg [3:0] lease1, lease2;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin lease1<=0; lease2<=0; end
+        else begin lease1<={lease_px,display_mixed_i}; lease2<=lease1; end
+    end
+    wire locked_read = LOCK_LEGACY_FB && lease2[3];
+    wire [10:0] read_width = locked_read ? (lease2[0] ? 11'd640 : 11'd560) : fb_width;
+    wire [9:0] read_height = locked_read ? 10'd192 : fb_height;
+    wire [10:0] display_width = locked_px ? (display_mixed_i ? 11'd640 : 11'd560) : fb_width;
+    wire [9:0] display_height = locked_px ? 10'd192 : fb_height;
+    wire [20:0] read_base = locked_read ? legacy_base(lease2[2:1]) : 21'd0;
+    wire native_input = (GS_VIEW != 0) && read_height == 10'd200;
     wire [9:0] top_margin = native_input ? 10'd140 :
-                            (HDMI_HEIGHT - {fb_height, 1'b0}) >> 1;
+                            (HDMI_HEIGHT - {read_height, 1'b0}) >> 1;
+    wire [9:0] display_top_margin = ((GS_VIEW != 0) && display_height==200) ? 10'd140 :
+                                    (HDMI_HEIGHT - {display_height,1'b0}) >> 1;
     reg [10:0] h_border_r;
     reg [9:0]  v_border_r;
     reg [8:0]  fb_height_r;
     always @(posedge clk) begin
-        h_border_r <= (HDMI_WIDTH - fb_width) >> 1;
+        h_border_r <= (HDMI_WIDTH - read_width) >> 1;
         v_border_r <= top_margin;
-        fb_height_r <= fb_height[8:0];
+        fb_height_r <= read_height[8:0];
     end
 
     // Packed width: SDRAM words per line (fb_width / 2), registered to break
     // timing path from use_vgc_r→fb_width mux (only changes at vsync)
     reg [10:0] packed_width_r;
     always @(posedge clk) begin
-        packed_width_r <= {1'b0, fb_width[10:1]};
+        packed_width_r <= {1'b0, read_width[10:1]};
     end
     localparam integer FB_READ_BURST_WORDS = 2;  // Must match SDRAM controller's READ_BURST_WORDS
     localparam integer PREFETCH_LEAD_LINES = 12;
@@ -471,6 +526,7 @@ module sdram_framebuffer #(
     reg [8:0]  last_fetched_line_r;  // 9'h1FF = invalid sentinel
     reg [10:0] fetch_word_r;
     reg [20:0] fetch_addr_r;
+    reg [20:0] fetch_bank_base_r;
     reg [20:0] fetch_line_base_r;   // Base SDRAM addr of current/last fetched line
     reg        fetch_bank_r;
     reg [3:0]  fetch_beats_left_r;
@@ -598,10 +654,22 @@ module sdram_framebuffer #(
             dbg_vsync_raw_r <= 8'd1;
             dbg_frame_start_accept_r <= 8'd1;
             dbg_frame_start_reject_r <= 8'd0;
-            completed_line_even_r <= 9'h1FF;
-            completed_line_odd_r <= 9'h1FF;
-            display_line_prev_r <= 9'd0;
-            display_active_prev_r <= 1'b0;
+            // Native writer vsync is not a display line boundary. In a
+            // leased image these are still the actual prefetched rows;
+            // clearing them would report false misses every phase crossing.
+            if (!locked_read) begin
+                completed_line_even_r <= 9'h1FF;
+                completed_line_odd_r <= 9'h1FF;
+                display_line_prev_r <= 9'd0;
+                display_active_prev_r <= 1'b0;
+            end else begin
+                if (fetch_done_pulse_w) begin
+                    if (last_fetched_line_r[0]) completed_line_odd_r <= last_fetched_line_r;
+                    else completed_line_even_r <= last_fetched_line_r;
+                end
+                if (display_in_active_w) display_line_prev_r <= display_fb_line_w;
+                display_active_prev_r <= display_in_active_w;
+            end
         end else begin
             if (fb_vsync_r) begin
                 if (dbg_vsync_raw_r != 8'hFF)
@@ -663,6 +731,7 @@ module sdram_framebuffer #(
             fetch_word_r <= 11'd0;
             fetch_addr_r <= 21'd0;
             fetch_line_base_r <= 21'd0;
+            fetch_bank_base_r <= 21'd0;
             fetch_bank_r <= 1'b0;
             fetch_beats_left_r <= 4'd0;
         end else begin
@@ -680,6 +749,7 @@ module sdram_framebuffer #(
                 if (fetch_start_line0_w) begin
                     // Approaching active area — prefetch line 0
                     last_fetched_line_r <= 9'd0;
+                    fetch_bank_base_r <= read_base;
                     fetch_bank_r <= 1'b0;
                     fetch_word_r <= 11'd0;
                     fetch_beats_left_r <= 4'd0;
@@ -690,6 +760,7 @@ module sdram_framebuffer #(
                     // Displaying line N — prefetch line N+1.
                     // Rebase to the actual target even after a skipped line.
                     last_fetched_line_r <= next_line_w;
+                    fetch_bank_base_r <= read_base;
                     fetch_bank_r <= next_line_w[0];
                     fetch_word_r <= 11'd0;
                     fetch_beats_left_r <= 4'd0;
@@ -737,7 +808,7 @@ module sdram_framebuffer #(
     end
 
     // Drive read port — SDRAM runs at 108 MHz via CDC, ample bandwidth headroom
-    assign fb_read_port.addr    = fetch_addr_r;
+    assign fb_read_port.addr    = fetch_bank_base_r + fetch_addr_r;
     assign fb_read_port.data    = 32'd0;
     assign fb_read_port.byte_en = 4'b1111;
     assign fb_read_port.wr      = 1'b0;
@@ -932,10 +1003,10 @@ module sdram_framebuffer #(
     reg [9:0]  v_border_px_r;
 
     always @(posedge clk_pixel) begin
-        fb_width_px_r <= fb_width;
-        fb_height_px_r <= fb_height;
-        h_border_px_r <= (HDMI_WIDTH - fb_width) >> 1;
-        v_border_px_r <= top_margin;
+        fb_width_px_r <= display_width;
+        fb_height_px_r <= display_height;
+        h_border_px_r <= (HDMI_WIDTH - display_width) >> 1;
+        v_border_px_r <= display_top_margin;
     end
 
     wire in_v_active_px_w = (hdmi_cy >= v_border_px_r) &&

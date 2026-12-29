@@ -7,7 +7,8 @@ module stripes_tb #(parameter ADVANCE=1, parameter MODE=0);
     reg [9:0] x=0,y=500;
     wire replay,foreground;
     wire [3:0] sample;
-    gs_border_history dut(.*);
+    gs_border_history dut(.fb_complete_i(1'b0), .fb_mixed_i(1'b0), .capture_bank_o(), .display_bank_o(),
+        .capture_write_o(), .display_locked_o(), .display_mixed_o(), .*);
     always #5 clk=~clk;
     always #10 pix=~pix;
     integer rows[0:3],bh[0:3],th[0:3],bc[0:3],tc[0:3];

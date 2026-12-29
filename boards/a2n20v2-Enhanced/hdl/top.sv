@@ -1541,14 +1541,23 @@ module top #(
         cyclo_p2 <= cyclo_p1;
     end
 
+    // R64: keep the completed legacy framebuffer and history generation
+    // together. Full SHR, Cyclo, console, Videx and IIe retain bank zero.
+    wire [1:0] history_capture_bank, history_display_bank;
+    wire history_capture_write, history_display_locked, history_display_mixed;
+    wire history_fb_complete, history_fb_mixed;
     gs_border_history #(
-        .GS_VIEW(GS_VIEW), .LEFT_DELAY(GS_LEFT_DELAY)
+        .GS_VIEW(GS_VIEW), .LEFT_DELAY(GS_LEFT_DELAY), .LOCK_LEGACY_FB(1)
     ) history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(use_vgc_r ? a2mem_if.SHRG_MODE : insert_line),
         .legacy(!use_vgc_r),
         .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
+        .fb_complete_i(history_fb_complete), .fb_mixed_i(history_fb_mixed),
+        .capture_bank_o(history_capture_bank), .capture_write_o(history_capture_write),
+        .display_bank_o(history_display_bank), .display_locked_o(history_display_locked),
+        .display_mixed_o(history_display_mixed),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
@@ -1647,7 +1656,7 @@ module top #(
     wire [17:0] pll_bg666 = {pll_bg444[11:8],2'b00,
                              pll_bg444[7:4],2'b00,pll_bg444[3:0],2'b00};
     sdram_framebuffer #(
-        .MIXED_ROWS(1), .TEST_PATTERN(0),
+        .MIXED_ROWS(1), .LOCK_LEGACY_FB(1), .TEST_PATTERN(0),
         .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(GS_VIEW == 0),
         .GS_VIEW(GS_VIEW)
     ) sdram_framebuffer (
@@ -1663,6 +1672,10 @@ module top #(
         .pad_text_i(mixed_frame && !insert_line),
         .fb_width(fb_width_w),
         .fb_height(fb_height_w),
+        .capture_write_i(history_capture_write), .capture_bank_i(history_capture_bank),
+        .display_locked_i(history_display_locked), .display_bank_i(history_display_bank),
+        .display_mixed_i(history_display_mixed), .capture_complete_o(history_fb_complete),
+        .capture_mixed_o(history_fb_mixed),
 
         .fb_write_port(mem_ports[FB_WRITE_PORT]),
         .fb_read_port(mem_ports[FB_READ_PORT]),
