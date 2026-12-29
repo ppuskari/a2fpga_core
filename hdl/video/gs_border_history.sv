@@ -32,9 +32,21 @@ module gs_border_history #(
     reg [3:0] prev_bg, prev_fg;
     reg [1:0] bg_state; // 0/1/2 matched transitions, 3 rejected
     reg pending_bg_shift, display_bg_shift;
+    // R63: qualify blanking-only paired border/text palette changes in a
+    // pure legacy frame. C034 precedes C022 in both Stripes directions.
+    // Reject mixed SHR, independent writes and visible mid-line transitions.
+    reg [3:0] prev_border;
+    reg right_clean, right_pending;
+    reg [1:0] right_pairs;
+    reg pending_right_advance, display_right_advance;
+    wire border_transition = color != prev_border;
+
     reg [3:0] first_color, pending_first_color, display_first_color;
     wire bg_transition = text_bg != prev_bg;
     wire fg_transition = text_fg != prev_fg;
+    wire paired_text = (bg_transition && !fg_transition && text_bg == color) ||
+                       (fg_transition && !bg_transition &&
+                        (text_fg == color || (color == 0 && text_fg == 15)));
     wire bg_linked = bg_transition && color == text_bg;
     // R4B: C022 and C034 are separate bus writes. Allow a bounded
     // interval for the border to catch up to a new background.
@@ -85,10 +97,29 @@ module gs_border_history #(
             prev_bg<=0; prev_fg<=15;
             bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
+            prev_border<=0; right_clean<=0; right_pending<=0;
+            right_pairs<=0; pending_right_advance<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
-            prev_bg<=text_bg; prev_fg<=text_fg;
+            prev_bg<=text_bg; prev_fg<=text_fg; prev_border<=color;
+            // Classify from the same capture bank as the perimeter. The
+            // hidden interval between right and left is the only safe
+            // place to advance a whole right edge (not an intra-edge dot).
+            if (started && legacy) begin
+                if (live_shr || (hsync && right_pending)) right_clean<=0;
+                if (border_transition) begin
+                    if (hsync || right || left_active || right_pending)
+                        right_clean<=0;
+                    right_pending<=1;
+                end
+                if (fg_transition || bg_transition) begin
+                    if (right_pending && paired_text && !border_transition) begin
+                        right_pending<=0;
+                        if (right_pairs < 2) right_pairs<=right_pairs+1'b1;
+                    end else right_clean<=0;
+                end
+            end
             // One common saturating classifier; frame-start/reset below
             // overrides this update. No duplicate hsync/non-hsync logic.
             if (started && legacy) begin
@@ -103,6 +134,7 @@ module gs_border_history #(
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
                 bg_state<=0; bg_wait<=0;
+                right_clean<=0; right_pending<=0; right_pairs<=0;
                 tick<=0; cap_x<=680; phase<=0;
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
@@ -112,10 +144,16 @@ module gs_border_history #(
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
+                        pending_right_advance<=capture_legacy && right_clean &&
+                            right_pairs==2 && !right_pending && !live_shr &&
+                            !border_transition && !fg_transition && !bg_transition;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
+                    right_clean<=legacy && !live_shr && !border_transition &&
+                                 !fg_transition && !bg_transition;
+                    right_pending<=0; right_pairs<=0;
                     bg_state<=legacy ? (fg_transition ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
                     bg_wait<=legacy && !fg_transition && bg_transition && !bg_linked ? 9'd511 : 9'd0;
                 end else if (started) begin
@@ -183,7 +221,7 @@ module gs_border_history #(
         if (!rst_n) begin
             req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
             display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
-            display_bg_shift<=0; display_first_color<=0;
+            display_bg_shift<=0; display_first_color<=0; display_right_advance<=0;
             state<=0; saved_state<=0; ready<=0;
         end else begin
             req1<=request; req2<=req1;
@@ -196,6 +234,7 @@ module gs_border_history #(
                     display_bank<=pending; display_count<=pending_count;
                     ack<=req2; valid<=1; display_legacy<=pending_legacy;
                     display_bg_shift<=pending_bg_shift; display_first_color<=pending_first_color;
+                    display_right_advance<=pending_right_advance;
                 end
                 cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
             end else if (x==720 && y<480 && !native_view) begin
@@ -210,9 +249,19 @@ module gs_border_history #(
         end
     end
     wire [4:0] pixel_state = due ? event_q[4:0] : state;
-    wire [3:0] current_color = prefix ? display_first_color : pixel_state[3:0];
-    // The last eight SHR lines may be intentionally blanked by NEWVIDEO.
     wire aligned = enable_p2 && valid && display_legacy == legacy_p2;
+    // Only advance a transition at x=0 of the following native row.
+    // Peek at the existing read-ahead; do not advance the cursor or change
+    // saved_state. Both HDMI copies therefore use exactly the same edge.
+    // Keep the upper/lower borders, left side and all SHR/mixed paths intact.
+    wire right_advance = aligned && display_legacy && display_right_advance &&
+                         active && !prefix && !due && ready && cursor<display_count &&
+                         raw_target_row>=24 && raw_target_row<216 && target_x>=640 &&
+                         target_row<239 && event_q[22:15]==target_row+8'd1 &&
+                         event_q[14:5]==0;
+    wire [3:0] current_color = prefix ? display_first_color :
+                               right_advance ? event_q[3:0] : pixel_state[3:0];
+    // The last eight SHR lines may be intentionally blanked by NEWVIDEO.
     wire shr_window = raw_target_row >= 20 && raw_target_row < 220;
     wire shr_left = target_x < (narrow ? 20 : 40);
     // Reuse the SHR-disabled bit for the legacy margins. It changes
@@ -289,3 +338,4 @@ module gs_cyclo_detect (
         end
     end
 endmodule
+
