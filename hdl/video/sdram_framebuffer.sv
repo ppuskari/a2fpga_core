@@ -64,6 +64,7 @@ module sdram_framebuffer #(
     input  logic        rst_n,
 
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
+    input  logic [COLOR_BITS-1:0] text_bg_i, // live C022 background
     input  logic [3:0]  text_shift_words_i, // R62: positive packed-word displacement
     input  logic        pad_text_i,     // stable during all writes of a row
     input  logic        fb_vsync,        // Frame start pulse
@@ -230,6 +231,8 @@ module sdram_framebuffer #(
     wire pad_text = MIXED_ROWS && pad_text_i;
     // Preserve the original 560-pixel count and 640-pixel stride.
     wire [20:0] text_shift_words = pad_text ? {17'd0,text_shift_words_i} : 21'd0;
+    reg [3:0] gap_words_r;
+    reg [15:0] gap_color_r;
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
     reg [10:0] wr_width_r;           // latched at vsync
@@ -263,6 +266,8 @@ module sdram_framebuffer #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            gap_words_r <= 0;
+            gap_color_r <= 0;
             wr_x_r <= 11'd0;
             wr_y_r <= 10'd0;
             wr_width_r <= 11'd560;
@@ -277,10 +282,25 @@ module sdram_framebuffer #(
                 // Arm reset, but align to the first pixel write pulse so
                 // wr_x/wr_y stay phase-locked to the producer's fb_we stream.
                 frame_pending_r <= 1'b1;
+                gap_words_r <= 0;
                 wr_width_r <= fb_width;
             end
 
+            // Fill vacated left words during otherwise idle packer cycles.
+            // First pixel latches the row's actual C022 background.
+            if (!fb_we_r && !frame_start_w && gap_words_r != 0 && !fifo_full_w) begin
+                wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
+                    wr_line_base_r + 21'd19 + {17'd0,gap_words_r},
+                    gap_color_r, gap_color_r
+                };
+                fifo_wr_ptr_r <= fifo_wr_ptr_r + 1'b1;
+                gap_words_r <= gap_words_r - 1'b1;
+            end
             if (fb_we_r) begin
+                if (frame_pending_r || frame_start_w || wr_x_r == 0) begin
+                    gap_words_r <= pad_text ? text_shift_words_i : 4'd0;
+                    gap_color_r <= rgb666_to_565(text_bg_i);
+                end
                 if (frame_pending_r || frame_start_w) begin
                     // First pixel of new frame: consume as x=0 even pixel.
                     wr_x_r <= pad_text ? 11'd41 : 11'd1;
