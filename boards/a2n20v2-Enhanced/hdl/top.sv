@@ -1298,6 +1298,32 @@ module top #(
     wire apple_start = mixed_now ? (text_launch && !insert_line) : hsync_w;
     wire wide_start = mixed_now ? (mixed_probe && scanline_w < 192 && a2mem_if.SHRG_MODE) : hsync_w;
     wire select_wide = use_videx_r || use_vgc_r || insert_line;
+    // R62 experimental PLL recovery, legacy side only. Q2 packed words:
+    // 1.3 * 14 legacy dots / 2 dots per word ~= 9 words.
+    // Decay by 13/16 per sampled native line; no multiplier or new RAM.
+    // Restrict to mixed frames so ordinary text and full SHR are unchanged.
+    reg pll_prev_shr;
+    reg [5:0] pll_words_q2;
+    wire [5:0] pll_decay = pll_words_q2 - (pll_words_q2 >> 3)
+                           - (pll_words_q2 >> 4) - 6'd1;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            pll_prev_shr <= 0;
+            pll_words_q2 <= 0;
+        end else if (!mixed_now || vsync_w) begin
+            pll_prev_shr <= 0;
+            pll_words_q2 <= 0;
+        end else if (mixed_probe) begin
+            pll_prev_shr <= a2mem_if.SHRG_MODE;
+            if (a2mem_if.SHRG_MODE)
+                pll_words_q2 <= 0;
+            else if (pll_prev_shr)
+                pll_words_q2 <= 6'd36;
+            else if (pll_words_q2 != 0)
+                pll_words_q2 <= pll_decay;
+        end
+    end
+
 
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
@@ -1629,6 +1655,7 @@ module top #(
         .fb_vsync(fb_vsync_mux_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
+        .text_shift_words_i(pll_words_q2[5:2]),
         .pad_text_i(mixed_frame && !insert_line),
         .fb_width(fb_width_w),
         .fb_height(fb_height_w),
