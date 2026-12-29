@@ -1473,6 +1473,40 @@ module top #(
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
 
+    // R61 simulation-only raster observation. No synthesized resources.
+    // Enable with +r61_raster_trace. Coordinates are FPGA scan_timer
+    // coordinates, not a claim about the physical IIgs horizontal counter.
+`ifndef SYNTHESIS
+    integer r61_tick = 0;
+    integer r61_frame = 0;
+    reg [8:0] r61_line = 9'h1ff;
+    reg [13:0] r61_previous = 14'h3fff;
+    wire [13:0] r61_state = {a2mem_if.SHRG_MODE, use_vgc_r,
+        a2mem_if.TEXT_COLOR, a2mem_if.BACKGROUND_COLOR, a2mem_if.BORDER_COLOR};
+    always @(posedge clk_logic_w) begin
+        if (!device_reset_n_w) begin
+            r61_tick <= 0;
+            r61_frame <= 0;
+            r61_line <= 9'h1ff;
+            r61_previous <= 14'h3fff;
+        end else begin
+            if (vsync_w) r61_frame <= r61_frame + 1;
+            if (hsync_w || scanline_w != r61_line) r61_tick <= 0;
+            else r61_tick <= r61_tick + 1;
+            r61_line <= scanline_w;
+            r61_previous <= r61_state;
+            if ($test$plusargs("r61_raster_trace") &&
+                (r61_state !== r61_previous || hsync_w || vsync_w))
+                $display("R61,%0d,%0d,%0d,%b,%b,%h,%h,%h,%b,%b",
+                    r61_frame + (vsync_w ? 1 : 0), scanline_w,
+                    (hsync_w || scanline_w != r61_line) ? 0 : r61_tick + 1,
+                    a2mem_if.SHRG_MODE, use_vgc_r, a2mem_if.TEXT_COLOR,
+                    a2mem_if.BACKGROUND_COLOR, a2mem_if.BORDER_COLOR,
+                    apple_ps.active, vgc_ps.active);
+        end
+    end
+`endif
+
     // Each 320-mode pixel is emitted twice by vgc_gen. Compact the pair
     // BEFORE packing into SDRAM, and count accepted writes, not clocks.
     wire narrow_shr = (GS_VIEW == 320) && use_vgc_r && !use_videx_r;
