@@ -1643,6 +1643,9 @@ module top #(
         fb_seen_frame_pix_r <= fb_seen_frame_p1_r;
     end
 
+    wire [11:0] pll_bg444 = border_palette_w[{1'b1,a2mem_if.BACKGROUND_COLOR}];
+    wire [17:0] pll_bg666 = {pll_bg444[11:8],2'b00,
+                             pll_bg444[7:4],2'b00,pll_bg444[3:0],2'b00};
     sdram_framebuffer #(
         .MIXED_ROWS(1), .TEST_PATTERN(0),
         .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(GS_VIEW == 0),
@@ -1655,6 +1658,7 @@ module top #(
         .fb_vsync(fb_vsync_mux_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
+        .text_bg_i(pll_bg666),
         .text_shift_words_i(pll_words_q2[5:2]),
         .pad_text_i(mixed_frame && !insert_line),
         .fb_width(fb_width_w),
