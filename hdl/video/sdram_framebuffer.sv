@@ -64,6 +64,7 @@ module sdram_framebuffer #(
     input  logic        rst_n,
 
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
+    input  logic [3:0]  text_shift_words_i, // R62: positive packed-word displacement
     input  logic        pad_text_i,     // stable during all writes of a row
     input  logic        fb_vsync,        // Frame start pulse
     input  logic        fb_we,           // Pixel write enable
@@ -227,6 +228,8 @@ module sdram_framebuffer #(
     // 640-wide mixed frames store legacy dots at 40..599. Skip both
     // 20-word margins. Border replay covers these at HDMI readout.
     wire pad_text = MIXED_ROWS && pad_text_i;
+    // Preserve the original 560-pixel count and 640-pixel stride.
+    wire [20:0] text_shift_words = pad_text ? {17'd0,text_shift_words_i} : 21'd0;
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
     reg [10:0] wr_width_r;           // latched at vsync
@@ -292,7 +295,7 @@ module sdram_framebuffer #(
                     end else if (!fifo_full_w) begin
                         // Odd pixel — pack with buffered even and push to FIFO
                         wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
-                            wr_line_base_r + {11'd0, wr_x_r[10:1]},  // packed addr
+                            wr_line_base_r + {11'd0, wr_x_r[10:1]} + text_shift_words,  // packed addr
                             rgb666_to_565(wr_pixel_data_w),            // odd pixel [31:16]
                             wr_pixel_even_r                            // even pixel [15:0]
                         };
