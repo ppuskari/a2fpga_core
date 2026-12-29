@@ -65,7 +65,7 @@ module gs_border_history #(
     // writes retain the last state, leaving at most one event per pixel.
     wire [9:0] event_x = (GS_VIEW == 320 && !legacy) ? {1'b0, cap_x[9:1]} : cap_x;
     wire [17:0] pos = {event_row,event_x};
-    wire [4:0] state_now = {!legacy && !live_shr,color};
+    wire [4:0] state_now = {!live_shr,color};
     wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
@@ -215,8 +215,11 @@ module gs_border_history #(
     wire aligned = enable_p2 && valid && display_legacy == legacy_p2;
     wire shr_window = raw_target_row >= 20 && raw_target_row < 220;
     wire shr_left = target_x < (narrow ? 20 : 40);
-    assign foreground = aligned && !display_legacy && active && raw_target_row>=212 &&
-                        raw_target_row<220 && pixel_state[4];
+    // Reuse the SHR-disabled bit for the legacy margins. It changes
+    // between the previous right border and this line's left edge.
+    wire text_margin = target_x<80 || target_x>=640;
+    assign foreground = aligned && active && pixel_state[4] &&
+                        (display_legacy ? text_margin : (raw_target_row>=212 && raw_target_row<220));
     // The first displayed pixel is supplied during the final blanking
     // clock. Bypassing replay there left a one-dot live-color seam.
     wire first_pixel = !narrow && preline && x==857;

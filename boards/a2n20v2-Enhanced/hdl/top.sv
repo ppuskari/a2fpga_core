@@ -1245,6 +1245,60 @@ module top #(
     pixel_stream_if apple_ps();
     wire apple_chunk_not_ready_w;
 
+    // VDP raster counter for SuperSprite — synced to scan_timer; the f18a
+    // `_fb` VHDL variants (selected by this config's file list) take this
+    // external raster instead of free-running. HMAX matches f18a_vga_cont_fb.
+    localparam VDP_HMAX = 10'd856;
+
+    reg [9:0] vdp_cx;
+    reg [1:0] vdp_div;
+
+    always @(posedge clk_logic_w) begin
+        if (hsync_w) begin
+            vdp_cx <= 10'd0;
+            vdp_div <= 2'd0;
+        end else begin
+            vdp_div <= vdp_div + 2'd1;
+            if (vdp_div == 2'd3 && vdp_cx < VDP_HMAX) begin
+                vdp_cx <= vdp_cx + 10'd1;
+            end
+        end
+    end
+
+    reg use_vgc_r, use_videx_r;
+    // R61: qualify a recurring legacy -> SHR -> legacy frame. The stride
+    // only changes at vsync. Reuse the SSP divider for both launch strobes.
+    // At ~53 clocks/slow cycle, sample NEWVIDEO at H12, then start text
+    // at H26 after C022 settles. A 560-dot row can extend into blanking,
+    // but finishes before the next H12. Hold ownership across raw hsync.
+    wire mixed_probe = vdp_cx == 10'd159 && vdp_div == 0;
+    wire text_launch = vdp_cx == 10'd344 && vdp_div == 0;
+    wire mixed_candidate = GS_VIEW == 0 && a2bus_if.sw_gs && !use_videx_r &&
+                           !use_vgc_r && a2mem_if.TEXT_MODE && !video_control_if.enable;
+    reg saw_insert, mixed_frame, insert_line;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) begin
+            saw_insert <= 0;
+            mixed_frame <= 0;
+            insert_line <= 0;
+        end else if (vsync_w) begin
+            mixed_frame <= saw_insert && mixed_candidate && !a2mem_if.SHRG_MODE && !videx_mode_w;
+            saw_insert <= 0;
+            insert_line <= 0;
+        end else if (mixed_probe) begin
+            if (mixed_candidate && scanline_w < 192 && a2mem_if.SHRG_MODE)
+                saw_insert <= 1;
+            insert_line <= mixed_frame && scanline_w < 192 && a2mem_if.SHRG_MODE;
+        end
+    end
+    // vsync coincides with raw line zero. Use the same decision there
+    // as the sequential update above so no producer emits line zero twice.
+    wire mixed_now = vsync_w ? (saw_insert && mixed_candidate &&
+                     !a2mem_if.SHRG_MODE && !videx_mode_w) : mixed_frame;
+    wire apple_start = mixed_now ? (text_launch && !insert_line) : hsync_w;
+    wire wide_start = mixed_now ? (mixed_probe && scanline_w < 192 && a2mem_if.SHRG_MODE) : hsync_w;
+    wire select_wide = use_videx_r || use_vgc_r || insert_line;
+
     apple_video_gen #(
         .VRAM_READ_LATENCY(16),      // SDRAM via mem_port_cdc
         .GS_MOUSETEXT(1),         // IIgs localized character ROM
@@ -1277,7 +1331,7 @@ module top #(
         .pixel_stream(apple_ps),
 
         .scanline_i(scanline_w),
-        .hsync_i(hsync_w),
+        .hsync_i(apple_start),
         .vsync_i(vsync_w),
 
         .fb_we_o(fb_we_w),
@@ -1298,9 +1352,9 @@ module top #(
     // --- VGC (SHR) generator -> its own framebuffer writer ---
     pixel_stream_if vgc_ps();
     pixel_stream_if wide_ps();
-    reg use_videx_r;
 
-    vgc_gen vgc_gen (
+    vgc_gen #(.LINE_INSERT(1)) vgc_gen (
+        .insert_i(mixed_frame),
         .clk_i(clk_logic_w),
         .reset_n_i(system_reset_n_w),
 
@@ -1326,7 +1380,7 @@ module top #(
         .pixel_stream(wide_ps),
 
         .scanline_i(scanline_w),
-        .hsync_i(hsync_w),
+        .hsync_i(wide_start),
         .vsync_i(vsync_w),
 
         .fb_we_o(vgc_fb_we_w),
@@ -1423,7 +1477,6 @@ module top #(
     // (GS/OS flips SHRG during boot), the console renders into the APPLE
     // plane — latching raw SHRG here kept displaying the stale VGC plane
     // as garbage.
-    reg use_vgc_r;
     always @(posedge clk_logic_w) begin
         if (vsync_w) begin
             use_vgc_r   <= video_control_if.shrg_mode(a2mem_if.SHRG_MODE);
@@ -1467,7 +1520,7 @@ module top #(
     ) history (
         .clk(clk_logic_w), .pix(clk_pixel_w), .rst_n(device_reset_n_w),
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
-        .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(a2mem_if.SHRG_MODE),
+        .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(use_vgc_r ? a2mem_if.SHRG_MODE : insert_line),
         .legacy(!use_vgc_r),
         .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
@@ -1476,7 +1529,7 @@ module top #(
     // R61 simulation-only raster observation. No synthesized resources.
     // Enable with +r61_raster_trace. Coordinates are FPGA scan_timer
     // coordinates, not a claim about the physical IIgs horizontal counter.
-`ifndef SYNTHESIS
+`ifdef R61_SIM_TRACE
     integer r61_tick = 0;
     integer r61_frame = 0;
     reg [8:0] r61_line = 9'h1ff;
@@ -1518,32 +1571,12 @@ module top #(
             second_dot <= !second_dot;
     end
     wire wide_we = vgc_fb_we_w && !(narrow_shr && second_dot);
-    wire fb_we_mux_w = (use_videx_r || use_vgc_r) ? wide_we : fb_we_w;
-    wire [17:0] fb_data_mux_w = (use_videx_r || use_vgc_r) ? vgc_fb_data_w : fb_data_w;
+    wire fb_we_mux_w = select_wide ? wide_we : fb_we_w;
+    wire [17:0] fb_data_mux_w = select_wide ? vgc_fb_data_w : fb_data_w;
     wire fb_vsync_mux_w       = (use_videx_r || use_vgc_r) ? vgc_fb_vsync_w : fb_vsync_w;
 
-    wire [10:0] fb_width_w  = narrow_shr ? 11'd320 : (use_videx_r || use_vgc_r) ? 11'd640 : 11'd560;
+    wire [10:0] fb_width_w  = narrow_shr ? 11'd320 : (use_videx_r || use_vgc_r || mixed_frame) ? 11'd640 : 11'd560;
     wire [9:0]  fb_height_w = use_videx_r ? 10'd216 : use_vgc_r ? 10'd200 : 10'd192;
-
-    // VDP raster counter for SuperSprite — synced to scan_timer; the f18a
-    // `_fb` VHDL variants (selected by this config's file list) take this
-    // external raster instead of free-running. HMAX matches f18a_vga_cont_fb.
-    localparam VDP_HMAX = 10'd856;
-
-    reg [9:0] vdp_cx;
-    reg [1:0] vdp_div;
-
-    always @(posedge clk_logic_w) begin
-        if (hsync_w) begin
-            vdp_cx <= 10'd0;
-            vdp_div <= 2'd0;
-        end else begin
-            vdp_div <= vdp_div + 2'd1;
-            if (vdp_div == 2'd3 && vdp_cx < VDP_HMAX) begin
-                vdp_cx <= vdp_cx + 10'd1;
-            end
-        end
-    end
 
     // SDRAM framebuffer: write accumulate (clk_logic) + line-fetch readout
     // at HDMI rate (clk_pixel)
@@ -1585,7 +1618,7 @@ module top #(
     end
 
     sdram_framebuffer #(
-        .TEST_PATTERN(0),
+        .MIXED_ROWS(1), .TEST_PATTERN(0),
         .THRESHOLD_DIAG(0), .RASTER_FOREGROUND(1), .CYCLO_SIDES(GS_VIEW == 0),
         .GS_VIEW(GS_VIEW)
     ) sdram_framebuffer (
@@ -1596,6 +1629,7 @@ module top #(
         .fb_vsync(fb_vsync_mux_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
+        .pad_text_i(mixed_frame && !insert_line),
         .fb_width(fb_width_w),
         .fb_height(fb_height_w),
 
@@ -1612,7 +1646,7 @@ module top #(
         .border_color(border_rgb666_w),
         .cyclo_i(cyclo_p2),
         .cyclo_live_i(gs_shr_p2 && !console_border_p2 && !vdp_border_active_w),
-        .raster_foreground(gs_shr_p2 && gs_history_foreground && !console_border_p2),
+        .raster_foreground(gs_capture_p2 && gs_history_foreground && !console_border_p2),
         .scanline_en(scanlines_w),
         .sleep_i(sleep_w),
 

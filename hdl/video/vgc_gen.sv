@@ -28,7 +28,7 @@
 // Outputs 640 pixels per visible scanline through pixel_stream_if.
 //
 
-module vgc_gen (
+module vgc_gen #(parameter LINE_INSERT = 0) (
     input wire clk_i,
     input wire reset_n_i,
 
@@ -55,7 +55,8 @@ module vgc_gen (
     // had NOT landed (next_word_rdy_r low) — each one repeats a stale word
     // AND phase-slips the rest of the line (the moving horizontal smear on
     // static SHR screens). Resets on vsync; saturates at 8'hFF.
-    output reg [7:0]  dbg_starved_o
+    output reg [7:0]  dbg_starved_o,
+    input wire insert_i
 );
 
     // =========================================================================
@@ -88,6 +89,7 @@ module vgc_gen (
     // =========================================================================
 
     reg shrg_mode_r;
+    wire render_enabled = shrg_mode_r || (LINE_INSERT && insert_i);
     reg [7:0] render_line_r;
     reg [12:0] pix_addr_r;
 
@@ -212,7 +214,7 @@ module vgc_gen (
             // ST_IDLE (i.e. still rendering the previous line). Such
             // hsyncs are silently ignored, dropping a line.
             // Only count when SHRG mode is actually active.
-            if (pixel_stream.hsync && shrg_mode_r && state_r != ST_IDLE) begin
+            if (pixel_stream.hsync && render_enabled && state_r != ST_IDLE) begin
                 if (dbg_missed_hsync_o != 8'hFF)
                     dbg_missed_hsync_o <= dbg_missed_hsync_o + 8'd1;
             end
@@ -223,7 +225,7 @@ module vgc_gen (
             // IDLE — wait for hsync on a visible SHR scanline
             // -----------------------------------------------------------------
             ST_IDLE: begin
-                if (pixel_stream.hsync && pixel_stream.scanline < 9'd200 && shrg_mode_r) begin
+                if (pixel_stream.hsync && pixel_stream.scanline < 9'd200 && render_enabled) begin
                     render_line_r <= pixel_stream.scanline[7:0];
                     pix_addr_r <= {5'b0, pixel_stream.scanline[7:0]} * 13'd40;
                     prev_palette_r <= 4'd0;

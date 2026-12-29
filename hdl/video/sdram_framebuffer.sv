@@ -54,6 +54,7 @@ module sdram_framebuffer #(
     // zero pixels become black. Makes ghost artifacts maximally visible.
     parameter THRESHOLD_DIAG = 0,
     parameter RASTER_FOREGROUND = 0,
+    parameter MIXED_ROWS = 0,
     parameter GS_VIEW = 0, // 0 normal, 320/640 center one SHR line per HDMI line
     parameter CYCLO_SIDES = 0  // 0 off, 1 automatic diagnostic, 2 forced diagnostic
 ) (
@@ -63,6 +64,7 @@ module sdram_framebuffer #(
     input  logic        rst_n,
 
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
+    input  logic        pad_text_i,     // stable during all writes of a row
     input  logic        fb_vsync,        // Frame start pulse
     input  logic        fb_we,           // Pixel write enable
     input  logic [COLOR_BITS-1:0] fb_data, // RGB666 pixel data
@@ -222,6 +224,9 @@ module sdram_framebuffer #(
     // pixels, packs pairs into 32-bit words, and pushes to FIFO for SDRAM.
     // SDRAM address uses packed width (fb_width/2 words per line).
 
+    // 640-wide mixed frames store legacy dots at 40..599. Skip both
+    // 20-word margins. Border replay covers these at HDMI readout.
+    wire pad_text = MIXED_ROWS && pad_text_i;
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
     reg [10:0] wr_width_r;           // latched at vsync
@@ -275,7 +280,7 @@ module sdram_framebuffer #(
             if (fb_we_r) begin
                 if (frame_pending_r || frame_start_w) begin
                     // First pixel of new frame: consume as x=0 even pixel.
-                    wr_x_r <= 11'd1;
+                    wr_x_r <= pad_text ? 11'd41 : 11'd1;
                     wr_y_r <= 10'd0;
                     wr_line_base_r <= 21'd0;
                     wr_pixel_even_r <= rgb666_to_565(wr_pixel_data_w);
@@ -295,12 +300,12 @@ module sdram_framebuffer #(
                     end
 
                     // Advance position
-                    if (wr_x_r == wr_width_r - 11'd1) begin
+                    if (pad_text ? wr_x_r == 11'd599 : wr_x_r == wr_width_r - 11'd1) begin
                         wr_x_r <= 11'd0;
                         wr_y_r <= wr_y_r + 10'd1;
                         wr_line_base_r <= wr_line_base_r + {11'd0, wr_width_r[10:1]};
                     end else begin
-                        wr_x_r <= wr_x_r + 11'd1;
+                        wr_x_r <= (pad_text && wr_x_r == 0) ? 11'd41 : wr_x_r + 11'd1;
                     end
                 end
             end
