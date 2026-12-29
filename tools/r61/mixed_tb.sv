@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module mixed_tb;
+module mixed_tb #(parameter LATENCY=18, LINE_TICKS=3441);
     localparam GS_VIEW=0;
     reg clk=0,pix=0,rst=0,hsync_w=0,vsync_w=0,shr=0;
     reg gs=1,console=0,txt=1,videx_mode_w=0;
@@ -25,21 +25,21 @@ module mixed_tb;
             $readmemh("pixels.hex",reference);
         end
     end
-    reg [17:0] adel=0,vdel=0;
+    reg [LATENCY-1:0] adel=0,vdel=0;
     always @(posedge clk) begin
-        adel<={adel[16:0],ard};
-        vdel<={vdel[16:0],vrd};
+        adel<={adel[LATENCY-2:0],ard};
+        vdel<={vdel[LATENCY-2:0],vrd};
     end
     apple_video_gen #(.GS_MOUSETEXT(1),.PIXEL_START_TICK(10),.RASTER_TEXT_COLORS(1)) apple(
         .clk_i(clk),.reset_n_i(rst),.colors(colors),.shr(shr),.sw_gs_i(gs),
         .scanline(scanline_w),.hsync(apple_start),.vsync(vsync_w),.pixel_clk_en(atick),
         .active(aa),.r(ar),.g(ag),.b(ab),.video_data_i(32'ha0a0a0a0),
-        .video_rd_o(ard),.video_ready_i(adel[17]),.dbg_chunk_not_ready_o(late));
+        .video_rd_o(ard),.video_ready_i(adel[LATENCY-1]),.dbg_chunk_not_ready_o(late));
     vgc_gen #(.LINE_INSERT(1)) vgc(
         .clk_i(clk),.reset_n_i(rst),.colors(colors),.shr(shr),.insert_i(mixed_frame),
         .scanline(scanline_w),.hsync(wide_start),.vsync(vsync_w),.pixel_clk_en(vtick),
         .active(va),.r(vr),.g(vg),.b(vb),.vgc_address_o(vaddr),
-        .vgc_rd_o(vrd),.vgc_ready_i(vdel[17]),.vgc_data_i(snapshot?aux[vaddr]:(vaddr>=8064?32'h0f000f00:32'd0)),
+        .vgc_rd_o(vrd),.vgc_ready_i(vdel[LATENCY-1]),.vgc_data_i(snapshot?aux[vaddr]:(vaddr>=8064?32'h0f000f00:32'd0)),
         .dbg_missed_hsync_o(miss),.dbg_starved_o(starved));
     wire [7:0] sr,sg,sb;
     framebuffer_writer aw(.clk_i(clk),.reset_n_i(rst),.pixel_clk_en(atick),.active(aa),
@@ -85,7 +85,7 @@ module mixed_tb;
         use_videx_r=0; use_vgc_r=0;
         repeat(4) @(negedge clk); rst=1;
         // Discover a mid-frame pulse without changing the original pitch.
-        shr=1; line_start(60); repeat(3439) @(negedge clk);
+        shr=1; line_start(60); repeat(LINE_TICKS-2) @(negedge clk);
         if(!saw_insert || fb_width_w!=560) $fatal(1,"qualification");
         shr=0;
         `include "events.svh"

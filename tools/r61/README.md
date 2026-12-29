@@ -39,7 +39,7 @@ Limits include the original scan timer phase uncertainty, finite history capacit
 
 ## Reproduction
 
-From the repository root with Python 3 and Icarus 12, run the checks below. The replay flattens interface ports for Icarus and drives the production scheduling fragment, generators, writers, packing and history with ideal line timing and modeled 18-cycle reads. The standard replay uses synthetic pixels. The optional snapshots check each of the 23,040 SHR words per frame against a separate Python decoder. The replay uses loop 2 timing for the snapshot tests. It does not model the entire slot, PLL, SDRAM arbitration or a boot ROM.
+From the repository root with Python 3 and Icarus 12, run the checks below. The replay flattens interface ports for Icarus and drives the production scheduling fragment, generators, writers, packing and history with ideal line timing and modeled 18-cycle reads. The standard replay uses synthetic pixels. Use --stress to change the modeled line from 3,441 clocks to 3,432 and read latency from 18 clocks to 42. The optional snapshots check each of the 23,040 SHR words per frame against a separate Python decoder. The replay uses loop 2 timing for the snapshot tests. It does not model the entire slot, PLL, SDRAM arbitration or a boot ROM.
 
 ```sh
 python3 research/m13-stripes/r5_test.py
@@ -62,6 +62,7 @@ for n in 59 60; do
     "$work/tlp" "$TLP" 0 "$n" "$work/$n.bin" > "$work/$n.csv"
     python3 tools/r61/replay.py "$work/$n.bin"
 done
+python3 tools/r61/replay.py --stress "$work/60.bin"
 ```
 
 ## Windows PowerShell 7

@@ -1,8 +1,8 @@
 """Replay captured NEWVIDEO / color writes against the Enhanced mixed path."""
+import argparse
 import csv
 import re
 import shutil
-import sys
 import struct
 from pathlib import Path
 from subprocess import run
@@ -73,9 +73,11 @@ def snapshot(d, raw):
     (d/'pixels.hex').write_text(''.join(f'{v:08x}\n' for v in out))
 
 
-def replay(d):
-    if len(sys.argv)>1:
-        snapshot(d,Path(sys.argv[1]).read_bytes())
+def replay(d, image, stress):
+    line_ticks = 3432 if stress else 3441
+    latency = 42 if stress else 18
+    if image:
+        snapshot(d,image.read_bytes())
     board = (ROOT/'boards/a2n20v2-Enhanced/hdl/top.sv').read_text()
     control = between(board,'    // VDP raster counter','    apple_video_gen #(')
     control += between(board,'    wire narrow_shr','    // SDRAM framebuffer:')
@@ -97,7 +99,7 @@ def replay(d):
             val = int(r['new'],16)
             if signal=='shr':
                 val >>= 7
-            changes.setdefault(line,[]).append((int(r['h65'])*53, signal, val))
+            changes.setdefault(line,[]).append((round(int(r['h65'])*3432/65) if stress else int(r['h65'])*53, signal, val))
     lines = []
     for n in [*range(238,262),*range(238)]:
         lines.append(f'line_start({n});')
@@ -105,13 +107,18 @@ def replay(d):
         for t,k,v in changes.get(n,[]):
             lines.append(f'repeat({t-last}) @(negedge clk); {k}={v};')
             last=t
-        lines.append(f'expected[{n}]=border; repeat({3439-last}) @(negedge clk);')
+        lines.append(f'expected[{n}]=border; repeat({line_ticks-2-last}) @(negedge clk);')
     (d/'events.svh').write_text('\n'.join(lines))
     run(['iverilog','-g2012','-I',ROOT/'hdl','-s','mixed_tb','-o','mix',
+         f'-Pmixed_tb.LATENCY={latency}',f'-Pmixed_tb.LINE_TICKS={line_ticks}',
          *sorted(d.glob('*.sv')), VIDEO/'gs_text_rom.sv', VIDEO/'gs_border_history.sv', HERE/'mixed_tb.sv'],cwd=d,check=True)
-    run(['vvp','mix']+(['+snapshot'] if len(sys.argv)>1 else []),cwd=d,check=True)
+    run(['vvp','mix']+(['+snapshot'] if image else []),cwd=d,check=True)
 
 
 if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image',type=Path,nargs='?',help='32 KiB KEGS SHR snapshot')
+    parser.add_argument('--stress',action='store_true',help='3432 clocks per line, 42-cycle reads')
+    args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        replay(Path(tmp))
+        replay(Path(tmp),args.image,args.stress)
