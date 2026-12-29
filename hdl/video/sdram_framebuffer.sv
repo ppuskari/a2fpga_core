@@ -232,6 +232,8 @@ module sdram_framebuffer #(
     // Preserve the original 560-pixel count and 640-pixel stride.
     wire [20:0] text_shift_words = pad_text ? {17'd0,text_shift_words_i} : 21'd0;
     reg [3:0] gap_words_r;
+    reg marker_pending_r;
+    reg [3:0] marker_shift_r;
     reg [15:0] gap_color_r;
     reg [10:0] wr_x_r;
     reg [9:0]  wr_y_r;
@@ -267,6 +269,8 @@ module sdram_framebuffer #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             gap_words_r <= 0;
+            marker_pending_r <= 0;
+            marker_shift_r <= 0;
             gap_color_r <= 0;
             wr_x_r <= 11'd0;
             wr_y_r <= 10'd0;
@@ -283,12 +287,21 @@ module sdram_framebuffer #(
                 // wr_x/wr_y stay phase-locked to the producer's fb_we stream.
                 frame_pending_r <= 1'b1;
                 gap_words_r <= 0;
+                marker_pending_r <= 0;
                 wr_width_r <= fb_width;
             end
 
             // Fill vacated left words during otherwise idle packer cycles.
             // First pixel latches the row's actual C022 background.
-            if (!fb_we_r && !frame_start_w && gap_words_r != 0 && !fifo_full_w) begin
+            if (!fb_we_r && !frame_start_w && marker_pending_r && !fifo_full_w) begin
+                // Reserved left-margin word: RGB444-derived pixels cannot
+                // produce the low RGB565 green bits of this tag.
+                wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
+                    wr_line_base_r, 28'hD7BDE7B, marker_shift_r
+                };
+                fifo_wr_ptr_r <= fifo_wr_ptr_r + 1'b1;
+                marker_pending_r <= 0;
+            end else if (!fb_we_r && !frame_start_w && gap_words_r != 0 && !fifo_full_w) begin
                 wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
                     wr_line_base_r + 21'd19 + {17'd0,gap_words_r},
                     gap_color_r, gap_color_r
@@ -299,6 +312,8 @@ module sdram_framebuffer #(
             if (fb_we_r) begin
                 if (frame_pending_r || frame_start_w || wr_x_r == 0) begin
                     gap_words_r <= pad_text ? text_shift_words_i : 4'd0;
+                    marker_pending_r <= pad_text;
+                    marker_shift_r <= text_shift_words_i;
                     gap_color_r <= rgb666_to_565(text_bg_i);
                 end
                 if (frame_pending_r || frame_start_w) begin
@@ -799,6 +814,16 @@ module sdram_framebuffer #(
     assign dbg_frame_event_o = frame_start_w;
     wire px_empty = rd_fifo_empty && !rd_pixel_active_r;
     reg [10:0] lb_wr_pixel_x;
+    reg [3:0] row_shift0, row_shift1;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin row_shift0 <= 0; row_shift1 <= 0; end
+        else if (rd_pixel_active_r && lb_wr_pixel_x == 0) begin
+            if (fetch_bank_r)
+                row_shift1 <= (MIXED_ROWS && rd_word_latched_r[31:4] == 28'hD7BDE7B) ? rd_word_latched_r[3:0] : 4'd0;
+            else
+                row_shift0 <= (MIXED_ROWS && rd_word_latched_r[31:4] == 28'hD7BDE7B) ? rd_word_latched_r[3:0] : 4'd0;
+        end
+    end
 
     // Push 1 word per SDRAM ready pulse (single write port — no multi-write)
     always @(posedge clk or negedge rst_n) begin
@@ -1000,7 +1025,17 @@ module sdram_framebuffer #(
     wire [23:0] border_rgb_w = torgb(use_side ? side_color :
                                     rgb565_to_666(rgb666_to_565(border_color)));
 
-    wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground)) ? active_rgb_w : border_rgb_w;
+    // Metadata travels with the fetched row; synchronize while the bank
+    // is prefetched, then use the same bank as the displayed pixels.
+    (* ASYNC_REG="TRUE" *) reg [7:0] shift_p1, shift_p2;
+    always @(posedge clk_pixel) begin
+        shift_p1 <= {row_shift1,row_shift0};
+        shift_p2 <= shift_p1;
+    end
+    wire [3:0] displayed_shift = rd_bank_w ? shift_p2[7:4] : shift_p2[3:0];
+    wire pll_right = MIXED_ROWS && fb_width_px_r == 640 &&
+                     hdmi_cx >= 639 && hdmi_cx < 639 + {displayed_shift,1'b0};
+    wire [23:0] pixel_rgb_w = (in_active_px_r && !(RASTER_FOREGROUND && raster_foreground && !pll_right)) ? active_rgb_w : border_rgb_w;
 
     wire [23:0] dimmed_rgb_w = {1'b0, pixel_rgb_w[23:17],
                                  1'b0, pixel_rgb_w[15:9],
