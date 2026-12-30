@@ -1188,7 +1188,8 @@ module top #(
     wire vdp_border_active_w;
 
     wire border_gsp_w = a2bus_if.sw_gs;
-    wire [3:0] gs_history_color;
+    wire [3:0] gs_history_color, gs_edge_color;
+    wire gs_edge_valid, gs_paired;
     wire gs_history_valid;
     wire gs_history_foreground;
     wire gs_history_enable;
@@ -1210,6 +1211,7 @@ module top #(
     end
     wire [4:0] border_idx_w = {border_gsp_w,
         console_border_p2 ? console_border_color :
+        (gs_history_enable && gs_paired && gs_edge_valid) ? gs_edge_color :
         (gs_history_enable && gs_history_valid) ? gs_history_color : a2mem_if.BORDER_COLOR};
     wire [11:0] border_palette_w [0:31];
     assign border_palette_w = '{
@@ -1549,7 +1551,7 @@ module top #(
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(use_vgc_r ? a2mem_if.SHRG_MODE : insert_line),
         .legacy(!use_vgc_r),
         .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
-        .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
+        .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color), .paired_o(gs_paired)
     );
 
     // R61 simulation-only raster observation. No synthesized resources.
@@ -1658,6 +1660,9 @@ module top #(
         .fb_vsync(fb_vsync_mux_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
+        .edge_capture_i(gs_text_capture && !mixed_frame && !insert_line),
+        .edge_color_i(a2mem_if.BORDER_COLOR),
+        .edge_valid_o(gs_edge_valid), .edge_color_o(gs_edge_color),
         .text_bg_i(pll_bg666),
         .text_shift_words_i(pll_words_q2[5:2]),
         .pad_text_i(mixed_frame && !insert_line),
