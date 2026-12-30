@@ -1,7 +1,12 @@
 `timescale 1ns/1ps
 module arbiter_tb;
     reg fast=0,reset=1;
-    always #5 fast=~fast;
+    integer phase;
+    initial begin
+        if(!$value$plusargs("phase=%d",phase)) phase=0;
+        #(phase);
+        forever #5 fast=~fast;
+    end
     wire init,avail[6:0],ready[6:0];
     wire [31:0] data[6:0],q[6:0];
     wire [20:0] addr[6:0];
@@ -89,8 +94,8 @@ module arbiter_tb;
                 fifo_wr_ptr_r=fifo_wr_ptr_r+1'b1;
             end
         end
-        if(!errors) $fatal(1,"no overtakes exercised");
-        $display("PASS %0d requests, issue-order errors=%0d response-order errors=0",trials,errors);
+        if(!phase && !errors) $fatal(1,"no overtakes exercised");
+        $display("PASS phase=%0d pairs=%0d issue-order errors=%0d response-order errors=0",phase,trials,errors);
         $finish;
     end
 endmodule

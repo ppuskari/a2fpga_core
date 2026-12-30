@@ -19,4 +19,5 @@ with tempfile.TemporaryDirectory() as tmp:
     (d/'observer.svh').write_text(src[src.index('    // R66.'):src.index('    // Drive read port')].replace('fb_write_port.ready','write_ack'))
     subprocess.run(['iverilog','-g2012','-s','arbiter_tb','-o','test',hdl/'sdram/sdram.sv',
                     d/'cdc.sv',here/'arbiter_tb.sv'],check=True,cwd=d)
-    subprocess.run(['vvp','test'],check=True,cwd=d)
+    for phase in range(10):
+        subprocess.run(['vvp','test',f'+phase={phase}'],check=True,cwd=d)

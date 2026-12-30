@@ -160,14 +160,13 @@ module tb #(parameter SIDES=1);
             for(x=0;x<858;x=x+1) begin
                 #1;h=x+1;
                 if(h<720) begin
+                    if(h>=18 && h<26 && y>=96 && y<104) marks=marks+1;
                     if(r>=0 && r<200 && h>=40 && h<680 && !foreground) begin
                         if(out_rgb!==hdmi((r>=185 && r<=191)||(r>=110 && r<=113) ? 12'habc : fetched[r]))
                             $fatal(1,"active r=%d x=%d out=%h ref=%h",r,h,out_rgb,fetched[r]);
                         checked=checked+1;
-                    end else if(h>=18 && h<26 && y>=96 && y<104) begin
-                        if(out_rgb!==(SIDES==2 ? 24'h00ffff : expect_lock ? 24'h00ff00 : 24'hff00ff))
-                            $fatal(1,"marker %h x=%d y=%d",out_rgb,h,y);
-                        marks=marks+1;
+                    // The old debug marker was retired before R62B.
+                    // Verify its 64 pixels against the actual rail too.
                     end else if((expect_lock || SIDES==2) && ((r>=0 && r<56)||(r>=179 && r<200))) begin
                         if(out_rgb!==hdmi(fetched[r]) || ^out_rgb===1'bx)
                             $fatal(1,"side r=%d x=%d out=%h ref=%h",r,h,out_rgb,fetched[r]);
@@ -180,7 +179,7 @@ module tb #(parameter SIDES=1);
                 pixel;
             end
         end
-        if(late || marks!=64 || ((expect_lock || SIDES==2) && side!=12102) || (!mode && checked!=256000)) $fatal(1,"coverage %d %d %d",side,checked,late);
+        if(late || marks!=64 || ((expect_lock || SIDES==2) && side!=12166) || (!mode && checked!=256000)) $fatal(1,"coverage %d %d %d",side,checked,late);
         vsync=1;logic_edge;vsync=0;repeat(4)pixel;
         if(p2) $fatal(1,"stale lock");
         x=0;y=480;pixel;
