@@ -19,7 +19,8 @@ module gs_border_history #(
     input wire track_i, pair_we_i,
     input wire [7:0] pair_row_i, pair_data_i,
     input wire [17:0] fetched_pair_i,
-    output wire [3:0] sample
+    output wire [3:0] sample,
+    output reg late_text_o
 );
     // {native viewport row, HDMI x, SHR-disabled, color}
     reg [22:0] events [0:1023];
@@ -35,6 +36,10 @@ module gs_border_history #(
     reg [3:0] prev_border;
     reg clean_pair, awaiting_pair, pending_pair, display_pair;
     reg [1:0] pairs;
+    // R69: separately qualify the H26 producer launch. Keep R66 replay
+    // eligibility and event memory unchanged. The previous delayed row
+    // finishes about 237 ticks after hsync; leave a margin on both ends.
+    reg late_ok;
     wire border_change = color != prev_border;
 
     reg [3:0] prev_bg, prev_fg;
@@ -97,6 +102,7 @@ module gs_border_history #(
             capture_legacy<=0; pending_legacy<=0;
             prev_bg<=0; prev_fg<=15;
             prev_border<=0; clean_pair<=0; awaiting_pair<=0; pairs<=0; pending_pair<=0;
+            late_ok<=0; late_text_o<=0;
             bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
@@ -104,6 +110,8 @@ module gs_border_history #(
             ack1<=ack; ack2<=ack1;
             prev_bg<=text_bg; prev_fg<=text_fg; prev_border<=color;
             if (started && legacy) begin
+                if (!track_i || live_shr || (border_change && tick<12'd300) ||
+                    ((bg_transition || fg_transition) && tick>12'd1360)) late_ok<=0;
                 if (live_shr || (hsync && awaiting_pair)) clean_pair<=0;
                 if (border_change) begin
                     if (hsync || right || left_active || awaiting_pair) clean_pair<=0;
@@ -129,6 +137,7 @@ module gs_border_history #(
                 else if (bg_wait!=0) bg_wait<=bg_wait-1'b1;
             end
             if (!shr || capture_legacy != legacy) begin
+                late_ok<=0; late_text_o<=0;
                 clean_pair<=0; awaiting_pair<=0; pairs<=0;
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
@@ -137,6 +146,12 @@ module gs_border_history #(
             end else if (hsync) begin
                 row<=line; tick<=0; cap_x<=680; phase<=0;
                 if (line==first_row) begin
+                    // Independent of HDMI publication/ack: producer never waits
+                    // for the border bank. The top latches this at native vsync.
+                    late_text_o<=started && !bad && expected==first_row && count!=0 &&
+                        late_ok && track_i && capture_legacy && clean_pair && pairs==2 &&
+                        !awaiting_pair && !live_shr && !border_change && !bg_transition && !fg_transition;
+                    late_ok<=legacy && track_i && !live_shr && !border_change && !bg_transition && !fg_transition;
                     if (started && !bad && expected==first_row && count!=0 &&
                         shr && ack2==request) begin
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;

@@ -5,6 +5,7 @@ module gs_text_history_tb;
     reg [8:0] line=0;
     reg [3:0] color=0;
     reg [9:0] x=0, y=500;
+    wire late_text_o;
     wire replay, foreground;
     wire [3:0] sample;
     reg [3:0] text_fg=15, text_bg=0;

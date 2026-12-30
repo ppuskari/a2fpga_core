@@ -1276,6 +1276,17 @@ module top #(
     wire mixed_candidate = GS_VIEW == 0 && a2bus_if.sw_gs && !use_videx_r &&
                            !use_vgc_r && a2mem_if.TEXT_MODE && !video_control_if.enable;
     reg saw_insert, mixed_frame, insert_line;
+    wire late_text_ready;
+    reg late_text_frame;
+    // R69: reuse the validated H26 strobe for pure legacy paired palettes.
+    // Mixed SHR has priority and its renderer/border/PLL behavior is unchanged.
+    wire late_text_next = late_text_ready && mixed_candidate && !saw_insert &&
+                         !a2mem_if.SHRG_MODE && !videx_mode_w && !SUPERSPRITE_ENABLE;
+    always @(posedge clk_logic_w or negedge device_reset_n_w) begin
+        if (!device_reset_n_w) late_text_frame <= 0;
+        else if (vsync_w) late_text_frame <= late_text_next;
+    end
+    wire late_text_now = vsync_w ? late_text_next : late_text_frame;
     always @(posedge clk_logic_w or negedge device_reset_n_w) begin
         if (!device_reset_n_w) begin
             saw_insert <= 0;
@@ -1295,7 +1306,8 @@ module top #(
     // as the sequential update above so no producer emits line zero twice.
     wire mixed_now = vsync_w ? (saw_insert && mixed_candidate &&
                      !a2mem_if.SHRG_MODE && !videx_mode_w) : mixed_frame;
-    wire apple_start = mixed_now ? (text_launch && !insert_line) : hsync_w;
+    wire apple_start = mixed_now ? (text_launch && !insert_line) :
+                       (late_text_now ? text_launch : hsync_w);
     wire wide_start = mixed_now ? (mixed_probe && scanline_w < 192 && a2mem_if.SHRG_MODE) : hsync_w;
     wire select_wide = use_videx_r || use_vgc_r || insert_line;
     // R62 experimental PLL recovery, legacy side only. Q2 packed words:
@@ -1552,7 +1564,8 @@ module top #(
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(use_vgc_r ? a2mem_if.SHRG_MODE : insert_line),
         .legacy(!use_vgc_r),
-        .track_i(track_pairs), .pair_we_i(pair_we), .pair_row_i(pair_row),
+        .track_i(track_pairs), .late_text_o(late_text_ready),
+        .pair_we_i(pair_we), .pair_row_i(pair_row),
         .pair_data_i(pair_data), .fetched_pair_i(fetched_pair),
         .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)

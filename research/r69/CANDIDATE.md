@@ -1,0 +1,39 @@
+# R69 candidate — qualified legacy raster launch
+
+R66 P0R0 remains the hardware-validated rollback. This branch descends
+from R66 (not the experimental R67/R68 mixed SHR offsets).
+
+R69 reuses the existing H26 launch strobe only on a completed, clean
+paired legacy palette history. C034 must not change in the previous
+delayed row's write tail; C022 must change by tick 1360. The producer
+decision is latched at native vsync, independently of HDMI publication.
+Mixed SHR wins, and Videx, full SHR, MCU console and SuperSprite-enabled
+configurations are excluded. No SDRAM or BSRAM arrays, traffic, pixel
+pipeline, or R66 replay rules change. The original R66 paired border
+observer remains active.
+
+## Evidence and limits
+
+* GS Squared: 7200 native frames, 31 complete Stripes cycles; analysis of
+  7197 complete interior capture windows finds all four pairs per frame
+  satisfy the additional timing bounds. This is a trace analysis, not a
+  7197-frame RTL simulation.
+* Actual RTL qualifier: two positive windows (both directions), four
+  negative cases (late C022, early C034, disabled tracking, live SHR);
+  all pass. Reproduce with python research/r69/qualify.py TRACE.csv.
+* Actual renderer/writer: 12 C022 timing/direction combinations at the
+  original launch produce a stair; all 12 at H26 produce 560 uniform
+  probe pixels. Run python research/r69/quick.py.
+* Earlier renderer + framebuffer + history beam replay (forced H26) in
+  both directions: source splits 16/704 -> 0/704 and HDMI splits 8/352 ->
+  0/352, border mismatches zero. Read/write counts unchanged.
+* Forced asynchronous crossing is still reproducible: phase 45 yields
+  a mixed-generation seam at x257 on both HDMI copies; phase 44 does not.
+  Do not claim atomic scanlines, 100 full traversal RTL coverage, or
+  final hardware release acceptance. R69 targets the consistent
+  intra-row palette stair, with R66 border synchronization preserved.
+
+Hardware acceptance: first P0R0, then other passing timing routes;
+Stripes both directions and extended run; LowerPlanes blue SHR sides,
+italics and final 3; Synchro Cyclo; cold boot text and snow. Roll back to
+R66 P0R0 if regression.

@@ -4,6 +4,7 @@ module tb;
     bit [8:0] line;
     bit [9:0] x=10,y=500;
     bit [3:0] color;
+    wire late_text_o;
     wire replay,foreground;
     wire [3:0] sample;
     reg [3:0] text_fg=15, text_bg=0;
