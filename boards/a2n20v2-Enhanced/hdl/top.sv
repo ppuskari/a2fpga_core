@@ -1541,6 +1541,10 @@ module top #(
         cyclo_p2 <= cyclo_p1;
     end
 
+    wire track_pairs = gs_text_capture && !mixed_frame && !insert_line;
+    wire pair_we;
+    wire [7:0] pair_row, pair_data;
+    wire [17:0] fetched_pair;
     gs_border_history #(
         .GS_VIEW(GS_VIEW), .LEFT_DELAY(GS_LEFT_DELAY)
     ) history (
@@ -1548,6 +1552,8 @@ module top #(
         .hsync(hsync_w), .vsync(vsync_w), .line(scanline_w),
         .color(a2mem_if.BORDER_COLOR), .shr(gs_capture), .live_shr(use_vgc_r ? a2mem_if.SHRG_MODE : insert_line),
         .legacy(!use_vgc_r),
+        .track_i(track_pairs), .pair_we_i(pair_we), .pair_row_i(pair_row),
+        .pair_data_i(pair_data), .fetched_pair_i(fetched_pair),
         .text_fg(a2mem_if.TEXT_COLOR), .text_bg(a2mem_if.BACKGROUND_COLOR),
         .x(hdmi_x), .y(hdmi_y), .replay(gs_history_valid), .foreground(gs_history_foreground), .sample(gs_history_color)
     );
@@ -1658,6 +1664,9 @@ module top #(
         .fb_vsync(fb_vsync_mux_w),
         .fb_we(fb_we_mux_w),
         .fb_data(fb_data_mux_w),
+        .track_i(track_pairs), .border_index_i(a2mem_if.BORDER_COLOR),
+        .pair_we_o(pair_we), .pair_row_o(pair_row),
+        .pair_data_o(pair_data), .fetched_pair_o(fetched_pair),
         .text_bg_i(pll_bg666),
         .text_shift_words_i(pll_words_q2[5:2]),
         .pad_text_i(mixed_frame && !insert_line),

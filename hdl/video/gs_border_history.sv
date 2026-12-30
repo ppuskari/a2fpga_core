@@ -16,6 +16,9 @@ module gs_border_history #(
     input wire [3:0] text_fg, text_bg,
     input wire [9:0] x, y,
     output wire replay, foreground,
+    input wire track_i, pair_we_i,
+    input wire [7:0] pair_row_i, pair_data_i,
+    input wire [17:0] fetched_pair_i,
     output wire [3:0] sample
 );
     // {native viewport row, HDMI x, SHR-disabled, color}
@@ -29,6 +32,11 @@ module gs_border_history #(
     // R2: classify background-linked raster frames from actual palette
     // transitions, not demo identity, speed or fixed colors. Require two
     // matching changes; reject any independent background or foreground write.
+    reg [3:0] prev_border;
+    reg clean_pair, awaiting_pair, pending_pair, display_pair;
+    reg [1:0] pairs;
+    wire border_change = color != prev_border;
+
     reg [3:0] prev_bg, prev_fg;
     reg [1:0] bg_state; // 0/1/2 matched transitions, 3 rejected
     reg pending_bg_shift, display_bg_shift;
@@ -72,9 +80,14 @@ module gs_border_history #(
     wire replace_last = count != 0 && pos == last_pos;
     wire write_event = capture && changed && (replace_last || count < 256);
     wire [7:0] write_index = replace_last ? count[7:0]-8'd1 : count[7:0];
+    // Use bank 3 only. One dual-clock memory, with ordinary event
+    // traffic always taking precedence. Qualified transitions all end
+    // before the final packed word. Unqualified frames use normal replay.
+    wire store_pair = track_i && pair_we_i && !write_event;
     always @(posedge clk)
-        if (rst_n && write_event)
-            events[{wr,write_index}] <= {pos,state_now};
+        if (rst_n && (write_event || store_pair))
+            events[store_pair ? {2'b11,pair_row_i} : {wr,write_index}] <=
+                store_pair ? {15'd0,pair_data_i} : {pos,state_now};
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -83,12 +96,28 @@ module gs_border_history #(
             started<=0; bad<=0; expected<=242; row<=0;
             capture_legacy<=0; pending_legacy<=0;
             prev_bg<=0; prev_fg<=15;
+            prev_border<=0; clean_pair<=0; awaiting_pair<=0; pairs<=0; pending_pair<=0;
             bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
-            prev_bg<=text_bg; prev_fg<=text_fg;
+            prev_bg<=text_bg; prev_fg<=text_fg; prev_border<=color;
+            if (started && legacy) begin
+                if (live_shr || (hsync && awaiting_pair)) clean_pair<=0;
+                if (border_change) begin
+                    if (hsync || right || left_active || awaiting_pair) clean_pair<=0;
+                    awaiting_pair<=1;
+                end
+                if (bg_transition || fg_transition) begin
+                    if (awaiting_pair && !border_change && tick>=192 && tick<=2100 &&
+                        ((bg_transition && !fg_transition && text_bg==color) ||
+                         (fg_transition && !bg_transition && (text_fg==color || (color==0 && text_fg==15))))) begin
+                        awaiting_pair<=0;
+                        if (pairs<2) pairs<=pairs+1'b1;
+                    end else clean_pair<=0;
+                end
+            end
             // One common saturating classifier; frame-start/reset below
             // overrides this update. No duplicate hsync/non-hsync logic.
             if (started && legacy) begin
@@ -100,6 +129,7 @@ module gs_border_history #(
                 else if (bg_wait!=0) bg_wait<=bg_wait-1'b1;
             end
             if (!shr || capture_legacy != legacy) begin
+                clean_pair<=0; awaiting_pair<=0; pairs<=0;
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
                 bg_state<=0; bg_wait<=0;
@@ -112,10 +142,13 @@ module gs_border_history #(
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
+                        pending_pair<=capture_legacy && clean_pair && pairs==2 && !awaiting_pair && !live_shr && !border_change && !bg_transition && !fg_transition;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
+                    clean_pair<=legacy && !live_shr && !border_change && !bg_transition && !fg_transition;
+                    awaiting_pair<=0; pairs<=0;
                     bg_state<=legacy ? (fg_transition ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
                     bg_wait<=legacy && !fg_transition && bg_transition && !bg_linked ? 9'd511 : 9'd0;
                 end else if (started) begin
@@ -176,13 +209,47 @@ module gs_border_history #(
     wire due = enable_p2 && valid && ready && cursor<display_count &&
                !prefix && (active || preline) && event_q[22:5]<=target;
     wire [7:0] read_index = due ? cursor[7:0] + 8'd1 : cursor[7:0];
+    // Y=36 fetches row zero. Y=48,50,...,428 fetch rows 1..191.
+    // Borrow one idle read at x=800 of the preceding blank. The normal
+    // cursor is back in event_q well before preline at x=850.
+    wire probe = x==800 && (y==35 || (y[0] && y>=47 && y<=427));
+    wire [7:0] probe_y = y==35 ? 8'd0 : y[8:1]-8'd22;
     always @(posedge pix)
-        if (enable_p2) event_q<=events[{display_bank,read_index}];
+        if (enable_p2)
+            event_q <= events[probe ? {2'b11,probe_y} : {display_bank,read_index}];
+
+    reg [7:0] snapshot, sides;
+    reg [3:0] side_color;
+    reg use_sides;
+    (* ASYNC_REG="TRUE" *) reg [17:0] fetched_p1, fetched_p2;
+    (* ASYNC_REG="TRUE" *) reg track_p1, track_p2;
+    // The bundle changes only at final burst issue and is stable through
+    // both synchronizers before the blanking latch on a timely fetch.
+    // A stale row tag falls back to ordinary replay.
+    always @(posedge pix) begin
+        track_p1 <= track_i;
+        track_p2 <= track_p1;
+        fetched_p1 <= fetched_pair_i;
+        fetched_p2 <= fetched_p1;
+        if (x==801 && (y==35 || (y[0] && y>=47 && y<=427)))
+            snapshot <= event_q[7:0];
+        if (!rst_n || !enable_p2 || !track_p2)
+            use_sides <= 0;
+        else if (x==784 && y[0]) begin
+            use_sides <= display_pair && display_legacy && valid &&
+                y>=47 && y<=429 && fetched_p2[17:10] == y[8:1]-8'd23;
+            sides <= {fetched_p2[9] ? fetched_p2[8:5] : snapshot[7:4],
+                      fetched_p2[4] ? fetched_p2[3:0] : snapshot[3:0]};
+        end
+        if (x==848) side_color <= sides[7:4];
+        if (x==600) side_color <= sides[3:0];
+    end
 
     always @(posedge pix or negedge rst_n) begin
         if (!rst_n) begin
             req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
             display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
+            display_pair<=0;
             display_bg_shift<=0; display_first_color<=0;
             state<=0; saved_state<=0; ready<=0;
         end else begin
@@ -195,6 +262,7 @@ module gs_border_history #(
                 if (req2!=ack) begin
                     display_bank<=pending; display_count<=pending_count;
                     ack<=req2; valid<=1; display_legacy<=pending_legacy;
+                    display_pair<=pending_pair;
                     display_bg_shift<=pending_bg_shift; display_first_color<=pending_first_color;
                 end
                 cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
@@ -227,6 +295,8 @@ module gs_border_history #(
                     (legacy_p2 ? (y<48 || y>=432 || target_x<80 || target_x>=640) :
                      (!shr_window || shr_left || target_x>=(narrow ? 340 : 680) || foreground));
 
+    wire [3:0] perimeter = use_sides && text_margin ? side_color : current_color;
+
     // Optional LowerPlanes comparison. Store an entire edge, including
     // intra-line changes. Read old data before writing the final copy.
     // Preline x=857 supplies dot zero to the HDMI input pipeline.
@@ -237,9 +307,9 @@ module gs_border_history #(
         always @(posedge pix)
             if (eligible && (native_view || raster_y[0]))
                 prior[target_x[5:0]] <= current_color;
-        assign sample = eligible && shr_window ? prior[target_x[5:0]] : current_color;
+        assign sample = eligible && shr_window ? prior[target_x[5:0]] : perimeter;
     end else begin : no_delay
-        assign sample = current_color;
+        assign sample = perimeter;
     end endgenerate
 endmodule
 

@@ -10,6 +10,9 @@ module r5_capture_tb;
     wire [3:0] sample;
     always #5 clk=~clk;
     always #9 pix=~pix;
+    wire track_i = 0, pair_we_i = 0;
+    wire [7:0] pair_row_i = 0, pair_data_i = 0;
+    wire [17:0] fetched_pair_i = 0;
     gs_border_history #(.GS_VIEW(320)) dut(.*);
 
     task automatic pulse(input integer n);

@@ -66,6 +66,12 @@ module sdram_framebuffer #(
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
     input  logic [COLOR_BITS-1:0] text_bg_i, // live C022 background
     input  logic [3:0]  text_shift_words_i, // R62: positive packed-word displacement
+    // Passive row observer. Nothing here drives a memory request or pixel.
+    input  wire         track_i,
+    input  wire [3:0]   border_index_i,
+    output reg          pair_we_o,
+    output reg [7:0]    pair_row_o, pair_data_o,
+    output reg [17:0]   fetched_pair_o,
     input  logic        pad_text_i,     // stable during all writes of a row
     input  logic        fb_vsync,        // Frame start pulse
     input  logic        fb_we,           // Pixel write enable
@@ -733,6 +739,72 @@ module sdram_framebuffer #(
 
             default: fetch_state_r <= FETCH_IDLE;
             endcase
+        end
+    end
+
+    // R66. Each side recurs every 280 packed words. A 256-entry FIFO
+    // cannot contain two firsts or two lasts. Follow their FIFO tickets
+    // to SEND, including wrap and stalls, independently of the pixel data.
+    reg [3:0] edge_color, first_color;
+    reg [7:0] left_ticket, right_ticket, left_y, right_y;
+    reg [3:0] left_index, right_index;
+    reg left_pending, right_pending;
+    wire send_left = fifo_pop_w && left_pending && fifo_rd_ptr_r[7:0] == left_ticket;
+    wire send_right = fifo_pop_w && right_pending && fifo_rd_ptr_r[7:0] == right_ticket;
+    wire observing = track_i && wr_width_r == 560 && !pad_text;
+    always @(posedge clk) begin
+        edge_color <= border_index_i;
+        if (fb_we_r && (wr_x_r == 0 || frame_pending_r || frame_start_w))
+            first_color <= edge_color;
+        if (!rst_n || !observing || frame_start_w) begin
+            left_pending <= 0;
+            right_pending <= 0;
+        end else begin
+            if (send_left) left_pending <= 0;
+            if (send_right) right_pending <= 0;
+            if (fb_we_r && !fifo_full_w && wr_x_r == 1) begin
+                left_pending <= 1;
+                left_ticket <= fifo_wr_ptr_r[7:0];
+                left_y <= wr_y_r[7:0];
+                left_index <= first_color;
+            end
+            if (fb_we_r && !fifo_full_w && wr_x_r == 559) begin
+                right_pending <= 1;
+                right_ticket <= fifo_wr_ptr_r[7:0];
+                right_y <= wr_y_r[7:0];
+                right_index <= edge_color;
+            end
+        end
+    end
+
+    // History reads its snapshot just before prefetch. If the writer
+    // crosses it, forward each newer side as of that side's burst issue.
+    // Same-cycle requests use the earlier data (port 0 read priority).
+    reg [7:0] newest_left_y;
+    reg [3:0] newest_left;
+    reg [4:0] first_override;
+    wire [7:0] fetch_y = last_fetched_line_r[7:0];
+    always @(posedge clk) begin
+        pair_we_o <= 0;
+        if (!rst_n || !observing) begin
+            newest_left_y <= 8'hff;
+            pair_row_o <= 8'hff;
+            fetched_pair_o <= {8'hff,10'd0};
+            first_override <= 0;
+        end else begin
+            if (send_left) begin
+                newest_left_y <= left_y;
+                newest_left <= left_index;
+            end
+            if (send_right && newest_left_y == right_y) begin
+                pair_row_o <= right_y;
+                pair_data_o <= {newest_left,right_index};
+                pair_we_o <= 1;
+            end
+            if (read_request && fetch_word_r == 0)
+                first_override <= {fetch_y == newest_left_y,newest_left};
+            if (read_request && fetch_word_r == 278)
+                fetched_pair_o <= {fetch_y,first_override,fetch_y == pair_row_o,pair_data_o[3:0]};
         end
     end
 
