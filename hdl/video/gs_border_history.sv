@@ -73,29 +73,7 @@ module gs_border_history #(
     // writes retain the last state, leaving at most one event per pixel.
     wire [9:0] event_x = (GS_VIEW == 320 && !legacy) ? {1'b0, cap_x[9:1]} : cap_x;
     wire [17:0] pos = {event_row,event_x};
-    // R67: delay flat palette rails within a legacy/SHR insertion.
-    // Right capture belongs to the preceding native row, so it needs
-    // the older snapshot. Keep the mode bit live: the mask must not move.
-    reg [3:0] rail_prev, rail_prev2;
-    reg rail_shr_prev, rail_shr_prev2, rail_seen_text;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            rail_prev<=0; rail_prev2<=0;
-            rail_shr_prev<=0; rail_shr_prev2<=0; rail_seen_text<=0;
-        end else if (!shr || !legacy) begin
-            rail_shr_prev<=0; rail_shr_prev2<=0; rail_seen_text<=0;
-        end else if (hsync) begin
-            rail_prev<=color; rail_prev2<=rail_prev;
-            rail_shr_prev<=live_shr; rail_shr_prev2<=rail_shr_prev;
-            if (line==first_row) rail_seen_text<=!live_shr;
-            else if (!live_shr) rail_seen_text<=1;
-        end
-    end
-    wire delay_rail = legacy && rail_seen_text && live_shr && rail_shr_prev &&
-                      (right ? (row!=0 && row<=192 && rail_shr_prev2) : row<192);
-    wire [3:0] rail_color = delay_rail ?
-                            (right ? rail_prev2 : rail_prev) : color;
-    wire [4:0] state_now = {!live_shr,rail_color};
+    wire [4:0] state_now = {!live_shr,color};
     wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
@@ -242,6 +220,8 @@ module gs_border_history #(
 
     reg [7:0] snapshot, sides;
     reg [3:0] side_color;
+    reg [4:0] prev_left_rail, prev_right_rail;
+    reg seen_text_rail;
     reg use_sides;
     (* ASYNC_REG="TRUE" *) reg [17:0] fetched_p1, fetched_p2;
     (* ASYNC_REG="TRUE" *) reg track_p1, track_p2;
@@ -263,8 +243,10 @@ module gs_border_history #(
             sides <= {fetched_p2[9] ? fetched_p2[8:5] : snapshot[7:4],
                       fetched_p2[4] ? fetched_p2[3:0] : snapshot[3:0]};
         end
-        if (x==848) side_color <= sides[7:4];
-        if (x==600) side_color <= sides[3:0];
+        // Preselect the mixed-SHR palette in the existing side register.
+        // Legacy generation tracking always retains priority.
+        if (x==848) side_color <= use_sides ? sides[7:4] : prev_left_rail[3:0];
+        if (x==600) side_color <= use_sides ? sides[3:0] : prev_right_rail[3:0];
     end
 
     always @(posedge pix or negedge rst_n) begin
@@ -317,7 +299,32 @@ module gs_border_history #(
                     (legacy_p2 ? (y<48 || y>=432 || target_x<80 || target_x>=640) :
                      (!shr_window || shr_left || target_x>=(narrow ? 340 : 680) || foreground));
 
-    wire [3:0] perimeter = use_sides && text_margin ? side_color : current_color;
+    // R68: R66 was early and R67's full native-row delay was late.
+    // Retain the R66 event coordinates and mode mask. For a flat inserted
+    // SHR rail, use the preceding row's palette only on the first HDMI
+    // copy; the second copy replays the current palette unchanged.
+    // Sample the final dot of each rail on the second copy. The preline
+    // first pixel uses raster_y (the next line), not the physical y.
+    always @(posedge pix or negedge rst_n) begin
+        if (!rst_n) begin
+            prev_left_rail<=5'h10; prev_right_rail<=5'h10; seen_text_rail<=0;
+        end else if (!aligned || !display_legacy || (x==0 && y==480)) begin
+            prev_left_rail<=5'h10; prev_right_rail<=5'h10; seen_text_rail<=0;
+        end else if (y<480 && y[0]) begin
+            if (x==38) begin
+                prev_left_rail<=pixel_state;
+                if (pixel_state[4]) seen_text_rail<=1;
+            end
+            if (x==719) prev_right_rail<=pixel_state;
+        end
+    end
+    wire prior_rail_text = shr_left ? prev_left_rail[4] : prev_right_rail[4];
+    wire half_line_rail = aligned && display_legacy && seen_text_rail &&
+                         !display_bg_shift && !raster_y[0] &&
+                         raw_target_row>=24 && raw_target_row<216 &&
+                         !pixel_state[4] && !prior_rail_text &&
+                         (shr_left || target_x>=680);
+    wire [3:0] perimeter = ((use_sides && text_margin) || half_line_rail) ? side_color : current_color;
 
     // Optional LowerPlanes comparison. Store an entire edge, including
     // intra-line changes. Read old data before writing the final copy.
