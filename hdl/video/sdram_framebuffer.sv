@@ -66,6 +66,10 @@ module sdram_framebuffer #(
     // Framebuffer write interface (from apple_video_fb / vgc_fb, clk domain)
     input  logic [COLOR_BITS-1:0] text_bg_i, // live C022 background
     input  logic [3:0]  text_shift_words_i, // R62: positive packed-word displacement
+    input logic edge_capture_i,
+    input logic [3:0] edge_color_i,
+    output wire edge_valid_o,
+    output wire [3:0] edge_color_o,
     input  logic        pad_text_i,     // stable during all writes of a row
     input  logic        fb_vsync,        // Frame start pulse
     input  logic        fb_we,           // Pixel write enable
@@ -181,6 +185,30 @@ module sdram_framebuffer #(
 
     reg [COLOR_BITS-1:0] fb_data_r;
     reg fb_we_r;
+    reg edge_capture_r;
+    reg [3:0] edge_color_r;
+    always @(posedge clk) begin
+        edge_capture_r <= edge_capture_i;
+        edge_color_r <= edge_color_i;
+    end
+    // RGB444 legacy pixels have four zero bits in RGB565. Preserve
+    // all twelve color bits; use the spare bits only at the two edges.
+    function automatic [15:0] edge_pack(input [15:0] p, input [3:0] m);
+        edge_pack = {p[15:12],m[3],p[10:7],m[2:1],p[4:1],m[0]};
+    endfunction
+    function automatic [3:0] edge_unpack(input [15:0] p);
+        edge_unpack = {p[11],p[6:5],p[0]};
+    endfunction
+    function automatic [15:0] edge_clear(input [15:0] p);
+        edge_clear = edge_pack(p,4'd0);
+    endfunction
+    reg [3:0] left_edge_r;
+    reg left_enable_r;
+    wire edge_write = MIXED_ROWS && edge_capture_r && !pad_text && wr_width_r==560;
+    always @(posedge clk) if (fb_we_r && (frame_pending_r || frame_start_w || wr_x_r==0)) begin
+        left_edge_r <= edge_color_r;
+        left_enable_r <= edge_write;
+    end
     reg fb_vsync_r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -331,7 +359,11 @@ module sdram_framebuffer #(
                         // Odd pixel — pack with buffered even and push to FIFO
                         wr_fifo[fifo_wr_ptr_r[FIFO_ADDR_BITS-1:0]] <= {
                             wr_line_base_r + {11'd0, wr_x_r[10:1]} + text_shift_words,  // packed addr
-                            rgb666_to_565(wr_pixel_data_w),            // odd pixel [31:16]
+                            (edge_write && left_enable_r && wr_x_r==1) ? edge_pack(rgb666_to_565(wr_pixel_data_w),4'hf) :
+                            (edge_write && left_enable_r && wr_x_r==559) ? edge_pack(rgb666_to_565(wr_pixel_data_w),edge_color_r) :
+                            rgb666_to_565(wr_pixel_data_w),
+                            (edge_write && left_enable_r && wr_x_r==1) ? edge_pack(wr_pixel_even_r,left_edge_r) :
+                            (edge_write && left_enable_r && wr_x_r==559) ? edge_pack(wr_pixel_even_r,4'hf) :
                             wr_pixel_even_r                            // even pixel [15:0]
                         };
                         fifo_wr_ptr_r <= fifo_wr_ptr_r + 1;
@@ -825,6 +857,24 @@ module sdram_framebuffer #(
         end
     end
 
+    reg [3:0] edge_left[0:1], edge_right[0:1];
+    reg [1:0] edge_lvalid, edge_rvalid;
+    wire edge_first = MIXED_ROWS && packed_width_r==280 && lb_wr_pixel_x<2 &&
+                      edge_unpack(rd_word_latched_r[31:16])==4'hf;
+    wire edge_last = MIXED_ROWS && packed_width_r==280 && lb_wr_pixel_x>=558 && lb_wr_pixel_x<560 &&
+                     edge_unpack(rd_word_latched_r[15:0])==4'hf;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin edge_lvalid<=0; edge_rvalid<=0; end
+        else if (rd_pixel_active_r && lb_wr_pixel_x==0) begin
+            edge_lvalid[fetch_bank_r]<=edge_first;
+            edge_rvalid[fetch_bank_r]<=0;
+            edge_left[fetch_bank_r]<=edge_unpack(rd_word_latched_r[15:0]);
+        end else if (rd_pixel_active_r && lb_wr_pixel_x==558) begin
+            edge_rvalid[fetch_bank_r]<=edge_last;
+            edge_right[fetch_bank_r]<=edge_unpack(rd_word_latched_r[31:16]);
+        end
+    end
+    wire [15:0] unpack_pixel = rd_pixel_idx_r ? rd_word_latched_r[31:16] : rd_word_latched_r[15:0];
     // Push 1 word per SDRAM ready pulse (single write port — no multi-write)
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -856,8 +906,7 @@ module sdram_framebuffer #(
             // Extract pixel from latched word and write to line buffer
             line_buf[{fetch_bank_r, lb_wr_pixel_x[9:0]}] <=
                 (TEST_PATTERN == 1) ? test_pixel(lb_wr_pixel_x[9:0]) :
-                rd_pixel_idx_r ? rgb565_to_666(rd_word_latched_r[31:16]) :
-                                 rgb565_to_666(rd_word_latched_r[15:0]);
+                rgb565_to_666((edge_first || edge_last) ? edge_clear(unpack_pixel) : unpack_pixel);
             lb_wr_pixel_x <= lb_wr_pixel_x + 11'd1;
             if (rd_pixel_idx_r)
                 rd_pixel_active_r <= 1'b0;
@@ -921,6 +970,22 @@ module sdram_framebuffer #(
     wire [9:0] display_cy_offset_px_w = hdmi_cy - v_border_px_r;
     wire native_view = (GS_VIEW != 0) && fb_height_px_r == 10'd200;
     wire rd_bank_w = native_view ? display_cy_offset_px_w[0] : display_cy_offset_px_w[1];
+
+    // Metadata settles with the prefetched bank, before it is displayed.
+    (* ASYNC_REG="TRUE" *) reg [19:0] edge_p1, edge_p2;
+    always @(posedge clk_pixel) begin
+        edge_p1 <= {edge_lvalid,edge_rvalid,edge_left[1],edge_left[0],edge_right[1],edge_right[0]};
+        edge_p2 <= edge_p1;
+    end
+    wire edge_preline = hdmi_cx==857;
+    wire [9:0] edge_y = edge_preline ? (hdmi_cy==524 ? 10'd0 : hdmi_cy+1'b1) : hdmi_cy;
+    wire edge_bank = edge_y[1];
+    wire edge_right_side = !edge_preline && hdmi_cx>=639;
+    assign edge_valid_o = MIXED_ROWS && fb_width_px_r==560 && fb_height_px_r==192 &&
+        edge_y>=48 && edge_y<432 && (edge_preline || hdmi_cx<79 || (hdmi_cx>=639 && hdmi_cx<719)) &&
+        (edge_bank ? edge_p2[19] && edge_p2[17] : edge_p2[18] && edge_p2[16]);
+    assign edge_color_o = edge_right_side ? (edge_bank ? edge_p2[7:4] : edge_p2[3:0]) :
+                                                          (edge_bank ? edge_p2[15:12] : edge_p2[11:8]);
 
     // =========================================================================
     // Output path — clk_pixel domain (27 MHz)
