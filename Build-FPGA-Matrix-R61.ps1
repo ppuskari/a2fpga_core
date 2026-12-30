@@ -13,7 +13,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $source=$PSScriptRoot
-$branch='petar/m13-video-r61'
+$branch='petar/m13-video-r65-scanline'
 $board='boards/a2n20v2-Enhanced'
 $romRel="$board/hdl/piano_multisustain.mem"
 $base='a2n20v2_enhanced_fb'
@@ -50,7 +50,7 @@ if($MegaII){
     $MegaII=(Resolve-Path -LiteralPath $MegaII).Path
     $fontArgs=@('--mega-ii',$MegaII)
 }
-$run=Join-Path $OutputRoot ("R61-$Profile-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))")
+$run=Join-Path $OutputRoot ("R65-$Profile-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))")
 $null=New-Item -ItemType Directory -Path $run
 $run=(Resolve-Path -LiteralPath $run).Path
 $width=switch($Profile){'Native320'{320} 'Native640'{640} default{0}}
@@ -68,7 +68,7 @@ $jobs=@(foreach($p in 0,1){foreach($r in 0,1,2){
     $src=[IO.File]::ReadAllText($top)
     foreach($pair in @(@('int GS_VIEW',$width),@('bit GS_LEFT_DELAY',$delay))){
         $old="parameter $($pair[0]) = 0,"
-        if(!$src.Contains($old)){throw "Missing R61 parameter $old"}
+        if(!$src.Contains($old)){throw "Missing R65 parameter $old"}
         $src=$src.Replace($old,"parameter $($pair[0]) = $($pair[1]),")
     }
     [IO.File]::WriteAllText($top,$src)
@@ -118,7 +118,7 @@ try {
                 $job.State='Complete'
                 if($LASTEXITCODE){$job.Timing='FAIL';continue}
                 $job.Timing='PASS'
-                $job.Bitstream="$run/R61-$Profile-$($job.Name).fs"
+                $job.Bitstream="$run/R65-$Profile-$($job.Name).fs"
                 Copy-Item -LiteralPath "$pnr.fs" -Destination $job.Bitstream
                 $job.SHA256=(Get-FileHash -LiteralPath $job.Bitstream).Hash
             } catch {
@@ -128,7 +128,7 @@ try {
         $rows=$jobs | Select-Object Name,State,Timing,Elapsed,Setup,Hold,Logic,SDRAM,Pixel,SPI,SHA256,Bitstream,Dir
         $rows | Export-Csv "$run/summary.csv" -NoTypeInformation
         if(![Console]::IsOutputRedirected){Clear-Host}
-        Write-Host "R61 $Profile  $sha  $run"
+        Write-Host "R65 $Profile  $sha  $run"
         foreach($row in $rows | Where-Object State -eq 'Running'){
             $stage=Get-Content "$($row.Dir)/gowin.log" -Tail 250 -ErrorAction SilentlyContinue | Where-Object {$_ -match '^\[\d+%\]|^Running '} | Select-Object -Last 1
             if($stage){$row.State=$stage.Substring(0,[Math]::Min(35,$stage.Length))}
