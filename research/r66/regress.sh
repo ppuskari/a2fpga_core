@@ -15,5 +15,9 @@ for view in 0 320 640; do
         run_case r5_edge_tb research/m13-stripes/r5_edge_tb.sv -Pr5_edge_tb.VIEW="$view" -Pr5_edge_tb.DELAY="$delay"
     done
 done
-run_case mixed_rails_tb research/r66/mixed_rails_tb.sv
+# Compare the R67 rails directly to the verified R66 implementation.
+git show 8daa729fef70dc9e686b45161d86574d3e519e0b:hdl/video/gs_border_history.sv |
+    sed -e 's/module gs_border_history #(/module gs_border_history_r66 #(/' \
+        -e 's/module gs_cyclo_detect (/module gs_cyclo_detect_r66 (/' > "$temp/base.sv"
+run_case mixed_rails_tb research/r67/mixed_rails_tb.sv "$temp/base.sv"
 run_case gs_text_history_tb research/m13-stripes/history_tb.sv
