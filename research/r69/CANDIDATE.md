@@ -37,3 +37,21 @@ Hardware acceptance: first P0R0, then other passing timing routes;
 Stripes both directions and extended run; LowerPlanes blue SHR sides,
 italics and final 3; Synchro Cyclo; cold boot text and snow. Roll back to
 R66 P0R0 if regression.
+
+## Local Gowin and automatic launch testing
+
+Automatic qualifier-driven beam replay (no forced H26): 704 source rows
+and 352 HDMI rows per direction, zero source/display splits and zero
+border mismatches, 322560 reads and 322560 writes per direction.
+Both HDMI copies checked. Reproduce:
+    python research/r69/run.py TRACE.csv 30 40 1 OUT_DOWN --auto
+    python research/r69/run.py TRACE.csv 150 170 1 OUT_UP --auto
+
+Local Linux Gowin synthesis, same reconstructed R66/R69 project:
+R66 16156 LUT, 11001 registers, 45 BSRAM;
+R69 initial candidate 16401 LUT, 11004 registers, 45 BSRAM.
+R66 P0R0 passes local timing. Initial R69 local P0R0 and P1R2 fail
+placement (64 equivalent LUTs unplaced), so no local timing-passing
+R69 bitstream exists from those two attempts. Windows Gowin 1.9.11.03
+may map differently; use only timing-passing output. This is not a
+release-approved bitstream.
