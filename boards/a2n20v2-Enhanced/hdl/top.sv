@@ -1306,8 +1306,7 @@ module top #(
     // as the sequential update above so no producer emits line zero twice.
     wire mixed_now = vsync_w ? (saw_insert && mixed_candidate &&
                      !a2mem_if.SHRG_MODE && !videx_mode_w) : mixed_frame;
-    wire apple_start = mixed_now ? (text_launch && !insert_line) :
-                       (late_text_now ? text_launch : hsync_w);
+    wire apple_start = (mixed_now || late_text_now) ? (text_launch && !insert_line) : hsync_w;
     wire wide_start = mixed_now ? (mixed_probe && scanline_w < 192 && a2mem_if.SHRG_MODE) : hsync_w;
     wire select_wide = use_videx_r || use_vgc_r || insert_line;
     // R62 experimental PLL recovery, legacy side only. Q2 packed words:

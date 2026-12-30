@@ -79,6 +79,8 @@ module gs_border_history #(
     wire [9:0] event_x = (GS_VIEW == 320 && !legacy) ? {1'b0, cap_x[9:1]} : cap_x;
     wire [17:0] pos = {event_row,event_x};
     wire [4:0] state_now = {!live_shr,color};
+    wire pair_complete = capture_legacy && clean_pair && pairs==2 && !awaiting_pair &&
+                         !live_shr && !border_change && !bg_transition && !fg_transition;
     wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
@@ -110,8 +112,8 @@ module gs_border_history #(
             ack1<=ack; ack2<=ack1;
             prev_bg<=text_bg; prev_fg<=text_fg; prev_border<=color;
             if (started && legacy) begin
-                if (!track_i || live_shr || (border_change && tick<12'd300) ||
-                    ((bg_transition || fg_transition) && tick>12'd1360)) late_ok<=0;
+                if (!track_i || live_shr || (border_change && tick[11:8]==0) ||
+                    ((bg_transition || fg_transition) && tick[11:6]>=6'd21)) late_ok<=0;
                 if (live_shr || (hsync && awaiting_pair)) clean_pair<=0;
                 if (border_change) begin
                     if (hsync || right || left_active || awaiting_pair) clean_pair<=0;
@@ -149,15 +151,14 @@ module gs_border_history #(
                     // Independent of HDMI publication/ack: producer never waits
                     // for the border bank. The top latches this at native vsync.
                     late_text_o<=started && !bad && expected==first_row && count!=0 &&
-                        late_ok && track_i && capture_legacy && clean_pair && pairs==2 &&
-                        !awaiting_pair && !live_shr && !border_change && !bg_transition && !fg_transition;
+                        late_ok && track_i && pair_complete;
                     late_ok<=legacy && track_i && !live_shr && !border_change && !bg_transition && !fg_transition;
                     if (started && !bad && expected==first_row && count!=0 &&
                         shr && ack2==request) begin
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
-                        pending_pair<=capture_legacy && clean_pair && pairs==2 && !awaiting_pair && !live_shr && !border_change && !bg_transition && !fg_transition;
+                        pending_pair<=pair_complete;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;

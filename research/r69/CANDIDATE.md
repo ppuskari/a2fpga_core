@@ -5,7 +5,7 @@ from R66 (not the experimental R67/R68 mixed SHR offsets).
 
 R69 reuses the existing H26 launch strobe only on a completed, clean
 paired legacy palette history. C034 must not change in the previous
-delayed row's write tail; C022 must change by tick 1360. The producer
+delayed row's write tail (before tick 256 is rejected); C022 must change before tick 1344. The producer
 decision is latched at native vsync, independently of HDMI publication.
 Mixed SHR wins, and Videx, full SHR, MCU console and SuperSprite-enabled
 configurations are excluded. No SDRAM or BSRAM arrays, traffic, pixel
@@ -16,7 +16,7 @@ observer remains active.
 
 * GS Squared: 7200 native frames, 31 complete Stripes cycles; analysis of
   7197 complete interior capture windows finds all four pairs per frame
-  satisfy the additional timing bounds. This is a trace analysis, not a
+  satisfy the additional timing bounds (actual C034 >= 530; C022 <= 1325). This is a trace analysis, not a
   7197-frame RTL simulation.
 * Actual RTL qualifier: two positive windows (both directions), four
   negative cases (late C022, early C034, disabled tracking, live SHR);
@@ -55,3 +55,16 @@ placement (64 equivalent LUTs unplaced), so no local timing-passing
 R69 bitstream exists from those two attempts. Windows Gowin 1.9.11.03
 may map differently; use only timing-passing output. This is not a
 release-approved bitstream.
+
+### Optimized candidate (current RTL)
+
+Shared paired-frame predicate and coarse tick decoding; combine the
+two delayed-launch selects before selecting the H26 strobe. The same
+six actual-RTL qualifier cases pass (two directions and four negative
+cases). Full automatic beam replay above is from the initial candidate;
+the refined RTL retains the same launch for all traced Stripes events.
+
+Local Gowin synthesis: 16061 LUT (-95 vs R66, -340 vs original R69),
+11004 registers (+3), 45 BSRAM (unchanged). No new SDRAM traffic.
+The optimized candidate's P0R0 place-and-route is not yet certified;
+use only a timing-passing matrix result.
