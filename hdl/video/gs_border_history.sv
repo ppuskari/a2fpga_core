@@ -16,6 +16,7 @@ module gs_border_history #(
     input wire [3:0] text_fg, text_bg,
     input wire [9:0] x, y,
     output wire replay, foreground,
+    output wire paired_o,
     output wire [3:0] sample
 );
     // {native viewport row, HDMI x, SHR-disabled, color}
@@ -29,6 +30,11 @@ module gs_border_history #(
     // R2: classify background-linked raster frames from actual palette
     // transitions, not demo identity, speed or fixed colors. Require two
     // matching changes; reject any independent background or foreground write.
+    reg [3:0] prev_border;
+    reg clean_pair, awaiting_pair, pending_pair, display_pair;
+    reg [1:0] pairs;
+    wire border_change = color != prev_border;
+    assign paired_o = aligned && display_legacy && display_pair;
     reg [3:0] prev_bg, prev_fg;
     reg [1:0] bg_state; // 0/1/2 matched transitions, 3 rejected
     reg pending_bg_shift, display_bg_shift;
@@ -83,12 +89,28 @@ module gs_border_history #(
             started<=0; bad<=0; expected<=242; row<=0;
             capture_legacy<=0; pending_legacy<=0;
             prev_bg<=0; prev_fg<=15;
+            prev_border<=0; clean_pair<=0; awaiting_pair<=0; pairs<=0; pending_pair<=0;
             bg_state<=0; bg_wait<=0;
             pending_bg_shift<=0; first_color<=0; pending_first_color<=0;
             tick<=0; cap_x<=680; phase<=0; last_state<=0; last_pos<=0;
         end else begin
             ack1<=ack; ack2<=ack1;
-            prev_bg<=text_bg; prev_fg<=text_fg;
+            prev_bg<=text_bg; prev_fg<=text_fg; prev_border<=color;
+            if (started && legacy) begin
+                if (live_shr || (hsync && awaiting_pair)) clean_pair<=0;
+                if (border_change) begin
+                    if (hsync || right || left_active || awaiting_pair) clean_pair<=0;
+                    awaiting_pair<=1;
+                end
+                if (bg_transition || fg_transition) begin
+                    if (awaiting_pair && !border_change && tick>=192 && tick<=2100 &&
+                        ((bg_transition && !fg_transition && text_bg==color) ||
+                         (fg_transition && !bg_transition && (text_fg==color || (color==0 && text_fg==15))))) begin
+                        awaiting_pair<=0;
+                        if (pairs<2) pairs<=pairs+1'b1;
+                    end else clean_pair<=0;
+                end
+            end
             // One common saturating classifier; frame-start/reset below
             // overrides this update. No duplicate hsync/non-hsync logic.
             if (started && legacy) begin
@@ -100,6 +122,7 @@ module gs_border_history #(
                 else if (bg_wait!=0) bg_wait<=bg_wait-1'b1;
             end
             if (!shr || capture_legacy != legacy) begin
+                clean_pair<=0; awaiting_pair<=0; pairs<=0;
                 capture_legacy<=legacy;
                 started<=0; bad<=0; count<=0; expected<=first_row;
                 bg_state<=0; bg_wait<=0;
@@ -112,10 +135,13 @@ module gs_border_history #(
                         pending<=wr; pending_count<=count; pending_legacy<=capture_legacy; request<=~request;
                         pending_bg_shift<=capture_legacy && bg_state==2 && bg_wait==0 && !fg_transition && !bg_transition;
                         pending_first_color<=first_color;
+                        pending_pair<=capture_legacy && clean_pair && pairs==2 && !awaiting_pair && !live_shr && !border_change && !bg_transition && !fg_transition;
                         wr<=wr==2 ? 0 : wr+1'b1;
                     end
                     started<=1; bad<=0; count<=0; expected<=first_row+1'b1;
                     first_color<=color;
+                    clean_pair<=legacy && !live_shr && !border_change && !bg_transition && !fg_transition;
+                    awaiting_pair<=0; pairs<=0;
                     bg_state<=legacy ? (fg_transition ? 2'd3 : {1'b0,bg_linked}) : 2'd0;
                     bg_wait<=legacy && !fg_transition && bg_transition && !bg_linked ? 9'd511 : 9'd0;
                 end else if (started) begin
@@ -183,6 +209,7 @@ module gs_border_history #(
         if (!rst_n) begin
             req1<=0; req2<=0; ack<=0; valid<=0; display_bank<=2;
             display_count<=0; cursor<=0; saved_cursor<=0; display_legacy<=0;
+            display_pair<=0;
             display_bg_shift<=0; display_first_color<=0;
             state<=0; saved_state<=0; ready<=0;
         end else begin
@@ -195,6 +222,7 @@ module gs_border_history #(
                 if (req2!=ack) begin
                     display_bank<=pending; display_count<=pending_count;
                     ack<=req2; valid<=1; display_legacy<=pending_legacy;
+                    display_pair<=pending_pair;
                     display_bg_shift<=pending_bg_shift; display_first_color<=pending_first_color;
                 end
                 cursor<=0; saved_cursor<=0; state<=0; saved_state<=0; ready<=0;
