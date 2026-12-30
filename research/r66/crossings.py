@@ -30,18 +30,18 @@ def stimulus(path, out):
             old=base-262+y
             new=base+y
             left,right=int(colors[new-1]),int(colors[new])
-            a=round(gen*FRAME+y*LINE)+70+i%29
+            a=round(gen*FRAME+y*LINE)+77+i%29
             b=a+2232
-            first=start+1716*(36 if y==0 else 46+2*y)+5
+            first=start+1716*(36 if y==0 else 46+2*y)+12
             last=first+139*(10+i%12)
             # Preserve actual phase. Additionally sweep exact ties and
             # +/-1 at both requests, plus the history RAM collision.
             trials=[(first,last)]
             if i%11==0:
                 for delta in (-1,0,1):
-                    trials += [(a+delta,a+1600),(b-1600,b+delta),(b+121+delta,b+1821)]
+                    trials += [(a+delta,a+1600),(b-1600,b+delta),(b+128+delta,b+1821)]
             for f,l in trials:
-                snap=f-121
+                snap=f-128
                 # Each nibble in op is one ordered strobe. Ties read old.
                 order=sorted([(a,4),(b,5),(snap,1),(f,2),(l,3)])
                 ops=''.join(str(op) for t,op in order)
@@ -54,7 +54,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         d=Path(tmp)
         src=(video/'sdram_framebuffer.sv').read_text()
-        (d/'observer.svh').write_text(src[src.index('    // R66.'):src.index('    // Drive read port')])
+        (d/'observer.svh').write_text(src[src.index('    // R66.'):src.index('    // Drive read port')].replace('fb_write_port.ready','write_ack'))
         with (d/'cases').open('w') as f:
             stimulus(sys.argv[1],f)
         subprocess.run(['iverilog','-g2012','-s','crossings_tb','-o','test',

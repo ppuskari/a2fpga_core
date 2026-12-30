@@ -2,11 +2,11 @@
 module crossings_tb;
     reg clk=0,pix=0,rst_n=0,track_i=1;
     reg [3:0] border_index_i;
-    reg [8:0] fifo_rd_ptr_r,fifo_wr_ptr_r,last_fetched_line_r;
+    reg [8:0] fifo_wr_ptr_r,last_fetched_line_r;
     reg [9:0] wr_y_r,x=0,y=0;
     reg [10:0] wr_width_r=560,wr_x_r,fetch_word_r;
     reg pad_text=0,frame_pending_r=0,frame_start_w=0;
-    reg fifo_full_w=0,fifo_pop_w=0,fb_we_r=0,read_request=0;
+    reg wr_drop_w=0,write_ack=0,fb_we_r=0,lb_wr_w=0;
     reg pair_we_o;
     reg [7:0] pair_row_o,pair_data_o;
     reg [17:0] fetched_pair_o;
@@ -40,22 +40,22 @@ module crossings_tb;
             border_index_i=new_pair>>4; logic_tick();
             fb_we_r=1; wr_x_r=0;logic_tick();
             fifo_wr_ptr_r=n;wr_x_r=1;logic_tick();fb_we_r=0;
-            // Push each side and dequeue at its actual ticket. Omitted
-            // words are implicit, including reuse of low address bits.
+            // Push each side and acknowledge at its actual ticket. Omitted
+            // words are implicit, with their completion count advanced directly.
             for(j=4;j>=0;j=j-1) begin
                 case(ops[4*j+:4])
                     1: begin pixel(800);pixel(801);end
                     2,3: begin
-                        read_request=1;fetch_word_r=ops[4*j+:4]==2?0:278;
-                        logic_tick();read_request=0;
+                        lb_wr_w=1;fetch_word_r=ops[4*j+:4]==2?0:278;
+                        logic_tick();lb_wr_w=0;
                     end
                     4: begin
-                        fifo_rd_ptr_r=n;fifo_pop_w=1;logic_tick();fifo_pop_w=0;
+                        completed=n;write_ack=1;logic_tick();write_ack=0;
                         border_index_i=new_pair;logic_tick();
                         fb_we_r=1;wr_x_r=559;fifo_wr_ptr_r=n+279;logic_tick();fb_we_r=0;
                     end
                     5: begin
-                        fifo_rd_ptr_r=n+279;fifo_pop_w=1;logic_tick();fifo_pop_w=0;logic_tick();
+                        completed=n+279;write_ack=1;logic_tick();write_ack=0;logic_tick();
                     end
                 endcase
             end

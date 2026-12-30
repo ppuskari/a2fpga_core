@@ -742,44 +742,47 @@ module sdram_framebuffer #(
         end
     end
 
-    // R66. Each side recurs every 280 packed words. A 256-entry FIFO
-    // cannot contain two firsts or two lasts. Follow their FIFO tickets
-    // to SEND, including wrap and stalls, independently of the pixel data.
-    reg [3:0] edge_color, first_color;
-    reg [7:0] left_ticket, right_ticket, left_y, right_y;
-    reg [3:0] left_index, right_index;
+    // R66. One side recurs every 280 words. The 256-word FIFO plus
+    // controller and response pipeline cannot hold two of the same side.
+    // Follow full FIFO tickets through the existing write acknowledgments.
+    // Read port 0 can overtake an earlier port 1 request during refresh.
+    reg [8:0] completed, left_ticket, right_ticket;
+    reg [7:0] left_y;
+    reg [3:0] edge_color, left_index, right_index;
     reg left_pending, right_pending;
-    wire send_left = fifo_pop_w && left_pending && fifo_rd_ptr_r[7:0] == left_ticket;
-    wire send_right = fifo_pop_w && right_pending && fifo_rd_ptr_r[7:0] == right_ticket;
+    wire ack_left = fb_write_port.ready && left_pending && completed == left_ticket;
+    wire ack_right = fb_write_port.ready && right_pending && completed == right_ticket;
     wire observing = track_i && wr_width_r == 560 && !pad_text;
     always @(posedge clk) begin
+        if (!rst_n)
+            completed <= 0;
+        else if (fb_write_port.ready)
+            completed <= completed + 1'b1;
         edge_color <= border_index_i;
-        if (fb_we_r && (wr_x_r == 0 || frame_pending_r || frame_start_w))
-            first_color <= edge_color;
-        if (!rst_n || !observing || frame_start_w) begin
+        if (!rst_n || !observing || frame_start_w || wr_drop_w) begin
             left_pending <= 0;
             right_pending <= 0;
         end else begin
-            if (send_left) left_pending <= 0;
-            if (send_right) right_pending <= 0;
-            if (fb_we_r && !fifo_full_w && wr_x_r == 1) begin
+            if (ack_left) left_pending <= 0;
+            if (ack_right) right_pending <= 0;
+            if (fb_we_r && (wr_x_r == 0 || frame_pending_r))
+                left_index <= edge_color;
+            if (fb_we_r && wr_x_r == 1) begin
                 left_pending <= 1;
-                left_ticket <= fifo_wr_ptr_r[7:0];
+                left_ticket <= fifo_wr_ptr_r;
                 left_y <= wr_y_r[7:0];
-                left_index <= first_color;
             end
-            if (fb_we_r && !fifo_full_w && wr_x_r == 559) begin
+            if (fb_we_r && wr_x_r == 559) begin
                 right_pending <= 1;
-                right_ticket <= fifo_wr_ptr_r[7:0];
-                right_y <= wr_y_r[7:0];
+                right_ticket <= fifo_wr_ptr_r;
                 right_index <= edge_color;
             end
         end
     end
 
-    // History reads its snapshot just before prefetch. If the writer
-    // crosses it, forward each newer side as of that side's burst issue.
-    // Same-cycle requests use the earlier data (port 0 read priority).
+    // Each read samples the newest completed side on the first beat
+    // of its burst. A right ACK always follows its own left ACK before
+    // the next left ACK. Ordinary pixel traffic is never gated here.
     reg [7:0] newest_left_y;
     reg [3:0] newest_left;
     reg [4:0] first_override;
@@ -792,18 +795,18 @@ module sdram_framebuffer #(
             fetched_pair_o <= {8'hff,10'd0};
             first_override <= 0;
         end else begin
-            if (send_left) begin
+            if (ack_left) begin
                 newest_left_y <= left_y;
                 newest_left <= left_index;
             end
-            if (send_right && newest_left_y == right_y) begin
-                pair_row_o <= right_y;
+            if (ack_right) begin
+                pair_row_o <= newest_left_y;
                 pair_data_o <= {newest_left,right_index};
                 pair_we_o <= 1;
             end
-            if (read_request && fetch_word_r == 0)
+            if (lb_wr_w && fetch_word_r == 0)
                 first_override <= {fetch_y == newest_left_y,newest_left};
-            if (read_request && fetch_word_r == 278)
+            if (lb_wr_w && fetch_word_r == 278)
                 fetched_pair_o <= {fetch_y,first_override,fetch_y == pair_row_o,pair_data_o[3:0]};
         end
     end

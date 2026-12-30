@@ -13,7 +13,7 @@ module compare_tb;
     reg [15:0] video_delay=0;
     always @(posedge clk) video_delay<={video_delay[14:0],video_rd};
     // Expose the animated palette component on probe rows, vary actual
-    // glyphs on alternating rows outside the moving band.
+    // glyphs on the first 16 rows outside the moving band.
     reg [7:0] character;
     apple_video_gen #(.GS_MOUSETEXT(1),.VRAM_READ_LATENCY(16),
         .PIXEL_START_TICK(10),.RASTER_TEXT_COLORS(1)) apple(
@@ -46,12 +46,16 @@ module compare_tb;
     wire [23:0] rgb,rgb0;
     reg [31:0] mem[0:53759],q0,q1;
     integer delay=0,cycle=0;
+    // Match the seven-cycle read-to-first-beat latency here. Controller
+    // priority reversals are checked separately with the SDRAM arbiter.
+    reg [6:0] write_ack=0;
+    always @(posedge clk) if(rst) write_ack<={write_ack[5:0],wr};
     wire ready=delay==2 || delay==1;
     wire available=cycle%17>2;
     wire [31:0] q=delay==2?q0:q1;
 `define FB .clk(clk),.clk_pixel(pix),.rst_n(rst),.fb_vsync(frame_start),.fb_we(we),.fb_data(data), \
         .fb_width(11'd560),.fb_height(10'd192),.pad_text_i(1'b0),.text_shift_words_i(4'd0),.text_bg_i(18'd0), \
-        .fb_write_port_available(available),.fb_read_port_ready(ready),.fb_read_port_q(q),.fb_read_port_available(1'b1), \
+        .fb_write_port_available(available),.fb_write_port_ready(write_ack[6]),.fb_read_port_ready(ready),.fb_read_port_q(q),.fb_read_port_available(1'b1), \
         .hdmi_cx({1'b0,x}),.hdmi_cy(y),.cyclo_i(1'b0),.cyclo_live_i(1'b0),.scanline_en(1'b0),.sleep_i(1'b0)
     ref_sdram_framebuffer #(.MIXED_ROWS(1),.RASTER_FOREGROUND(1),.CYCLO_SIDES(1)) fb0(
         `FB,.fb_write_port_wr(wr0),.fb_write_port_addr(wa0),.fb_write_port_data(wd0),
@@ -155,7 +159,10 @@ module compare_tb;
             line=n%262; vsync=line==0; hsync=1;
             character=line<16 ? (8'hc1+line) : (upward ? 8'h20 : 8'ha0);
             @(negedge clk); hsync=0;vsync=0;
-            if(line==0) $display("native frame %d HDMI y %d x %d",n/262,y,x);
+            if(line==0) begin
+                $display("native frame %d HDMI y %d x %d",n/262,y,x);
+                $fflush();
+            end
             for(t=0;t<3438+(n%2);t=t+1) begin
                 if(en==n && et==t) begin
                     if(eb) border=ev; else colors=ev;

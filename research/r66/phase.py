@@ -65,16 +65,16 @@ def run(path):
         for lo in range(5,n-3,512):
             d=np.arange(lo,min(n-3,lo+512))[:,None]*OUT+round(phase*FRAME)
             row=np.arange(192)[None,:]
-            # Snapshot in previous HDMI blank. First issue is after CY synchronization.
+            # Snapshot in previous HDMI blank. Include CY sync and 7 clocks to first response.
             start=d+1716*np.where(row==0,36,46+2*row)
             probe=start-116
-            first=start+5
+            first=start+12
             last=first+139*stride
             # Most recent native hsync for this row at the probe.
             g=np.floor((probe-row*LINE)/FRAME).astype(np.int32)
             h=np.rint(g*FRAME+row*LINE).astype(np.int64)
-            a=h+70+stall
-            b=h+2302+stall
+            a=h+77+stall
+            b=h+2309+stall
             # History lookup at x800, 2-cycle RAM update allowance. For a
             # probe just before next hsync, neither edge can yet be newer
             # unless the read straddles the next row start.
@@ -82,11 +82,11 @@ def run(path):
             la=np.where(first>a,g,snap)
             rb=np.where(last>b,g,snap)
             next_h=np.rint((g+1)*FRAME+row*LINE).astype(np.int64)
-            la=np.where(first>next_h+70+stall,g+1,la)
-            rb=np.where(last>next_h+2302+stall,g+1,rb)
-            # Independent oracle, read-before-write on coincident issue.
-            left_gen=np.floor((first-71-stall-row*LINE+0.5)/FRAME).astype(np.int32)
-            right_gen=np.floor((last-2303-stall-row*LINE+0.5)/FRAME).astype(np.int32)
+            la=np.where(first>next_h+77+stall,g+1,la)
+            rb=np.where(last>next_h+2309+stall,g+1,rb)
+            # Independent oracle, read before write for a tie.
+            left_gen=np.floor((first-78-stall-row*LINE+0.5)/FRAME).astype(np.int32)
+            right_gen=np.floor((last-2310-stall-row*LINE+0.5)/FRAME).astype(np.int32)
             left=colors[262*left_gen+row-1]
             right=colors[262*right_gen+row]
             assert np.array_equal(la,left_gen) and np.array_equal(rb,right_gen)
