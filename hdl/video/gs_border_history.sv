@@ -73,7 +73,29 @@ module gs_border_history #(
     // writes retain the last state, leaving at most one event per pixel.
     wire [9:0] event_x = (GS_VIEW == 320 && !legacy) ? {1'b0, cap_x[9:1]} : cap_x;
     wire [17:0] pos = {event_row,event_x};
-    wire [4:0] state_now = {!live_shr,color};
+    // R67: delay flat palette rails within a legacy/SHR insertion.
+    // Right capture belongs to the preceding native row, so it needs
+    // the older snapshot. Keep the mode bit live: the mask must not move.
+    reg [3:0] rail_prev, rail_prev2;
+    reg rail_shr_prev, rail_shr_prev2, rail_seen_text;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rail_prev<=0; rail_prev2<=0;
+            rail_shr_prev<=0; rail_shr_prev2<=0; rail_seen_text<=0;
+        end else if (!shr || !legacy) begin
+            rail_shr_prev<=0; rail_shr_prev2<=0; rail_seen_text<=0;
+        end else if (hsync) begin
+            rail_prev<=color; rail_prev2<=rail_prev;
+            rail_shr_prev<=live_shr; rail_shr_prev2<=rail_shr_prev;
+            if (line==first_row) rail_seen_text<=!live_shr;
+            else if (!live_shr) rail_seen_text<=1;
+        end
+    end
+    wire delay_rail = legacy && rail_seen_text && live_shr && rail_shr_prev &&
+                      (right ? (row!=0 && row<=192 && rail_shr_prev2) : row<192);
+    wire [3:0] rail_color = delay_rail ?
+                            (right ? rail_prev2 : rail_prev) : color;
+    wire [4:0] state_now = {!live_shr,rail_color};
     wire capture = shr && started && !bad && !hsync && (capture_legacy == legacy) &&
                    ((right && visible_right) || (left_active && visible_row));
     wire changed = count == 0 || state_now != last_state;
