@@ -1082,34 +1082,19 @@ assign debug_internal_ctrl_data_o =
 
     );
 
-    // Volume is inverted for right shift (0 is min volume, 15 is max volume)
-    // IIgs volume control ranges from 0-15, invert for right shift (0=lots of shift, 15=no shift)
-    logic [3:0] volume_shift_w = volume_w < 12 ? 4'd4 - {2'b0, volume_w[3:2]} : 4'd0;
-    
-    // Output registers for audio with zero-centering preserved
-    reg signed [15:0] audio_l_reg;
-    reg signed [15:0] audio_r_reg;
-    
-    // Assign outputs from registers
-    assign audio_l_o = audio_l_reg;
-    assign audio_r_o = audio_r_reg;
-    
-// Calibration build:
-// Pass the DOC mixer output through at unity gain.
-always_ff @(posedge a2bus_if.clk_logic) begin
-    if (MONO_MIX) begin
-        audio_l_reg <= mono_mix_w;
-        audio_r_reg <= mono_mix_w;
-    end else begin
-        audio_l_reg <= left_mix_w;
-        audio_r_reg <= right_mix_w;
-    end
-end
-
-    //assign audio_l_o = channel_w[0] >>> (4'd15 - volume_w);
-    //assign audio_r_o = channel_w[0] >>> (4'd15 - volume_w);
-    //assign audio_l_o = channel_w[1] >>> (4'd15 - volume_w);
-    //assign audio_r_o = channel_w[2] >>> (4'd15 - volume_w);
+    // Only the motherboard GLU uses the analog IIgs master-volume stage.
+    // Virtual-slot DOC, IIe, and Mockingboard keep the R69 unity mix path.
+    native_doc_master_gain master_gain (
+        .clk_i(a2bus_if.clk_logic),
+        .reset_n_i(a2bus_if.system_reset_n),
+        .tick_7m_i(a2bus_if.clk_7M_posedge),
+        .enable_i(a2bus_if.sw_gs && native_owner_w && !slot_direct_w),
+        .volume_i(volume_w),
+        .left_i(MONO_MIX ? mono_mix_w : left_mix_w),
+        .right_i(MONO_MIX ? mono_mix_w : right_mix_w),
+        .left_o(audio_l_o),
+        .right_o(audio_r_o)
+    );
 
 endmodule
 
@@ -1181,6 +1166,127 @@ module native_doc_transport (
                 end
                 default: state<=IDLE;
             endcase
+        end
+    end
+endmodule
+
+// IIgs motherboard master-volume control. The MC3340 control voltage
+// settles over milliseconds; do not gate the completed DOC mix directly
+// from the low nibble of each $C03C transaction. No sample/SDRAM handshake,
+// DSP multiplier, extra memory port, or oscillator state is involved.
+module native_doc_master_gain #(
+    parameter integer SLEW_DIV_BITS = 7
+) (
+    input  wire clk_i,
+    input  wire reset_n_i,
+    input  wire tick_7m_i,
+    input  wire enable_i,
+    input  wire [3:0] volume_i,
+    input  wire signed [15:0] left_i,
+    input  wire signed [15:0] right_i,
+    output reg signed [15:0] left_o,
+    output reg signed [15:0] right_o
+);
+    function automatic [8:0] gain_target(input [3:0] v);
+        case (v)
+            4'd0: gain_target = 9'd0;
+            4'd1: gain_target = 9'd10;
+            4'd2: gain_target = 9'd13;
+            4'd3: gain_target = 9'd16;
+            4'd4: gain_target = 9'd20;
+            4'd5: gain_target = 9'd26;
+            4'd6: gain_target = 9'd32;
+            4'd7: gain_target = 9'd41;
+            4'd8: gain_target = 9'd51;
+            4'd9: gain_target = 9'd64;
+            4'd10: gain_target = 9'd81;
+            4'd11: gain_target = 9'd102;
+            4'd12: gain_target = 9'd128;
+            4'd13: gain_target = 9'd162;
+            4'd14: gain_target = 9'd203;
+            4'd15: gain_target = 9'd256;
+        endcase
+    endfunction
+
+    // 7.159 MHz / 128 = 55.93 kHz; one-pole 1/1024 -> 18.3 ms.
+    // Q8 gain with 12 fractional bits: the truncation deadband is below
+    // half a Q8 step. Rounding to Q8 therefore reaches exact mute/unity.
+    // Split the subtract and accumulate over two logic clocks.
+    reg [SLEW_DIV_BITS-1:0] slew_div_r;
+    reg [20:0] gain_state_r;
+    reg signed [21:0] gain_delta_r;
+    reg slew_pending_r;
+    reg [8:0] gain_q8_r;
+    wire [8:0] target_w = gain_target(volume_i);
+    wire signed [21:0] gain_step_w = gain_delta_r >>> 10;
+
+    always @(posedge clk_i) begin
+        if (!reset_n_i || !enable_i) begin
+            slew_div_r <= '0;
+            gain_state_r <= 21'd1048576;
+            gain_delta_r <= 22'sd0;
+            slew_pending_r <= 1'b0;
+            gain_q8_r <= 9'd256;
+        end else begin
+            slew_pending_r <= 1'b0;
+            if (tick_7m_i) begin
+                slew_div_r <= slew_div_r + 1'b1;
+                if (&slew_div_r) begin
+                    gain_delta_r <= $signed({1'b0, target_w, 12'b0}) -
+                                    $signed({1'b0, gain_state_r});
+                    slew_pending_r <= 1'b1;
+                end
+            end
+            if (slew_pending_r)
+                gain_state_r <= $signed({1'b0, gain_state_r}) + gain_step_w;
+            gain_q8_r <= gain_state_r[20:12] + gain_state_r[11];
+        end
+    end
+
+    // One signed 17-bit adder, reused for eight bits per channel.
+    // LSB-first Horner form: acc = (acc + (bit ? sample : 0)) >>> 1.
+    // After 8 steps the low 16 bits equal floor(sample * Q8_gain / 256).
+    // Capture both channels and the same coefficient at the start;
+    // publish them together. 17 clocks per stereo pair (< 0.32 us at
+    // 54 MHz), much faster than the completed DOC mix updates.
+    reg [4:0] step_r;
+    reg [7:0] gain_bits_r, saved_gain_r;
+    reg signed [15:0] sample_r, saved_right_r, saved_left_result_r;
+    reg signed [16:0] acc_r;
+    wire signed [16:0] addend_w = gain_bits_r[0] ?
+        {sample_r[15], sample_r} : 17'sd0;
+    wire signed [16:0] next_acc_w = (acc_r + addend_w) >>> 1;
+
+    always @(posedge clk_i) begin
+        if (!reset_n_i || !enable_i || gain_q8_r == 9'd256) begin
+            step_r <= 5'd0;
+            left_o <= left_i;
+            right_o <= right_i;
+        end else if (gain_q8_r == 9'd0) begin
+            step_r <= 5'd0;
+            left_o <= 16'sd0;
+            right_o <= 16'sd0;
+        end else if (step_r == 5'd0) begin
+            sample_r <= left_i;
+            saved_right_r <= right_i;
+            saved_gain_r <= gain_q8_r[7:0];
+            gain_bits_r <= gain_q8_r[7:0];
+            acc_r <= 17'sd0;
+            step_r <= 5'd1;
+        end else if (step_r == 5'd8) begin
+            saved_left_result_r <= next_acc_w[15:0];
+            sample_r <= saved_right_r;
+            gain_bits_r <= saved_gain_r;
+            acc_r <= 17'sd0;
+            step_r <= 5'd9;
+        end else if (step_r == 5'd16) begin
+            left_o <= saved_left_result_r;
+            right_o <= next_acc_w[15:0];
+            step_r <= 5'd0;
+        end else begin
+            acc_r <= next_acc_w;
+            gain_bits_r <= {1'b0, gain_bits_r[7:1]};
+            step_r <= step_r + 1'b1;
         end
     end
 endmodule
