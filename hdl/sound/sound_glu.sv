@@ -1082,34 +1082,41 @@ assign debug_internal_ctrl_data_o =
 
     );
 
-    // Volume is inverted for right shift (0 is min volume, 15 is max volume)
-    // IIgs volume control ranges from 0-15, invert for right shift (0=lots of shift, 15=no shift)
-    logic [3:0] volume_shift_w = volume_w < 12 ? 4'd4 - {2'b0, volume_w[3:2]} : 4'd0;
-    
-    // Output registers for audio with zero-centering preserved
-    reg signed [15:0] audio_l_reg;
-    reg signed [15:0] audio_r_reg;
-    
-    // Assign outputs from registers
+    // Native motherboard GLU only. Preserve calibrated virtual DOC and MB gain.
+    wire native_gain_w = a2bus_if.sw_gs && native_owner_w && !slot_direct_w;
+    // Q8 attenuation, unity at 15, explicit mute at zero.
+    function automatic [8:0] native_gain(input [3:0] v);
+        case (v)
+            4'd0: native_gain = 9'd0;
+            4'd1: native_gain = 9'd10;
+            4'd2: native_gain = 9'd13;
+            4'd3: native_gain = 9'd16;
+            4'd4: native_gain = 9'd20;
+            4'd5: native_gain = 9'd26;
+            4'd6: native_gain = 9'd32;
+            4'd7: native_gain = 9'd41;
+            4'd8: native_gain = 9'd51;
+            4'd9: native_gain = 9'd64;
+            4'd10: native_gain = 9'd81;
+            4'd11: native_gain = 9'd102;
+            4'd12: native_gain = 9'd128;
+            4'd13: native_gain = 9'd162;
+            4'd14: native_gain = 9'd203;
+            4'd15: native_gain = 9'd256;
+        endcase
+    endfunction
+    wire [8:0] gain_w = native_gain(volume_w);
+    wire signed [15:0] mix_l_w = MONO_MIX ? mono_mix_w : left_mix_w;
+    wire signed [15:0] mix_r_w = MONO_MIX ? mono_mix_w : right_mix_w;
+    wire signed [25:0] scaled_l_w = mix_l_w * $signed({1'b0,gain_w});
+    wire signed [25:0] scaled_r_w = mix_r_w * $signed({1'b0,gain_w});
+    reg signed [15:0] audio_l_reg, audio_r_reg;
     assign audio_l_o = audio_l_reg;
     assign audio_r_o = audio_r_reg;
-    
-// Calibration build:
-// Pass the DOC mixer output through at unity gain.
-always_ff @(posedge a2bus_if.clk_logic) begin
-    if (MONO_MIX) begin
-        audio_l_reg <= mono_mix_w;
-        audio_r_reg <= mono_mix_w;
-    end else begin
-        audio_l_reg <= left_mix_w;
-        audio_r_reg <= right_mix_w;
+    always_ff @(posedge a2bus_if.clk_logic) begin
+        audio_l_reg <= native_gain_w ? scaled_l_w[23:8] : mix_l_w;
+        audio_r_reg <= native_gain_w ? scaled_r_w[23:8] : mix_r_w;
     end
-end
-
-    //assign audio_l_o = channel_w[0] >>> (4'd15 - volume_w);
-    //assign audio_r_o = channel_w[0] >>> (4'd15 - volume_w);
-    //assign audio_l_o = channel_w[1] >>> (4'd15 - volume_w);
-    //assign audio_r_o = channel_w[2] >>> (4'd15 - volume_w);
 
 endmodule
 
