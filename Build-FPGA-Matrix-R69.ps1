@@ -13,7 +13,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $source=$PSScriptRoot
-$branch='petar/m13-video-r69-stripes'
+$branch='petar/m13-r70-doc-volume'
 $board='boards/a2n20v2-Enhanced'
 $romRel="$board/hdl/piano_multisustain.mem"
 $base='a2n20v2_enhanced_fb'
@@ -37,7 +37,7 @@ $sha=(& git -C $source rev-parse --verify HEAD).Trim()
 if($LASTEXITCODE -or !$sha){throw 'No source commit'}
 if(!$PrepareOnly){$GowinCli=(Resolve-Path -LiteralPath $GowinCli).Path}
 if(!$PianoRom){
-    foreach($dir in $source,'C:\AppleIIgsDev_02\a2fpga-m13-video-r66-replay','C:\AppleIIgsDev_02\a2fpga-m13-video-r68','C:\AppleIIgsDev_02\a2fpga-m13-video-r67','C:\AppleIIgsDev_02\a2fpga-m13-video-r65-scanline','C:\AppleIIgsDev_02\a2fpga-m13-video-r64-sync','C:\AppleIIgsDev_02\a2fpga-m13-video-r63-stripes','C:\AppleIIgsDev_02\a2fpga-m13-video-r62','C:\AppleIIgsDev_02\a2fpga-m13-video-r5','C:\AppleIIgsDev_02\a2fpga-m13-stripes-r4a','C:\AppleIIgsDev_02\a2fpga-m13-stripes-r4b'){
+    foreach($dir in $source,'C:\AppleIIgsDev_02\a2fpga-m13-video-r69-stripes','C:\AppleIIgsDev_02\a2fpga-m13-video-r66-replay','C:\AppleIIgsDev_02\a2fpga-m13-video-r68','C:\AppleIIgsDev_02\a2fpga-m13-video-r67','C:\AppleIIgsDev_02\a2fpga-m13-video-r65-scanline','C:\AppleIIgsDev_02\a2fpga-m13-video-r64-sync','C:\AppleIIgsDev_02\a2fpga-m13-video-r63-stripes','C:\AppleIIgsDev_02\a2fpga-m13-video-r62','C:\AppleIIgsDev_02\a2fpga-m13-video-r5','C:\AppleIIgsDev_02\a2fpga-m13-stripes-r4a','C:\AppleIIgsDev_02\a2fpga-m13-stripes-r4b'){
         if(Test-Path -LiteralPath "$dir/$romRel" -PathType Leaf){$PianoRom="$dir/$romRel";break}
     }
 }
@@ -50,13 +50,13 @@ if($MegaII){
     $MegaII=(Resolve-Path -LiteralPath $MegaII).Path
     $fontArgs=@('--mega-ii',$MegaII)
 }
-$run=Join-Path $OutputRoot ("R69-$Profile-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))")
+$run=Join-Path $OutputRoot ("R70A-$Profile-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))")
 $null=New-Item -ItemType Directory -Path $run
 $run=(Resolve-Path -LiteralPath $run).Path
 $width=switch($Profile){'Native320'{320} 'Native640'{640} default{0}}
 $delay=[int]($Profile -eq 'Left1')
 @{Commit=$sha;Profile=$Profile;LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
-$jobs=@(foreach($p in 0,1){foreach($r in 0,2,1){
+$jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
     $name="P$($p)R$($r)"
     $dir=Join-Path $run $name
     Write-Host "Preparing $name"
@@ -68,7 +68,7 @@ $jobs=@(foreach($p in 0,1){foreach($r in 0,2,1){
     $src=[IO.File]::ReadAllText($top)
     foreach($pair in @(@('int GS_VIEW',$width),@('bit GS_LEFT_DELAY',$delay))){
         $old="parameter $($pair[0]) = 0,"
-        if(!$src.Contains($old)){throw "Missing R69 parameter $old"}
+        if(!$src.Contains($old)){throw "Missing R70A parameter $old"}
         $src=$src.Replace($old,"parameter $($pair[0]) = $($pair[1]),")
     }
     [IO.File]::WriteAllText($top,$src)
@@ -118,7 +118,7 @@ try {
                 $job.State='Complete'
                 if($LASTEXITCODE){$job.Timing='FAIL';continue}
                 $job.Timing='PASS'
-                $job.Bitstream="$run/R69-$Profile-$($job.Name).fs"
+                $job.Bitstream="$run/R70A-$Profile-$($job.Name).fs"
                 Copy-Item -LiteralPath "$pnr.fs" -Destination $job.Bitstream
                 $job.SHA256=(Get-FileHash -LiteralPath $job.Bitstream).Hash
             } catch {
@@ -128,7 +128,7 @@ try {
         $rows=$jobs | Select-Object Name,State,Timing,Elapsed,Setup,Hold,Logic,SDRAM,Pixel,SPI,SHA256,Bitstream,Dir
         $rows | Export-Csv "$run/summary.csv" -NoTypeInformation
         if(![Console]::IsOutputRedirected){Clear-Host}
-        Write-Host "R69 $Profile  $sha  $run"
+        Write-Host "R70A $Profile  $sha  $run"
         foreach($row in $rows | Where-Object State -eq 'Running'){
             $stage=Get-Content "$($row.Dir)/gowin.log" -Tail 250 -ErrorAction SilentlyContinue | Where-Object {$_ -match '^\[\d+%\]|^Running '} | Select-Object -Last 1
             if($stage){$row.State=$stage.Substring(0,[Math]::Min(35,$stage.Length))}
