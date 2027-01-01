@@ -1,0 +1,573 @@
+diff --git a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/CMakeLists.txt b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/CMakeLists.txt
+index 8a35e4f..63964e0 100644
+--- a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/CMakeLists.txt
++++ b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/CMakeLists.txt
+@@ -109,6 +109,7 @@ target_sources(app PRIVATE
+     telnetd.c
+     sscbridge.c
+     ftpd.c
++    pi_link.c
+     lwip_alloc_guard.c
+     boot_timeline.c
+     ../firmware/gcr_dsk.c
+diff --git a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/main.c b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/main.c
+index 379d2b1..03e14a3 100644
+--- a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/main.c
++++ b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/main.c
+@@ -62,7 +62,7 @@ bool g_slots_applied_early = false;
+ #include "lwip_alloc_guard.h"
+ 
+ struct netif;
+-static void net_apply_static(struct netif *nif);   /* defined below */
++static void net_apply_static(struct netif *nif, bool in_tcpip_thread);   /* defined below */
+ #include <string.h>
+ 
+ /* lwIP's LWIP_RAND() calls bl_rand() (normally from the SDK wifi/RF component,
+@@ -409,6 +409,8 @@ static void xinput_thread(void *arg)
+ #define RTL8153_PID 0x8153
+ 
+ static struct netif g_ecm_netif;
++static bool g_ecm_added; /* tcpip-thread owned */
++static volatile uint32_t g_ecm_epoch; /* distinguish disconnected report tasks */
+ 
+ /* Route EVERY device to its DEFAULT config (index 0). For the dual-config
+  * RTL8153 that is config 1 = the Realtek VENDOR interface, so the stock
+@@ -445,39 +447,21 @@ static volatile uint16_t g_bi_mps = 0;     /* bulk-IN max packet size */
+ static volatile uint8_t  g_data_an = 0;    /* data interface altsetting_num */
+ static volatile int      g_si_ret = -1;    /* our SET_INTERFACE(data) return */
+ 
+-/* Carrier-gated RX re-arm (Linux usbnet parity). Linux only submits RX URBs
+- * AFTER netif_carrier_on(), which fires when the interrupt-IN status reports
+- * NETWORK_CONNECTION=connected. CherryUSB arms RX at connect() time, before the
+- * notification, and never re-arms. We replicate Linux: defer the first bulk-IN
+- * submit until carrier-up, then re-assert SET_INTERFACE(alt) + packet filter and
+- * only then queue the read. See agent line-by-line analysis (2026-06-18). */
+-static volatile bool g_carrier_up   = false; /* set by intin_cb on link-up */
+-static volatile bool g_rearm_done   = false; /* re-arm performed once */
+-/* Host bulk-IN data toggle. CherryUSB v1.5.3 stores the toggle per-URB and only
+- * advances it on a COMPLETED transfer; SET_INTERFACE resets the DEVICE toggle
+- * but not the host's. If they disagree, EHCI silently drops every IN packet and
+- * the qTD stays Active forever (bn=0, no error). We own g_eth_bulkin_urb, and
+- * usbh_bulk_urb_fill does not clear data_toggle, so we drive it directly and
+- * sweep 0<->1 until the first frame lands; after that the HC carries it forward. */
+-static volatile uint8_t  g_force_toggle = 0; /* host bulk-IN toggle to try next */
+-static volatile uint32_t g_tog_sweeps   = 0; /* toggle flips attempted */
++/* M10: prefer carrier notification, but allow bounded initial RX arm even
++ * if the gadget does not notify. Do not reset the toggle on each retry. */
++static volatile bool g_carrier_up = false;
++static volatile bool g_rearm_done = false;
+ 
+ USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_inbuf[1600];
+ USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_eth_ntbuf[16];
+ static struct usbh_urb g_eth_bulkin_urb;
+ static struct usbh_urb g_eth_intin_urb;
+ 
+-/* One-line status on the Apple II text screen (persists; not overwritten by the
+- * xinput search loop, which only touches the overlay). */
+-static void eth_status(const char *msg)
+-{
+-    osd_log("%s", msg);
+-}
+-
+ /* netif->linkoutput: stock TX (works). */
+ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
+ {
+     (void)netif;
++    if (!g_ecm) return ERR_IF;
+     uint8_t *txbuf = usbh_cdc_ecm_get_eth_txbuf();
+     if (txbuf == NULL || p->tot_len > 1514) {
+         return ERR_BUF;
+@@ -494,15 +478,15 @@ static err_t ecm_linkoutput(struct netif *netif, struct pbuf *p)
+ /* Deliver a received frame to lwIP (guarded against pre-netif_add). */
+ void usbh_cdc_ecm_eth_input(uint8_t *buf, uint32_t buflen)
+ {
+-    if (buflen == 0 || !g_netif_ready || g_ecm_netif.input == NULL) {
++    if (buflen == 0 || buflen > 1514 || !g_ecm || !g_netif_ready || g_ecm_netif.input == NULL) {
+         return;
+     }
+     struct pbuf *p = pbuf_alloc(PBUF_RAW, buflen, PBUF_POOL);
+     if (p == NULL) {
+         return;
+     }
+-    memcpy(p->payload, buf, buflen);
+-    if (g_ecm_netif.input(p, &g_ecm_netif) != ERR_OK) {
++    if (pbuf_take(p, buf, buflen) != ERR_OK ||
++        g_ecm_netif.input(p, &g_ecm_netif) != ERR_OK) {
+         pbuf_free(p);
+     }
+ }
+@@ -517,9 +501,10 @@ static void eth_bulkin_cb(void *arg, int nbytes)
+         g_eth_rx++;
+         usbh_cdc_ecm_eth_input(g_eth_inbuf, (uint32_t)nbytes);
+     }
+-    if (g_ecm && g_ecm->bulkin) {
+-        usbh_submit_urb(&g_eth_bulkin_urb);  /* re-arm */
+-    }
++    /* Do not resubmit from a cancel/error callback; reporter retries. */
++    if (g_ecm && g_ecm->bulkin && nbytes >= 0) {
++        if (usbh_submit_urb(&g_eth_bulkin_urb) < 0) g_rearm_done = false;
++    } else g_rearm_done = false;
+ }
+ 
+ /* async interrupt-IN (CDC notification) completion → just count + re-arm, so a
+@@ -543,7 +528,7 @@ static void eth_intin_cb(void *arg, int nbytes)
+             g_carrier_up = true;
+         }
+     }
+-    if (g_ecm && g_ecm->intin) {
++    if (g_ecm && g_ecm->intin && nbytes >= 0) {
+         usbh_submit_urb(&g_eth_intin_urb);   /* keep it outstanding */
+     }
+ }
+@@ -568,29 +553,10 @@ static void eth_rearm_rx_path(void)
+     }
+     usbh_bulk_urb_fill(&g_eth_bulkin_urb, ecm->hport, ecm->bulkin, g_eth_inbuf,
+                        1536, 0 /*async*/, eth_bulkin_cb, NULL);
+-    g_eth_bulkin_urb.data_toggle = g_force_toggle; /* we own the host toggle */
+-    g_eth_armret = usbh_submit_urb(&g_eth_bulkin_urb);
++    /* Preserve the host toggle after the first submit; no forced toggle sweep. */
+     g_rearm_done = true;
+-}
+-
+-/* Recover a host/device bulk-IN data-toggle mismatch: kill the stuck (forever-
+- * Active) URB, flip the host toggle, and resubmit. Called from the report
+- * thread while bn==0; once the first frame lands the HC carries the correct
+- * toggle forward via eth_bulkin_cb's re-arm, so we stop sweeping. */
+-static void eth_toggle_sweep(void)
+-{
+-    struct usbh_cdc_ecm *ecm = g_ecm;
+-    /* Gate on real frames (g_eth_rx), NOT g_eth_bn: usbh_kill_urb itself fires
+-     * the completion callback with a cancel status, which bumps g_eth_bn — so a
+-     * bn-based gate would stop the sweep after its own first kill. */
+-    if (!ecm || !ecm->bulkin || g_eth_rx != 0) return; /* don't disturb a live pipe */
+-    usbh_kill_urb(&g_eth_bulkin_urb);
+-    g_force_toggle ^= 1;
+-    g_tog_sweeps++;
+-    usbh_bulk_urb_fill(&g_eth_bulkin_urb, ecm->hport, ecm->bulkin, g_eth_inbuf,
+-                       1536, 0 /*async*/, eth_bulkin_cb, NULL);
+-    g_eth_bulkin_urb.data_toggle = g_force_toggle;
+     g_eth_armret = usbh_submit_urb(&g_eth_bulkin_urb);
++    if (g_eth_armret < 0) g_rearm_done = false;
+ }
+ 
+ static err_t ecm_netif_init(struct netif *netif)
+@@ -614,7 +580,9 @@ static void ecm_netif_setup_cb(void *ctx)
+     (void)ctx;
+     ip4_addr_t any;
+     ip4_addr_set_zero(&any);
+-    netif_add(&g_ecm_netif, &any, &any, &any, NULL, ecm_netif_init, tcpip_input);
++    if (!g_ecm || g_ecm_added) return;
++    if (!netif_add(&g_ecm_netif, &any, &any, &any, NULL, ecm_netif_init, tcpip_input)) return;
++    g_ecm_added = true;
+     netif_set_default(&g_ecm_netif);
+     netif_set_up(&g_ecm_netif);
+     netif_set_link_up(&g_ecm_netif);
+@@ -622,58 +590,51 @@ static void ecm_netif_setup_cb(void *ctx)
+     if (settings()->dhcp_enable)
+         dhcp_start(&g_ecm_netif);
+     else
+-        net_apply_static(&g_ecm_netif);
++        net_apply_static(&g_ecm_netif, true);
+ }
+ 
+ /* Surface the DHCP IP once bound; until then show the live traffic counters so we
+  * can see whether servicing intin makes bulk-IN start completing. */
+ static void ecm_ip_report_thread(void *arg)
+ {
+-    struct netif *netif = (struct netif *)arg;
+-    uint32_t last = 0, iter = 0, sweep_div = 0;
+-    while (1) {
+-        /* Carrier-gated RX arming (Linux parity): once the link-up notification
+-         * has arrived, queue the first bulk-IN. */
+-        if (g_carrier_up && !g_rearm_done) {
++    const uint32_t epoch = (uint32_t)(uintptr_t)arg;
++    uint32_t last = 0;
++    bool announced = false, first_rx = false;
++    unsigned polls = 0;
++    osd_log("M10 ECM: DEVICE FOUND");
++    while (g_ecm && g_ecm_epoch == epoch) {
++        /* Linux gadget may not emit a carrier notification before traffic.
++         * Try the normal notification first, then arm after one second.
++         * No speculative kill/toggle sweeps of a live USB endpoint. */
++        if (g_netif_ready && !g_rearm_done && (g_carrier_up || polls >= 2)) {
+             eth_rearm_rx_path();
+-        } else if (g_rearm_done && g_eth_rx == 0 && g_tog_sweeps < 1) {
+-            /* Disambiguate toggle-mismatch from a dead bulk-IN WITHOUT the
+-             * repeated-kill confound (this EHCI's async kill/re-arm path is
+-             * fragile). Leave toggle 0 armed and UNTOUCHED for ~5s; if still no
+-             * real frame, do EXACTLY ONE flip to toggle 1 and then leave that
+-             * armed indefinitely (g_tog_sweeps<1 gate => no further kills). So:
+-             * toggle0 for 5s, then toggle1 forever. If neither delivers real
+-             * data (l stays <=0), it is NOT a toggle issue. */
+-            if (++sweep_div >= 10) { sweep_div = 0; eth_toggle_sweep(); }
+-        }
+-        uint32_t ip = netif_ip4_addr(netif)->addr;
+-        if (ip != 0) {
+-            if (ip != last) {
+-                last = ip;
+-                const uint8_t *o = (const uint8_t *)&ip;
+-                char line[24];
+-                snprintf(line, sizeof(line), "ETH IP %u.%u.%u.%u", o[0], o[1], o[2], o[3]);
+-                eth_status(line);
++            if (!announced) {
++                osd_log("M10 ECM: RX ARM %d NTF %u", g_eth_armret, (unsigned)g_carrier_up);
++                announced = true;
+             }
+-        } else {
+-            char line[40];
+-            /* tg=host bulk-IN toggle  sw=toggle flips  bn=completions (incl.
+-             * kill-cancels)  rx=real frames  l=last nbytes (<0 err/cancel, 0 ZLP,
+-             * >0 data) */
+-            snprintf(line, sizeof(line), "tg%d sw%lu bn%lu rx%lu l%d",
+-                     g_force_toggle, (unsigned long)g_tog_sweeps,
+-                     (unsigned long)g_eth_bn, (unsigned long)g_eth_rx, g_eth_last);
+-            eth_status(line);
+-            fpga_spi_reg_write(DBG_COUNTER, (uint8_t)(++iter)); /* heartbeat */
+         }
++        if (!first_rx && g_eth_rx) {
++            first_rx = true;
++            osd_log("M10 ECM: FIRST RX FRAME");
++        }
++        uint32_t ip = netif_ip4_addr(&g_ecm_netif)->addr;
++        if (g_netif_ready && ip != last) {
++            last = ip;
++            const uint8_t *o = (const uint8_t *)&ip;
++            osd_log("M10 ECM IP %u.%u.%u.%u", o[0], o[1], o[2], o[3]);
++        }
++        if (polls < 3) ++polls;
+         usb_osal_msleep(500);
+     }
++    usb_osal_thread_delete(NULL);
+ }
+ 
+ void usbh_cdc_ecm_run(struct usbh_cdc_ecm *ecm)
+ {
++    ++g_ecm_epoch;
+     g_ecm = ecm;
+     g_eth_tx = g_eth_bn = g_eth_rx = g_eth_nh = 0;
++    g_eth_bulkin_urb.data_toggle = 0;
+     if (ecm) {
+         ecm->connect_status = true;   /* unblock stock TX; do NOT gate RX on it */
+         if (ecm->bulkin)  { g_bi_addr = ecm->bulkin->bEndpointAddress;  g_bi_mps = ecm->bulkin->wMaxPacketSize; }
+@@ -710,17 +671,27 @@ void usbh_cdc_ecm_run(struct usbh_cdc_ecm *ecm)
+     }
+ 
+     usb_osal_thread_create("ecm_ip", 1024, CONFIG_USBHOST_PSC_PRIO + 1,
+-                           ecm_ip_report_thread, &g_ecm_netif);
++                           ecm_ip_report_thread, (void *)(uintptr_t)g_ecm_epoch);
++}
++
++static void ecm_netif_teardown_cb(void *ctx)
++{
++    (void)ctx;
++    if (!g_ecm_added) return;
++    dhcp_stop(&g_ecm_netif);
++    netif_set_down(&g_ecm_netif);
++    netif_remove(&g_ecm_netif);
++    g_ecm_added = false;
+ }
+ 
+ void usbh_cdc_ecm_stop(struct usbh_cdc_ecm *ecm)
+ {
+     (void)ecm;
++    ++g_ecm_epoch;
+     g_net_active = false;
+     g_netif_ready = false;
+     g_ecm = NULL;   /* stop callbacks from re-arming */
+-    netif_set_down(&g_ecm_netif);
+-    dhcp_stop(&g_ecm_netif);
++    tcpip_callback(ecm_netif_teardown_cb, NULL);
+ }
+ 
+ /* ===================== USB-Ethernet (RTL8152) glue ========================
+@@ -804,7 +775,7 @@ static void rtl_netif_setup_cb(void *ctx)
+     if (settings()->dhcp_enable)
+         dhcp_start(&g_rtl_netif);
+     else
+-        net_apply_static(&g_rtl_netif);
++        net_apply_static(&g_rtl_netif, true);
+ }
+ 
+ /* Shared USB-Ethernet status overlay (used by every adapter's glue). Spawned by
+@@ -1095,7 +1066,7 @@ static void asix_netif_setup_cb(void *ctx)
+     if (settings()->dhcp_enable)
+         dhcp_start(&g_asix_netif);
+     else
+-        net_apply_static(&g_asix_netif);
++        net_apply_static(&g_asix_netif, true);
+ }
+ 
+ static void asix_netif_teardown_cb(void *ctx)
+@@ -1134,7 +1105,7 @@ void usbh_asix_stop(struct usbh_asix *class)
+ 
+ /* Apply the static address from settings to a netif (DHCP off). A zero IP
+  * means "not configured" and leaves the interface unaddressed. */
+-static void net_apply_static(struct netif *nif)
++static void net_apply_static(struct netif *nif, bool in_tcpip_thread)
+ {
+     const a2_settings_t *st = settings();
+     if (!nif)
+@@ -1149,7 +1120,9 @@ static void net_apply_static(struct netif *nif)
+                     st->static_mask[2], st->static_mask[3]);
+     IP4_ADDR(&gw,   st->static_gw[0],   st->static_gw[1],
+                     st->static_gw[2],   st->static_gw[3]);
+-    netifapi_netif_set_addr(nif, &ip, &mask, &gw);
++    /* netifapi waits for tcpip_thread: calling it from its own callback deadlocks. */
++    if (in_tcpip_thread) netif_set_addr(nif, &ip, &mask, &gw);
++    else netifapi_netif_set_addr(nif, &ip, &mask, &gw);
+ }
+ 
+ /* Menu hook: apply DHCP/static settings to the live default interface. */
+@@ -1162,7 +1135,7 @@ void menu_hook_net_apply(void)
+         netifapi_dhcp_start(nif);
+     } else {
+         netifapi_dhcp_stop(nif);
+-        net_apply_static(nif);
++        net_apply_static(nif, false);
+     }
+ }
+ 
+diff --git a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.c b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.c
+index 4de999b..30e50be 100644
+--- a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.c
++++ b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/menu.c
+@@ -24,6 +24,7 @@
+ #include "fpgaupdate.h"
+ #include "menu.h"
+ #include "instrument_bank.h"
++#include "pi_link.h"
+ 
+ /* Button mapping by PAD LABEL: the 8BitDo SN30-style pads (our reference
+  * controller) use SNES button positions, so the button PRINTED "A" reports as
+@@ -902,6 +903,31 @@ static void fmt_ip(char *out, int cap, const uint8_t ip[4])
+     snprintf(out, cap, "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+ }
+ 
++/* Explicit bench preset: never apply automatically at boot or on attach.
++ * Use local input; changing the live IP will disconnect remote Telnet. */
++static void pi_direct_preset(int id)
++{
++    (void)id;
++    a2_settings_t *st = settings();
++    const uint8_t ip[4]={192,168,77,2}, mask[4]={255,255,255,0}, gw[4]={0,0,0,0};
++    st->dhcp_enable=0;
++    memcpy(st->static_ip,ip,4);
++    memcpy(st->static_mask,mask,4);
++    memcpy(st->static_gw,gw,4);
++    if (!settings_save()) {
++        set_status(" PI IP SAVE FAILED (RAM ONLY)");
++    } else {
++        menu_hook_net_apply();
++        set_status(" PI IP SAVED: 192.168.77.2");
++    }
++    screen_refresh();
++}
++static void pi_test_action(int id)
++{
++    (void)id;
++    if (pi_link_start()) set_status(" PI TEST STARTED - Y FOR CONSOLE");
++    else set_status(" PI TEST BUSY OR TASK UNAVAILABLE");
++}
+ static void net_build(void)
+ {
+     a2_settings_t *st = settings();
+@@ -923,6 +949,11 @@ static void net_build(void)
+     m = mi_add(MI_ACTION, "APPLY NOW", "");
+     m->action = net_apply;
+     mi_add(MI_INFO, "(ALSO APPLIES AT NEXT BOOT)", "");
++    m = mi_add(MI_ACTION, "PI DIRECT IP (SAVE + APPLY)", "");
++    m->action = pi_direct_preset;
++    m = mi_add(MI_ACTION, "PI LINK TEST (1 MIB EACH WAY)", "");
++    m->action = pi_test_action;
++    mi_add(MI_INFO, "PI 192.168.77.1  TCP 19777", "");
+     mi_add(MI_INFO, "", "");
+ 
+     char lines[6][41];
+diff --git a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.c b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.c
+new file mode 100644
+index 0000000..7248717
+--- /dev/null
++++ b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.c
+@@ -0,0 +1,170 @@
++/* M10 A1: bounded TCP bench for Pi coprocessor transport.
++ * Wire protocol A2P1: 4-byte magic, op, 3 zero bytes, uint32 LE length.
++ * Echo(1): payload echoed. Download(2): response then pattern.
++ * Upload(3): pattern then ACK only after full validation by the Pi.
++ * No FPGA access, no file access, no audio path changes. One opt-in worker.
++ */
++#include "pi_link.h"
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++#include <errno.h>
++#include "FreeRTOS.h"
++#include "task.h"
++#include "lwip/sockets.h"
++#include "lwip/inet.h"
++#include "bflb_mtimer.h"
++#include "osd_console.h"
++
++#define PI_PORT 19777u
++#define PI_BYTES (1024u*1024u)
++#define PI_CHUNK 1024u
++#define PI_STACK_BYTES 4096u
++#define PI_ECHOS 16u
++#define PI_ECHO_BYTES 32u
++#define PI_TIMEOUT_US (30ull*1000000ull)
++#define PI_CONNECT_US (5ull*1000000ull)
++
++static StackType_t s_stack[PI_STACK_BYTES/sizeof(StackType_t)];
++static StaticTask_t s_tcb;
++static TaskHandle_t s_worker;
++static bool s_busy;
++static uint8_t s_buf[PI_CHUNK]; /* one owner, no payload-sized heap allocation */
++
++static uint64_t now_us(void) { return bflb_mtimer_get_time_us(); }
++static uint8_t pattern(uint32_t n)
++{
++    return (uint8_t)((n*31u) ^ (n>>8) ^ (n>>16));
++}
++static void pack(uint8_t h[12], uint8_t op, uint32_t n)
++{
++    memcpy(h,"A2P1",4); h[4]=op; h[5]=h[6]=h[7]=0;
++    for (unsigned i=0;i<4;i++) h[8+i]=(uint8_t)(n>>(8*i));
++}
++static bool wait_ready(int fd, bool write, uint64_t deadline)
++{
++    for (;;) {
++        uint64_t now=now_us();
++        if(now>=deadline) return false;
++        uint64_t left=deadline-now;
++        if(left>1000000u) left=1000000u;
++        struct timeval tv={.tv_sec=(long)(left/1000000u),.tv_usec=(long)(left%1000000u)};
++        fd_set f; FD_ZERO(&f); FD_SET(fd,&f);
++        int rc=lwip_select(fd+1,write?NULL:&f,write?&f:NULL,NULL,&tv);
++        if(rc>0) return true;
++        if(rc<0 && errno!=EINTR) return false;
++    }
++}
++static bool transfer(int fd, uint8_t *p, size_t n, bool write, uint64_t deadline)
++{
++    while(n && now_us()<deadline) {
++        int rc=write?lwip_send(fd,p,n,0):lwip_recv(fd,p,n,0);
++        if(rc>0) {p+=rc;n-=(size_t)rc;continue;}
++        if(rc==0) return false;
++        if(errno==EINTR) continue;
++        if(errno!=EAGAIN && errno!=EWOULDBLOCK) return false;
++        if(!wait_ready(fd,write,deadline)) return false;
++    }
++    return n==0;
++}
++static bool send_header(int fd,uint8_t op,uint32_t n,uint64_t deadline)
++{
++    uint8_t h[12];pack(h,op,n);return transfer(fd,h,sizeof h,true,deadline);
++}
++static bool recv_header(int fd,uint8_t op,uint32_t n,uint64_t deadline)
++{
++    uint8_t h[12],expect[12];pack(expect,op,n);
++    return transfer(fd,h,sizeof h,false,deadline)&&!memcmp(h,expect,sizeof h);
++}
++static int connect_pi(void)
++{
++    int fd=lwip_socket(AF_INET,SOCK_STREAM,0);
++    if(fd<0)return -1;
++    uint32_t one=1;
++    if(lwip_ioctl(fd,FIONBIO,&one)<0) goto fail;
++    /* Avoid Nagle/delayed-ACK dominating small request RTT measurements. */
++    int nodelay=1;
++    (void)lwip_setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof nodelay);
++    struct sockaddr_in sa;
++    memset(&sa,0,sizeof sa);
++    sa.sin_family=AF_INET;sa.sin_port=PP_HTONS(PI_PORT);
++    sa.sin_addr.s_addr=PP_HTONL(0xc0a84d01u); /* 192.168.77.1 */
++    int rc=lwip_connect(fd,(struct sockaddr *)&sa,sizeof sa);
++    if(rc!=0) {
++        if(errno!=EINPROGRESS && errno!=EWOULDBLOCK && errno!=EALREADY) goto fail;
++        if(!wait_ready(fd,true,now_us()+PI_CONNECT_US))goto fail;
++        int error=0; socklen_t len=sizeof error;
++        if(lwip_getsockopt(fd,SOL_SOCKET,SO_ERROR,&error,&len)!=0 || error)goto fail;
++    }
++    return fd;
++fail:
++    lwip_close(fd);
++    return -1;
++}
++static bool test_echo(int fd)
++{
++    uint64_t sum=0,max=0,min=UINT64_MAX;
++    for(unsigned i=0;i<PI_ECHOS;i++){
++        for(unsigned j=0;j<PI_ECHO_BYTES;j++)s_buf[j]=pattern(i*PI_ECHO_BYTES+j);
++        uint64_t start=now_us(),deadline=start+PI_CONNECT_US;
++        if(!send_header(fd,1,PI_ECHO_BYTES,deadline) ||
++           !transfer(fd,s_buf,PI_ECHO_BYTES,true,deadline) ||
++           !recv_header(fd,0x81,PI_ECHO_BYTES,deadline) ||
++           !transfer(fd,s_buf,PI_ECHO_BYTES,false,deadline))return false;
++        for(unsigned j=0;j<PI_ECHO_BYTES;j++)if(s_buf[j]!=pattern(i*PI_ECHO_BYTES+j))return false;
++        uint64_t us=now_us()-start;sum+=us;if(us<min)min=us;if(us>max)max=us;
++    }
++    osd_log("PI RTT AVG %lu US MAX %lu",(unsigned long)(sum/PI_ECHOS),(unsigned long)max);
++    osd_log("PI RTT MIN %lu US N=%u",(unsigned long)min,PI_ECHOS);
++    return true;
++}
++static bool test_bulk(int fd,bool upload)
++{
++    uint8_t op=upload?3:2;
++    uint64_t start=now_us(),deadline=start+PI_TIMEOUT_US;
++    if(!send_header(fd,op,PI_BYTES,deadline))return false;
++    if(!upload&&!recv_header(fd,0x82,PI_BYTES,deadline))return false;
++    for(uint32_t off=0;off<PI_BYTES;off+=PI_CHUNK){
++        if(upload)for(unsigned j=0;j<PI_CHUNK;j++)s_buf[j]=pattern(off+j);
++        if(!transfer(fd,s_buf,PI_CHUNK,upload,deadline))return false;
++        if(!upload)for(unsigned j=0;j<PI_CHUNK;j++)if(s_buf[j]!=pattern(off+j))return false;
++        taskYIELD(); /* other equal-priority tasks; higher priorities preempt */
++    }
++    if(upload&&!recv_header(fd,0x83,PI_BYTES,deadline))return false;
++    uint64_t elapsed=now_us()-start;
++    if(!elapsed)elapsed=1;
++    uint32_t kib=(uint32_t)(((uint64_t)PI_BYTES*1000000u)/(elapsed*1024u));
++    osd_log("PI %s %lu KIB/S %lu MS OK",upload?"TX":"RX",(unsigned long)kib,(unsigned long)(elapsed/1000u));
++    return true;
++}
++static void worker(void *arg)
++{
++    (void)arg;
++    for(;;){
++        ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
++        osd_log("PI A1: CONNECT 192.168.77.1:19777");
++        int fd=connect_pi();
++        const char *result="CONNECT FAILED";
++        if(fd>=0){
++            result="ECHO FAILED";
++            if(test_echo(fd)){
++                result="RX FAILED";
++                if(test_bulk(fd,false)){
++                    result="TX FAILED";
++                    if(test_bulk(fd,true))result="ALL TESTS PASS";
++                }
++            }
++            lwip_close(fd);
++        }
++        osd_log("PI A1: %s",result);
++        __atomic_store_n(&s_busy,false,__ATOMIC_RELEASE);
++    }
++}
++bool pi_link_start(void)
++{
++    if(__atomic_exchange_n(&s_busy,true,__ATOMIC_ACQ_REL))return false;
++    if(!s_worker)s_worker=xTaskCreateStatic(worker,"pilink",PI_STACK_BYTES/sizeof(StackType_t),NULL,tskIDLE_PRIORITY+2,s_stack,&s_tcb);
++    if(!s_worker){__atomic_store_n(&s_busy,false,__ATOMIC_RELEASE);return false;}
++    xTaskNotifyGive(s_worker);
++    return true;
++}
+diff --git a/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.h b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.h
+new file mode 100644
+index 0000000..74efbad
+--- /dev/null
++++ b/boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/pi_link.h
+@@ -0,0 +1,6 @@
++/* M10 A1: explicit one-shot Pi link benchmark. No background network traffic. */
++#ifndef A2FPGA_PI_LINK_H
++#define A2FPGA_PI_LINK_H
++#include <stdbool.h>
++bool pi_link_start(void);
++#endif

@@ -1,0 +1,61 @@
+name: Finalize M13 R70B integrated R1
+on:
+  push:
+    branches: [petar/m13-integrated-r70b]
+    paths: [.github/workflows/m13-r70b-integrated-r1.yml]
+permissions:
+  contents: write
+concurrency:
+  group: m13-r70b-integrated-r1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'ppuskari/a2fpga_core'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+      - name: Materialize and verify exact released firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ppuskari/a2fpga_core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh release download M13-R70B-P1R2 --pattern M13-R70B-P1R2-FPGA-compatibility.zip --dir "$RUNNER_TEMP"
+          python3 tools/finalize_r70b_release.py "$RUNNER_TEMP/M13-R70B-P1R2-FPGA-compatibility.zip"
+          sha256sum -c deployment/M13-R70B/release-files.sha256
+          (cd deployment/M13-R70B && sha256sum -c SHA256SUMS.txt)
+          python3 experiments/m10-pi-link/test_pi_link.py
+          # Only the explicit selected outputs are committed: no compiler, RTL or MCU source edits.
+          git add -f boards/a2n20v2-Enhanced/impl/pnr/a2n20v2_enhanced_fb.{bin,binx,fs}
+          git add -f boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/build/build_out/a2n20_bl616_host_bl616.bin
+          git add -f deployment/M13-R70B/{a2fpga-M13-R70B-P1R2-integrated.zip,M13-R70B-P1R2-FPGA-compatibility.zip,M10-A2AUDIO-A7R7R2-UNIFIED-UI.po,SHA256SUMS.txt,release-files.sha256}
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'M13 R70B R1: pin approved FPGA, Stage2 and ProDOS release outputs'
+          git push origin HEAD:refs/heads/petar/m13-integrated-r70b
+          sha="$(git rev-parse HEAD)"
+          echo "Final source commit: $sha"
+          # Use the exact final source/output commit, not a moving branch.
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          # M13 integrated R70B P1R2 R1
+
+          One consolidated source and output tree: $sha. This supersedes the earlier candidate package without altering the original release or tag. No active FPGA or MCU source changes.
+
+          The exact owner-approved Standard P1R2 FPGA is included in BIN, BINX and FS formats (ROM 01, stock 2.8 MHz validated). R69 video and R70B DOC master volume are frozen. The earlier independent timing report is historical, not a report for this exact golden FPGA.
+
+          Stage2 is compile-verified for example gateway 192.168.7.74, not a newly hardware-tested MCU; keep a working local Stage2 if appropriate. Stage2 only, offset 0x40000. A7R7R2 ProDOS support disk is unchanged. A2XBus Debian/Pi, Windows receiver, AudioFX R6-R1 and M11 replay sources are integrated; native rack executable needs local compilation. Historical Pi direct-link experiment is source-only, not enabled.
+
+          [Release inventory](https://github.com/ppuskari/a2fpga_core/blob/$sha/deployment/M13-R70B/README.md) · [Build guide](https://github.com/ppuskari/a2fpga_core/blob/$sha/docs/releases/M13-R70B-BUILD.md) · [User guide](https://github.com/ppuskari/a2fpga_core/blob/$sha/docs/releases/M13-R70B-USER.md) · [297-branch accounting](https://github.com/ppuskari/a2fpga_core/blob/$sha/docs/releases/audit/README.md)
+
+          Verify the checksums. Historical Apple disk components are preserved but not all proven rebuildable from clean source. No new hardware or timing acceptance claimed.
+          NOTES
+          d=deployment/M13-R70B
+          p=boards/a2n20v2-Enhanced/impl/pnr
+          m=boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/build/build_out
+          gh release create M13-R70B-P1R2-R1 "$d/a2fpga-M13-R70B-P1R2-integrated.zip" "$d/M13-R70B-P1R2-FPGA-compatibility.zip" "$d/M10-A2AUDIO-A7R7R2-UNIFIED-UI.po" "$d/SHA256SUMS.txt" "$d/release-files.sha256" "$p/a2n20v2_enhanced_fb.bin" "$p/a2n20v2_enhanced_fb.binx" "$p/a2n20v2_enhanced_fb.fs" "$m/a2n20_bl616_host_bl616.bin" --target "$sha" --title 'M13 Integrated R70B P1R2 — consolidated R1' --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release view M13-R70B-P1R2-R1 --json tagName,isDraft,isPrerelease,assets,url

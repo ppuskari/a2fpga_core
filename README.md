@@ -1,6 +1,6 @@
 # A2FPGA Multicard Core
 
-**[M13 integrated R70B release](deployment/M13-R70B/README.md)** selects R70B Standard P1R2 with R69 video, native DOC master volume, A7R7R2 support disk, AudioFX R6-R1 and M11-A2. Read the [build/install guide](docs/releases/M13-R70B-BUILD.md) and [user/application guide](docs/releases/M13-R70B-USER.md). Historical bitstreams and Stage2 files in build directories are not release artifacts. The [M12 guide](docs/M12-INTEGRATION.md) remains available for history.
+**[M13 integrated R70B release](deployment/M13-R70B/README.md)** selects R70B Standard P1R2 with R69 video, native DOC master volume, A7R7R2 support disk, AudioFX R6-R1 and M11-A2. Read the [build/install guide](docs/releases/M13-R70B-BUILD.md) and [user/application guide](docs/releases/M13-R70B-USER.md). The selected framebuffer P1R2 and Stage2 binaries are tracked at their normal build-output paths; see the [release asset manifest](deployment/M13-R70B/SHA256SUMS.txt) and [cross-branch accounting](docs/releases/audit/README.md). Other historical build outputs are not release artifacts. The [M12 guide](docs/M12-INTEGRATION.md) remains available for history.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/a2fpga/a2fpga_core)
 

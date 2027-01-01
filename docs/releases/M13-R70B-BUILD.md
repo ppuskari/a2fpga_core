@@ -75,3 +75,7 @@ $b='.\boards\a2n20v2-Enhanced\src\a2n20_bl616'; py -3 "$b\tools\a2n20-mcu-progra
 * Verify monitor gain, rack input/output peaks, clean bypass, plugin preset reload, channel routing, source interruption/reconnect, and absence of duplicate monitoring. Run radio/MOD/DOC separately before concurrent workflows.
 
 See [release record](../../deployment/M13-R70B/README.md) for actual test outcomes and limitations.
+
+## Integrated R1 output paths
+
+The exact approved FPGA is tracked at `boards/a2n20v2-Enhanced/impl/pnr/a2n20v2_enhanced_fb.{bin,binx,fs}`. The compile-verified Stage2 (example gateway 192.168.7.74) is at `boards/a2n20v2-Enhanced/src/a2n20_bl616/firmware_host/build/build_out/a2n20_bl616_host_bl616.bin`. The exact support volume and deployment ZIP are under `deployment/M13-R70B`. Verify the root-relative entries in `release-files.sha256` before using them. Do not flash the example Stage2 over a working local profile merely to align filenames. See [branch accounting](audit/README.md).
