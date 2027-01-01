@@ -19,7 +19,7 @@ Petar's R70B P1R2 local image passed on the ROM 01 machine. The FTA X-MAS audio 
 
 R69 video behavior remains intact: Stripes continuous beam colors and mostly aligned borders (one HDMI scanline error is accepted), LowerPlanes SHR side bars and gradient, italic text/backfill and final numeral, Synchro Cyclo, Colors by Deluxe, FTA X-MAS and extended raster effects. These are the tester's checks, not a new cycle-perfect RGB equivalence claim. Do not re-open the video timing changes in this release. Prior P1R2 results from R70A are **not** acceptance of that R70A build.
 
-**Binary provenance matters:** the user's exact R70B P1R2 .fs and associated timing report have been requested. Until supplied and hash-pinned, the user's exact tested FPGA image is not embedded in the integrated kit. The included independent P1R2 compile passed timing (SHA256 `f51f01e617e30803bb27e47fdbcfc60de488ff780e7bcb70866399d692a98a6b`); it is a new candidate for SRAM testing, not a bit-for-bit claim or new hardware acceptance. The integration is a limited release with the owner's independently validated P1R2 as preferred for his own board. Do not flash an unverified pair.
+**Golden FPGA approved January 1, 2027:** the owner confirmed the exact hardware-tested R70B Standard P1R2 binary. Use the [FPGA compatibility pack](https://github.com/ppuskari/a2fpga_core/releases/download/M13-R70B-P1R2/M13-R70B-P1R2-FPGA-compatibility.zip), uploaded by the owner, as the authoritative FPGA artifact. It contains BIN, BINX and FS formats; select one supported by the installed loader. The current loader supports all three. The original integrated ZIP retains the independently compiled candidate and its own timing report for provenance; do not confuse that candidate with the golden image.
 
 ## Integration inventory
 
@@ -48,6 +48,10 @@ R69 video behavior remains intact: Stripes continuous beam colors and mostly ali
 
 The kit provides a timing-clean P1R2 candidate with its report, the support volume, individually extracted apps (catalog records their ProDOS type and auxiliary value), Stage2 (example endpoint), Windows and Debian/Pi source tools, guides and SHA256 manifest. No private AirCorgi/demos, protected recordings, proprietary plugins, SDK installer or standalone Apple ROM images are included. Treat the earlier full-disk contents as the previously supplied volume; comply with applicable licenses on redistribution.
 
-**Prefer the verified FPGA image from your own accepted P1R2 build; test the included candidate in SRAM only until the exact binary identity is established.** All newly built variants require fresh timing and physical validation. For other users, start with SRAM, not external flash. If the MCU already works with the R70B FPGA and the right LAN endpoint, keep it installed. The released Stage2 is a clean analysis-environment compile, not a physically tested firmware pair.
+**Use the golden FPGA compatibility pack in preference to the candidate inside the original integrated ZIP.** All newly built variants require fresh timing and physical validation. For other users, start with SRAM where supported. Keep an existing working MCU with the correct LAN endpoint; the released Stage2 remains compile-verified, not newly hardware-qualified.
 
 The original six-variant Gowin matrix remains intact; the release adds `-Variant P1R2` for one build. See the build guide. `tools/package_r70b_release.py` will package a timing-clean FPGA only when its exact SHA256, original report and Gowin log are supplied, and separately labels a hardware-confirmed SHA256. Do not remove these gates.
+
+## Release freeze
+
+M13-R70B-P1R2 is the current integrated release baseline. No additional FPGA RTL changes are planned. Preserve the original release tag and candidate archive for provenance. The separately attached compatibility pack supersedes only the FPGA payload; the existing disk, host tools and guides remain applicable. The owner reports uploading the pack; release asset availability and GitHub latest/pre-release metadata require separate verification.
