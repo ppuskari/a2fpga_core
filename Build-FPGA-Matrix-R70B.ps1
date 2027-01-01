@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Standard','Left1','Native320','Native640')][string]$Profile='Standard',
+    [ValidateSet('All','P1R2','P1R1','P1R0','P0R2','P0R1','P0R0')][string]$Variant='All',
     [string]$GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe',
     [string]$OutputRoot='C:\AppleIIgsDev_02\BuildMatrices',
     [string]$PianoRom='',
@@ -13,7 +14,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $source=$PSScriptRoot
-$branch='petar/m13-r70b-doc-volume'
+$branch='petar/m13-integrated-r70b'
 $board='boards/a2n20v2-Enhanced'
 $romRel="$board/hdl/piano_multisustain.mem"
 $base='a2n20v2_enhanced_fb'
@@ -55,9 +56,10 @@ $null=New-Item -ItemType Directory -Path $run
 $run=(Resolve-Path -LiteralPath $run).Path
 $width=switch($Profile){'Native320'{320} 'Native640'{640} default{0}}
 $delay=[int]($Profile -eq 'Left1')
-@{Commit=$sha;Profile=$Profile;LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
+@{Commit=$sha;Profile=$Profile;Variant=$Variant;LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
 $jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
     $name="P$($p)R$($r)"
+    if($Variant -ne 'All' -and $Variant -ne $name){continue}
     $dir=Join-Path $run $name
     Write-Host "Preparing $name"
     Invoke-CheckedGit clone --quiet --no-checkout -- $source $dir
@@ -87,7 +89,7 @@ $jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
     'source {impl/m4-headless-build.tcl}' | Set-Content "$dir/input.tcl" -Encoding ascii
     [pscustomobject]@{Name=$name;State='Queued';Timing='PENDING';Elapsed='';Setup=$null;Hold=$null;Logic='';SDRAM='';Pixel='';SPI='';SHA256='';Bitstream='';Dir=$dir;Start=$null;Process=$null}
 }})
-if($PrepareOnly){Write-Host "Six scripts prepared in $run";return}
+if($PrepareOnly){Write-Host "Prepared $($jobs.Count) script(s) in $run";return}
 try {
     do {
         $slots=$Parallel-@($jobs|Where-Object State -eq 'Running').Count

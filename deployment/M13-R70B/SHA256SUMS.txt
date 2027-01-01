@@ -1,0 +1,1 @@
+20d8eae4d1a075f066c0becb8cf4c90b6dbb75a2a47f2de797f1951195bd7bda  a2fpga-M13-R70B-P1R2-integrated.zip

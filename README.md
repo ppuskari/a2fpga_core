@@ -1,6 +1,6 @@
 # A2FPGA Multicard Core
 
-**[M12 integration and build guide](docs/M12-INTEGRATION.md)** covers RC1 with the unchanged R9B9 FPGA, A7R7R2, AudioFX R6-R1 and M11-A2 replay. The historical bitstreams and Stage2 binary in the build directories predate this integration.
+**[M13 integrated R70B release](deployment/M13-R70B/README.md)** selects R70B Standard P1R2 with R69 video, native DOC master volume, A7R7R2 support disk, AudioFX R6-R1 and M11-A2. Read the [build/install guide](docs/releases/M13-R70B-BUILD.md) and [user/application guide](docs/releases/M13-R70B-USER.md). Historical bitstreams and Stage2 files in build directories are not release artifacts. The [M12 guide](docs/M12-INTEGRATION.md) remains available for history.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/a2fpga/a2fpga_core)
 
