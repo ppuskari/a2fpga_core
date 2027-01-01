@@ -1,0 +1,49 @@
+name: Publish frozen M13 R70B limited release
+on:
+  push:
+    branches: [petar/m13-integrated-r70b]
+    paths: [.github/workflows/m13-r70b-release.yml]
+permissions:
+  contents: write
+concurrency:
+  group: publish-m13-r70b-p1r2
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'ppuskari/a2fpga_core'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: f7363800b835dd4e0dc33871ef1e6cb1a144cdc4
+          persist-credentials: false
+      - name: Verify and publish the fixed release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ppuskari/a2fpga_core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f7363800b835dd4e0dc33871ef1e6cb1a144cdc4
+          cd deployment/M13-R70B
+          sha256sum --check SHA256SUMS.txt
+          test "$(sha256sum a2fpga-M13-R70B-P1R2-integrated.zip | cut -d' ' -f1)" = 20d8eae4d1a075f066c0becb8cf4c90b6dbb75a2a47f2de797f1951195bd7bda
+          # No replacement/force operation; immutable target, one named release.
+          cat > /tmp/m13-release-notes.md <<'NOTES'
+          ## M13 integrated R70B — limited release
+
+          Selected baseline: R70B Standard P1R2 with R69 video and native DOC master-volume correction. Petar validated his local P1R2 on stock ROM 01 IIgs at 2.8 MHz. Stripes' residual one-HDMI-line offset is accepted.
+
+          **The included fresh P1R2 has timing closure (0 setup, 0 hold, zero TNS), but is not asserted to be byte-identical to the owner's hardware-tested image. Test in volatile SRAM; do not flash an unverified pair.** Fresh Stage2 is compile-verified for example gateway 192.168.7.74; choose your own endpoint. Existing working MCU firmware need not be reflashed.
+
+          Included: FPGA candidate, timing reports, BL616 Stage2, the unchanged A7R7R2 8 MiB support disk, Debian/Raspberry Pi A2XBus tools, Windows receiver and R6-R1 rack source, M11-A2 replay, SHA256 manifest and user/build guides.
+
+          [Release record](https://github.com/ppuskari/a2fpga_core/blob/f7363800b835dd4e0dc33871ef1e6cb1a144cdc4/deployment/M13-R70B/README.md) · [Build/install guide](https://github.com/ppuskari/a2fpga_core/blob/f7363800b835dd4e0dc33871ef1e6cb1a144cdc4/docs/releases/M13-R70B-BUILD.md) · [User/application guide](https://github.com/ppuskari/a2fpga_core/blob/f7363800b835dd4e0dc33871ef1e6cb1a144cdc4/docs/releases/M13-R70B-USER.md)
+
+          The release is deliberately marked pre-release until the exact hardware-tested image is hash-pinned. No change in R70B FPGA or MCU sources.
+          NOTES
+          gh release create M13-R70B-P1R2 a2fpga-M13-R70B-P1R2-integrated.zip SHA256SUMS.txt \
+            --target f7363800b835dd4e0dc33871ef1e6cb1a144cdc4 \
+            --title 'M13 Integrated R70B P1R2 — limited release' \
+            --notes-file /tmp/m13-release-notes.md --prerelease
