@@ -7,10 +7,10 @@ from phasor_slot import decode, records
 from render import events, render
 
 
-def pack(rows, status=0x10):
+def pack(rows, status=0x10, tick_code=2):
     words = [(tick << 17) | (dev << 16) | (offset << 8) | value
              for tick, dev, offset, value in rows]
-    return b"PST1" + struct.pack("<BHB", status, len(words), 2) + struct.pack(f"<{len(words)}I", *words)
+    return b"PST1" + struct.pack("<BHB", status, len(words), tick_code) + struct.pack(f"<{len(words)}I", *words)
 
 
 def fixture():
@@ -52,6 +52,14 @@ for i in range(4):
     assert written == [(0,100+23*i),(1,1),(7,62),(8,12),(8,0)], written
 assert list(records(data))[0] == (0, True, 0xCD, 0)
 assert decoded[-1] == (600000, 3, 8, 0)
+lean_data = pack(rows, tick_code=16)
+lean_decoded, lean_counts = decode(lean_data)
+assert lean_counts == counts
+assert [e[1:] for e in lean_decoded] == [e[1:] for e in decoded]
+assert lean_decoded[-1] == (435374, 3, 8, 0)
+bad(pack(rows + [rows[-1]] * 128, tick_code=16))
+bad(pack(rows + [(16384,0,0x10,28)], tick_code=16))
+bad(pack(rows, tick_code=9))
 bad(data[:-1])
 bad(pack(rows, 0x11))
 bad(pack(rows, 0x14))

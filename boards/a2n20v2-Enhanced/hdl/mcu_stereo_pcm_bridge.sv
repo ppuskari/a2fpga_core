@@ -13,6 +13,7 @@ module mcu_stereo_pcm_bridge #(
     input wire clk,
     input wire rst_n,
     input wire audio_tick_pixel_i,
+    output wire sample_tick_o, // existing synchronized 44.1 kHz pulse, passive observer
     input wire spi_wr_i,
     input wire [23:0] spi_wr_addr_i,
     input wire [7:0] spi_wr_data_i,
@@ -45,6 +46,7 @@ module mcu_stereo_pcm_bridge #(
     reg enabled_r,playing_r;
     reg [2:0] tick_sync_r;
     wire tick_w=tick_sync_r[2] && !tick_sync_r[1];
+    assign sample_tick_o = tick_w;
     wire ctrl_reset_w=spi_wr_i && spi_wr_addr_i==24'h800000;
     wire ctrl_enable_w=spi_wr_i && spi_wr_addr_i==24'h800001;
     wire stream_w=spi_wr_i && !spi_wr_addr_i[23];

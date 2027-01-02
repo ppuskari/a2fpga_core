@@ -1,4 +1,4 @@
-"""M11-A3.1 PST1 slot-4 export -> four-chip AY register events.
+"""M11-A3.1/A3.2 PST1 slot-4 export -> four-chip AY register events.
 
 This is a bounded passive bus capture, not local Phasor readback emulation.
 Phasor mode/VIA select and AY control behavior referenced against the MIT-licensed
@@ -29,10 +29,11 @@ class Via:
 
 def records(data):
     """Validate header and yield (microseconds, DEVSEL, offset, data)."""
-    if len(data) < 8 or data[:4] != b"PST1" or data[7] != 2:
-        raise ValueError("not a PST1 0.5 ms slot trace")
+    if len(data) < 8 or data[:4] != b"PST1" or data[7] not in (2, 16):
+        raise ValueError("not a supported PST1 slot trace")
     status, count = struct.unpack_from("<BH", data, 4)
-    if (status & 0xE1 or not status & 0x10 or not 0 < count <= 512
+    limit = 256 if data[7] == 16 else 512
+    if (status & 0xE1 or not status & 0x10 or not 0 < count <= limit
             or len(data) != 8 + 4 * count):
         raise ValueError("need a stopped, nonempty PST1 capture with valid length")
     if status & 4:
@@ -40,12 +41,13 @@ def records(data):
     prior = -1
     for word, in struct.iter_unpack("<I", data[8:]):
         tick, dev, offset, value = word >> 17, (word >> 16) & 1, (word >> 8) & 255, word & 255
-        if tick < prior or (prior == -1 and tick != 0):
+        if tick < prior or (prior == -1 and tick != 0) or (data[7] == 16 and tick >= 16384):
             raise ValueError("invalid capture timestamps")
         if dev and offset >> 4 != 0xC:
             raise ValueError("unexpected DEVSEL address (expected slot 4)")
         prior = tick
-        yield tick * 500, bool(dev), offset, value
+        us = (tick * 16_000_000 + 22050) // 44100 if data[7] == 16 else tick * 500
+        yield us, bool(dev), offset, value
 
 
 def decode(data):
@@ -153,7 +155,7 @@ def main():
         data = args.source.read_bytes()
         raw = list(records(data))
         decoded, counts = decode(data)
-        print(f"PST1: {len(raw)}/512 records, {raw[-1][0]/1000:.1f} ms")
+        print(f"PST1: {len(raw)}/{256 if data[7] == 16 else 512} records, {raw[-1][0]/1000:.1f} ms")
         print(f"DEVSEL={counts['devsel']} IOSEL writes={counts['iosel_write']}")
         for chip in range(4):
             print(f"AY{chip} ({'L' if chip % 2 == 0 else 'R'}): {counts[f'chip{chip}_writes']} writes")

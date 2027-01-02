@@ -1,4 +1,4 @@
-# M11-A3.1 — Slot 4 Phasor trace/export experiment
+# M11-A3.2 — Slot 4 Phasor trace/export experiment
 
 Base: M13 integrated R70B Standard P1R2, commit
 `60ecc0787f700d7a08b497c08f6fc52cf23ec09b`.
@@ -20,8 +20,12 @@ physical sound card in the same slot or change the slot map mid-capture.
 The Standard profile remains the original default. PhasorSlot is opt-in;
 it reuses the previously reserved MBT2 SPI aperture at $800420, not the
 resource-heavy development diagnostics (those take precedence if enabled).
-The trace memory is 512 x 32-bit, inferred as one SDPX9B in isolated
-Gowin-family Yosys memory mapping, not yet verified in Gowin place & route.
+A3.1 failed placement on all six variants with PR0003 (40 LUT equivalents unplaced).
+A3.2 shrinks the recorder from 512 to 256 words, reuses the existing
+logic-domain 44.1 kHz PCM sample pulse, replaces the separate 15-bit
+clock divider and 15-bit timestamp with an 18-bit elapsed-sample counter,
+and derives full/started from the count. This is a resource optimization
+candidate; full Gowin utilization and timing remain unverified.
 R70B had 45/46 BSRAM and 20,538/20,736 logic in an independent P1R2 build.
 A single block and remaining logic/routing are **not guaranteed** to fit
 or meet timing. Never use an artifact with setup/hold, TNS or Fmax failures.
@@ -33,24 +37,24 @@ The verified piano ROM is required; the matrix script searches the known
 prior workspaces. If it cannot find it, add `-PianoRom <verified path>`.
 Keep the release FPGA and previously working MCU binary backed up. The
 tracked release binaries in this experimental source tree are still R70B
-and are **not** A3.1 payloads.
+and are **not** A3.2 payloads.
 
 ```powershell
 Set-Location C:\AppleIIgsDev_02; git clone --single-branch --branch petar/m11-a3-slot4-export https://github.com/ppuskari/a2fpga_core.git a2fpga-m11-a3-slot4-export; if ($LASTEXITCODE -eq 0) { Set-Location a2fpga-m11-a3-slot4-export; git log -1 --oneline }
 ```
 
-Build only P1R2 to establish feasibility first:
+Build all six placement/routing variants:
 
 ```powershell
-.\Build-FPGA-Matrix-R70B.ps1 -Profile PhasorSlot -Variant P1R2 -Parallel 1 -GowinCli 'C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
+.\Build-FPGA-Matrix-R70B.ps1 -Profile PhasorSlot -Variant All -Parallel 6 -GowinCli 'C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe'
 ```
 
-The script uses fresh isolated clones and copies a new
-`R70B-PhasorSlot-P1R2.fs` only after its timing gate. Collect summary.csv,
+The script uses fresh isolated clones and copies each new
+`R70B-PhasorSlot-PxRy.fs` only after its timing gate. Collect summary.csv,
 timing.log, logic/BSRAM utilization and the fresh Gowin log. If no PASS,
 stop; do not program. Test the FPGA in SRAM only, not external flash.
 
-The new menu requires a freshly compiled Stage2 from this same branch;
+The A3.2 timestamp code requires a freshly compiled Stage2 from this same branch;
 the usual lab endpoint is 192.168.7.74:
 
 ```powershell
@@ -132,12 +136,15 @@ not synthesized from this raw trace.
 ## PST1 wire/format contract (local capture, not network)
 
 Eight-byte header: ASCII PST1, status bits [0]=armed [1]=full [2]=invalid
-(Apple reset) [3]=time limit [4]=started, count LE16, ticks/ms=2.
-Records are little-endian 32-bit: bits [31:17] 0.5ms tick, [16] DEVSEL
+(Apple reset) [3]=time limit [4]=started, count LE16, timestamp code.
+A3.2 code 16 means 16 samples at 44.1 kHz per tick (~362.812 us);
+legacy A3.1 code 2 means two ticks/ms. The new MCU and host support both.
+Records are little-endian 32-bit: bits [31:17] tick, [16] DEVSEL
 (or IOSEL write), [15:8] low address byte, [7:0] sampled data (ignored for
 DEVSEL). A8 arm, 5A freeze at +4; record index LE16 at +8/+9; four
-record bytes at +16..19 only when frozen. Count capped at 512 and time at
-16.384s after first event. The same storage exporter uses the signature to
+record bytes at +16..19 only when frozen. A3.2 count capped at 256 and
+time at 262144 audio samples (~5.944s) after the first event; legacy A3.1
+was capped at 512 records and 16.384s. The same storage exporter uses the signature to
 choose record width; old MBT2 retains 8-byte records.
 
 Host native decoding follows the select behavior of a2picoMb commit
@@ -156,8 +163,12 @@ electrical behavior until physical validation.
   both stereo channels active. Existing 16-packet loopback passed.
 * Verilator bounded recorder test passed (arm/freeze, time origin, bounds,
   reset, full, timeout). Changed SV files parsed without errors.
-* Isolated Gowin-family RAM inference: 1 SDPX9B; no actual resource/timing
-  or hardware claim for the full FPGA.
+* A3.1 isolated Gowin-family RAM inference: 1 SDPX9B. All six actual
+  A3.1 placements failed PR0003; no timing results.
+* A3.2 Icarus recorder and existing PCM bridge regression passed, including
+  timestamp units, bounded capture, timeout, reset, and observer ticks while
+  PCM playback is disabled. Python decoder and mocked MCU tests passed for
+  both timestamp encodings. No actual A3.2 resource/timing claim yet.
 * MCU actual export/arm functions compiled against SPI/storage mocks and
   verified PST1/MBT2 exact bytes and batch widths.
 * Gowin P&R, BL616 SDK compile and physical IIgs test remain pending.

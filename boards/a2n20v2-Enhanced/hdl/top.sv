@@ -773,6 +773,7 @@ module top #(
     // Declare cross-module signals before their first use; avoid implicit scalar nets.
     wire [7:0] ssc_ctl_w;
     wire clk_audio_w;
+    wire pcm_sample_tick_w;
 
     wire [7:0] diskii_d_w;
     wire diskii_rd;
@@ -896,6 +897,7 @@ module top #(
         .VERSION_STR(`BUILD_DATETIME)
     ) bl616_spi (
         .ssc_ctl_i(ssc_ctl_w),
+        .sample_tick_i(pcm_sample_tick_w),
         .stream_lease_o(stream_lease_w),.stream_drained_i(stream_drained_w),
         .stream_base_o(stream_base_w),.stream_size_o(stream_size_w),
         .clk(clk_logic_w),
@@ -2105,6 +2107,7 @@ wire [7:0] doc_128k_status_w;
     // Direct 44.1 kHz stereo PCM bridge (full replacement for tracker).
     // It does NOT use the DOC, native slot mailbox, or DOC SDRAM ports.
     mcu_stereo_pcm_bridge #(.PCM_AW(11)) mcu_stereo_pcm (
+        .sample_tick_o(pcm_sample_tick_w),
         .clk(clk_logic_w),
         .rst_n(device_reset_n_w),
         .audio_tick_pixel_i(clk_audio_w),

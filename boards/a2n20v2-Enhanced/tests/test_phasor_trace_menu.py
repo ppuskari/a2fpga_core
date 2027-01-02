@@ -55,9 +55,9 @@ static int disk_fs_request(fs_req_t *r){
 }
 '''
 tail = r'''
-static void run(const char *magic,unsigned len,unsigned count){
+static void run(const char *magic,unsigned len,unsigned count,unsigned tick_code){
     memcpy(header,magic,4);
-    header[4]=0x11; header[5]=count&255; header[6]=count>>8; header[7]=2;
+    header[4]=0x11; header[5]=count&255; header[6]=count>>8; header[7]=tick_code;
     width=len; nrecords=count; arm_count=0;
     if(len==4){
         mb_trace_arm_raw(0); assert(!arm_count);
@@ -71,9 +71,10 @@ static void run(const char *magic,unsigned len,unsigned count){
     for(unsigned j=0;j<count*len;j++)assert(exported[8+j]==(uint8_t)j);
 }
 int main(void){
-    run("PST1",4,512);
-    run("MBT2",8,1024);
-    run("PST1",4,17); // partial final 16-record batch
+    run("PST1",4,512,2);
+    run("PST1",4,256,16);
+    run("MBT2",8,1024,2);
+    run("PST1",4,17,2); // partial final 16-record batch
     puts("PASS MCU PST1/MBT2 arm compatibility, freeze, exact export width and length");
 }
 '''

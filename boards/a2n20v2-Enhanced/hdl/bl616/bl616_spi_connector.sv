@@ -19,6 +19,7 @@ module bl616_spi_connector #(
 )(
     input  wire clk,
     input  wire rst_n,
+    input  wire sample_tick_i, // synchronized PCM strobe for optional Phasor trace
 
     // 6551 control reg (baud in [3:0]) for reg 0x2F (SSC bridge)
     input  wire [7:0] ssc_ctl_i,
@@ -635,7 +636,8 @@ module bl616_spi_connector #(
     assign trace_read_data_w = trace_read_data_r;
     end else if (PHASOR_SLOT_TRACE_ENABLE) begin : gen_phasor_slot_trace
         assign trace_mode_o = 2'd0;
-        phasor_slot_trace #(.TICK_CYCLES(CLOCK_SPEED_HZ / 2000)) recorder (
+        phasor_slot_trace recorder (
+            .sample_tick_i(sample_tick_i),
             .clk_i(clk), .rst_n_i(rst_n),
             .apple_reset_n_i(a2bus_if.system_reset_n),
             .event_i(trace_valid_i), .event_data_i(trace_data_i[16:0]),

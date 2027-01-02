@@ -5,13 +5,16 @@ module tb_mcu_stereo_pcm_bridge;
     reg [23:0] addr=0,raddr=0;
     reg [7:0] data=0;
     wire rvalid;wire [7:0] rdata;
+    wire sample_tick;
+    integer sample_ticks=0;
+    always @(posedge clk) if(rst_n && sample_tick) sample_ticks=sample_ticks+1;
     wire signed [15:0] l,r;
     reg [15:0] meter_left=16'd26028, meter_right=16'd12345;
     reg [7:0] meter_clip=8'hA5;
     reg meter_valid=1;
     always #5 clk=~clk;
     mcu_stereo_pcm_bridge #(.PCM_AW(3),.START_WATERMARK(2)) dut (
-        .clk(clk),.rst_n(rst_n),.audio_tick_pixel_i(atick),
+        .clk(clk),.rst_n(rst_n),.audio_tick_pixel_i(atick),.sample_tick_o(sample_tick),
         .spi_wr_i(wr),.spi_wr_addr_i(addr),.spi_wr_data_i(data),
         .spi_rd_i(rd),.spi_rd_addr_i(raddr),.spi_rd_valid_o(rvalid),
         .spi_rd_data_o(rdata),.pcm_left_o(l),.pcm_right_o(r),
@@ -31,10 +34,13 @@ module tb_mcu_stereo_pcm_bridge;
         write_byte(24'd3,right[15:8]);
     end endtask
     task automatic audio_tick;
+    integer before_count;
     begin
+        before_count=sample_ticks;
         @(negedge clk);atick=1;
         @(negedge clk);atick=0;
         repeat(5) @(negedge clk);
+        if(sample_ticks != before_count+1) $fatal(1,"PCM sample tick missing/duplicated");
     end endtask
     task automatic read_reg(input [3:0] idx,output [7:0] value);
     begin
@@ -65,6 +71,7 @@ module tb_mcu_stereo_pcm_bridge;
     end endtask
     initial begin
         repeat(4) @(negedge clk);rst_n=1;
+        audio_tick(); // observer tick must run even while PCM is disabled
         read_reg(0,value);
         if(value!==8'h50)begin $display("FAIL PCM: magic P");$fatal(1);end
         read_reg(1,value);
