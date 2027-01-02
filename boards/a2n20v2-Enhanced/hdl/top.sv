@@ -50,6 +50,8 @@ module top #(
 
     // Development observers are optional; production leaves them out.
     parameter bit DEV_DIAGNOSTICS_ENABLE = 1'b0,
+    // M11-A3.1: passive slot export using one small trace RAM.
+    parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b0,
     parameter bit SCANLINES_ENABLE = 0,
     parameter bit APPLE_SPEAKER_ENABLE = 1,
 
@@ -889,6 +891,7 @@ module top #(
     bl616_spi_connector #(
         .USE_CRC(0),
         .DEV_DIAGNOSTICS_ENABLE(DEV_DIAGNOSTICS_ENABLE),
+        .PHASOR_SLOT_TRACE_ENABLE(PHASOR_SLOT_TRACE_ENABLE),
         .CLOCK_SPEED_HZ(CLOCK_SPEED_HZ),
         .VERSION_STR(`BUILD_DATETIME)
     ) bl616_spi (
@@ -2623,9 +2626,23 @@ wire [7:0] doc_128k_status_w;
             {delay_count_r,run_count_r,request_count_r,hidden_count_r,ram_count_r};
     end
     end else begin : gen_no_mb_observers
-        assign mb_trace_valid_w = 1'b0;
+        // Passive tap: respect the actual split slot map, M2SEL and
+        // sampled Apple data strobe. DEVSEL accesses (read or write)
+        // select Phasor mode; IOSEL writes carry VIA data.
+        if (PHASOR_SLOT_TRACE_ENABLE) begin : gen_phasor_slot_observer
+            wire selected_w = system_reset_n_w && audio_original_w &&
+                a2bus_if.data_in_strobe && !a2bus_if.m2sel_n &&
+                slot_if.config_select_n && slot_if.slot == 3'd4 &&
+                slot_if.card_id == MOCKINGBOARD_ID;
+            assign mb_trace_valid_w = selected_w &&
+                (!slot_if.dev_select_n || (!slot_if.io_select_n && !a2bus_if.rw_n));
+            assign mb_trace_data_w = {31'd0,!slot_if.dev_select_n,
+                a2bus_if.addr[7:0],a2bus_if.data};
+        end else begin : gen_no_slot_observer
+            assign mb_trace_valid_w = 1'b0;
+            assign mb_trace_data_w = 48'd0;
+        end
         assign mb_trace_collision_w = 1'b0;
-        assign mb_trace_data_w = 48'd0;
         assign mb_retrigger_counts_w = 160'd0;
         assign mb_retrigger_status_w = 2'd0;
     end endgenerate

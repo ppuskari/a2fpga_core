@@ -37,3 +37,10 @@ Native Windows Zig CC 0.14.1 build passed test.py for chip isolation, 440/880 Hz
 Four full MBT2 captures replayed. MBTRACE00, 01 and 02(1) span 28.886 seconds, 03(1) spans 23.543 seconds. All have only left PSG writes. The two older stereo WAVs could not be matched reliably to those captures. No hardware fidelity claim. Keep personal trace data out of public commits.
 
 Vendor files are unmodified from https://github.com/shunkita/a2picoMb/tree/88060ec83ec09886e2a7a769d971124caa3c2a74/mb_core with license in vendor/LICENSE. See individual notices including Peter Sovietov (Ayumi), Robert Elmer (Casso), and a2picoMb. Trace format follows decode_mb_trace.py from the M10 A7R7 unified UI tree.
+
+## M11-A3.1 slot export experiment
+
+The opt-in PhasorSlot profile introduces PST1 passive slot-4 bus capture.
+It is not live Phasor hardware emulation. See
+[the build and capture procedure](../../../docs/M11-A3-SLOT4-EXPORT.md).
+PST1 requires `--chips 4` for render/replay; old MBT2 requires `--chips 2`.

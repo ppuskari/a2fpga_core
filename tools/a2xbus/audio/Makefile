@@ -5,5 +5,6 @@ engine: $(SRC) $(wildcard vendor/*.h)
 .PHONY: test demo
 test: engine
 	python3 test.py
+	python3 test_phasor_slot.py
 demo: engine
 	python3 demo.py

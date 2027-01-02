@@ -1533,13 +1533,16 @@ static void rt_diag_clear(int id)
 static bool mb_trace_header(uint8_t h[8])
 {
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR,h,8);
-    return (memcmp(h,"MBT1",4)==0 || memcmp(h,"MBT2",4)==0) && h[7]==2;
+    return (memcmp(h,"MBT1",4)==0 || memcmp(h,"MBT2",4)==0 ||
+            memcmp(h,"PST1",4)==0) && h[7]==2;
 }
 static void mb_trace_arm_mode(uint8_t cmd)
 {
     uint8_t h[8];
     if (!instrument_bank_busy() && mb_trace_header(h) &&
-        (cmd==0xa5 || memcmp(h,"MBT2",4)==0)) {
+        ((cmd==0xa8 && memcmp(h,"PST1",4)==0) ||
+         (cmd!=0xa8 && memcmp(h,"PST1",4)!=0 &&
+          (cmd==0xa5 || memcmp(h,"MBT2",4)==0)))) {
         fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+4u,&cmd,1);
         set_status("TRACE ARMED - TAB THEN PLAY MUSIC");
     } else set_status("BUSY OR TRACE FPGA REQUIRED");
@@ -1548,6 +1551,7 @@ static void mb_trace_arm_mode(uint8_t cmd)
 static void mb_trace_arm(int id) { (void)id; mb_trace_arm_mode(0xa5); }
 static void mb_trace_arm_raw(int id) { (void)id; mb_trace_arm_mode(0xa6); }
 static void mb_trace_arm_pub(int id) { (void)id; mb_trace_arm_mode(0xa7); }
+static void mb_trace_arm_slot(int id) { (void)id; mb_trace_arm_mode(0xa8); }
 static void mb_trace_freeze(int id)
 {
     (void)id;
@@ -1571,7 +1575,8 @@ static void mb_trace_export(int id)
         set_status("TRACE FREEZE FAILED"); screen_refresh(); return;
     }
     unsigned count=(unsigned)h[5]|((unsigned)h[6]<<8);
-    if (!count || count>1024u) {
+    unsigned record_bytes=memcmp(h,"PST1",4)==0 ? 4u : 8u;
+    if (!count || count>(record_bytes==4u ? 512u : 1024u)) {
         set_status("NO VALID TRACE RECORDS"); screen_refresh(); return;
     }
     fs_req_t req={.op=FSOP_TRACE_OPEN};
@@ -1588,9 +1593,9 @@ static void mb_trace_export(int id)
         for (unsigned j=0;j<n;++j,++i) {
             index[0]=(uint8_t)i; index[1]=(uint8_t)(i>>8);
             fpga_spi_xfer_write(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+8u,index,2);
-            fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+16u,block+8u*j,8);
+            fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR+16u,block+record_bytes*j,record_bytes);
         }
-        req.op=FSOP_TRACE_WRITE; req.buf=block; req.len=n*8u;
+        req.op=FSOP_TRACE_WRITE; req.buf=block; req.len=n*record_bytes;
         ok=disk_fs_request(&req)==FR_OK && req.out==req.len;
     }
     req.op=FSOP_TRACE_CLOSE;
@@ -1663,6 +1668,35 @@ static void rt_diag_enter(int id)
     (void)id;
     screen_push(&SCR_RETRIGGER);
 }
+// PST1 uses the same export aperture and storage path, but does not
+// require the resource-heavy RTD1/MBT2 development diagnostics.
+static void phasor_trace_build(void)
+{
+    uint8_t h[8];
+    if (!mb_trace_header(h) || memcmp(h,"PST1",4)!=0) {
+        mi_add(MI_INFO,"PST1 FPGA PROFILE REQUIRED","");
+        return;
+    }
+    char count[13];
+    snprintf(count,sizeof(count),"%u/512",(unsigned)h[5]|((unsigned)h[6]<<8));
+    mi_add(MI_INFO,"SLOT 4 RAW TRACE",count);
+    mi_add(MI_INFO,"TRACE STATE",(h[4]&1u)?"ARMED":(h[4]&4u)?"RESET INVALID":
+           (h[4]&2u)?"FULL":(h[4]&8u)?"TIME LIMIT":"FROZEN");
+    mi_add(MI_INFO,"ORIGINAL MODE; BOTH SLOT 4 MAPS","");
+    mi_add(MI_INFO,"ARM BEFORE PHASOR INITIALIZATION","");
+    menu_item_t *m=mi_add(MI_ACTION,"ARM SLOT 4 TRACE","");
+    m->action=mb_trace_arm_slot;
+    m=mi_add(MI_ACTION,"FREEZE TRACE","");
+    m->action=mb_trace_freeze;
+    m=mi_add(MI_ACTION,"SAVE TRACE TO STORAGE","");
+    m->action=mb_trace_export;
+}
+static const menu_screen_t SCR_PHASOR_TRACE = { "PHASOR SLOT TRACE", phasor_trace_build };
+static void phasor_trace_enter(int id)
+{
+    (void)id;
+    screen_push(&SCR_PHASOR_TRACE);
+}
 static void audio_build(void)
 {
     menu_item_t *m = mi_add(MI_CHOICE, "BOOT AUDIO MODE",
@@ -1712,6 +1746,11 @@ static void audio_build(void)
     m->action = instrument_enter;
     m = mi_add(MI_ACTION, "NOTE RETRIGGER DIAGNOSTICS", "");
     m->action = rt_diag_enter;
+    uint8_t trace_header[8];
+    if (mb_trace_header(trace_header) && memcmp(trace_header,"PST1",4)==0) {
+        m = mi_add(MI_ACTION, "PHASOR SLOT TRACE (M11-A3)", "");
+        m->action = phasor_trace_enter;
+    }
     mi_add(MI_INFO, "STOP MUSIC BEFORE CHANGING INSTRUMENT", "");
 }
 static const menu_screen_t SCR_AUDIO = { "AUDIO CONFIG", audio_build };

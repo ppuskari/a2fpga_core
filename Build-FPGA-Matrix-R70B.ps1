@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Standard','Left1','Native320','Native640')][string]$Profile='Standard',
+    [ValidateSet('Standard','Left1','Native320','Native640','PhasorSlot')][string]$Profile='Standard',
     [ValidateSet('All','P1R2','P1R1','P1R0','P0R2','P0R1','P0R0')][string]$Variant='All',
     [string]$GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe',
     [string]$OutputRoot='C:\AppleIIgsDev_02\BuildMatrices',
@@ -13,8 +13,9 @@ param(
     [switch]$PrepareOnly
 )
 $ErrorActionPreference='Stop'
+if($Profile -eq 'PhasorSlot' -and !$PSBoundParameters.ContainsKey('Stamp')){$Stamp=Get-Date -Format yyyyMMddHHmmss}
 $source=$PSScriptRoot
-$branch='petar/m13-integrated-r70b'
+$branch=if($Profile -eq 'PhasorSlot'){'petar/m11-a3-slot4-export'}else{'petar/m13-integrated-r70b'}
 $board='boards/a2n20v2-Enhanced'
 $romRel="$board/hdl/piano_multisustain.mem"
 $base='a2n20v2_enhanced_fb'
@@ -72,6 +73,11 @@ $jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
         $old="parameter $($pair[0]) = 0,"
         if(!$src.Contains($old)){throw "Missing R70B parameter $old"}
         $src=$src.Replace($old,"parameter $($pair[0]) = $($pair[1]),")
+    }
+    if($Profile -eq 'PhasorSlot'){
+        $old="parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b0,"
+        if(!$src.Contains($old)){throw "Missing PhasorSlot parameter"}
+        $src=$src.Replace($old,"parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b1,")
     }
     [IO.File]::WriteAllText($top,$src)
     $work="$dir/$board"

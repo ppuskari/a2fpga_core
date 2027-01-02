@@ -6,6 +6,7 @@
 module bl616_spi_connector #(
     parameter USE_CRC        = 0,
     parameter bit DEV_DIAGNOSTICS_ENABLE = 1'b1,
+    parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b0,
     parameter CLOCK_SPEED_HZ = 54_000_000,
     // Standalone fallback: if no BL616 is detected (mcu_ready never latches)
     // within STANDALONE_TIMEOUT cycles after reset, release the Apple bus
@@ -632,6 +633,16 @@ module bl616_spi_connector #(
                     endcase
     end
     assign trace_read_data_w = trace_read_data_r;
+    end else if (PHASOR_SLOT_TRACE_ENABLE) begin : gen_phasor_slot_trace
+        assign trace_mode_o = 2'd0;
+        phasor_slot_trace #(.TICK_CYCLES(CLOCK_SPEED_HZ / 2000)) recorder (
+            .clk_i(clk), .rst_n_i(rst_n),
+            .apple_reset_n_i(a2bus_if.system_reset_n),
+            .event_i(trace_valid_i), .event_data_i(trace_data_i[16:0]),
+            .reg_wr_i(trace_reg_wr), .wr_addr_i(mem_wr_addr[4:0]),
+            .wr_data_i(mem_wr_data), .rd_addr_i(mem_rd_addr[4:0]),
+            .rd_data_o(trace_read_data_w)
+        );
     end else begin : gen_no_trace_diag
         assign trace_mode_o = 2'd0;
         assign trace_read_data_w = 8'd0;

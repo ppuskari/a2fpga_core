@@ -13,6 +13,15 @@ ENGINE = Path(__file__).with_name("engine.exe" if os.name == "nt" else "engine")
 
 
 def events(data, chips):
+    if data.startswith(b"PST1"):
+        if chips != 4:
+            raise ValueError("PST1 requires four-chip native Phasor rendering")
+        if __package__:
+            from .phasor_slot import events as slot_events
+        else:
+            from phasor_slot import events as slot_events
+        yield from slot_events(data)
+        return
     if data.startswith(b"MBT"):
         if chips != 2 or len(data) < 8 or data[:4] != b"MBT2" or data[7] != 2:
             raise ValueError("need a two-chip MBT2 trace")
