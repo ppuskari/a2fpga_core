@@ -1,8 +1,7 @@
-// M11-A3.3: lean, bounded slot-4 export. One 256 x 32-bit RAM.
+// M11-A3.2: lean, bounded slot-4 export. One 256 x 32-bit RAM.
 // Reuse existing synchronized 44.1 kHz PCM strobe (no 54 MHz divider).
-// PST1 code 0x88: [31:17] maximal-length LFSR state, advanced every
-// eight PCM samples, seed 1 = t0. Host maps state to elapsed ticks.
-// [16] DEVSEL, [15:8] offset, [7:0] data.
+// PST1 [31:17] timestamp in groups of 16 PCM samples (header byte 7=16),
+// [16] DEVSEL, [15:8] offset, [7:0] data. 14 significant timestamp bits.
 module phasor_slot_trace (
     input  wire clk_i,
     input  wire rst_n_i,
@@ -18,8 +17,7 @@ module phasor_slot_trace (
 );
     reg armed_r, invalid_r, timeout_r;
     reg [8:0] count_r;
-    reg [14:0] time_r;
-    reg [2:0] phase_r;
+    reg [17:0] samples_r;
     reg [8:0] index_r;
     (* no_rw_check *) reg [31:0] records [0:255];
     reg [31:0] record_r;
@@ -31,7 +29,7 @@ module phasor_slot_trace (
 
     always @(posedge clk_i) begin
         if (record_w)
-            records[count_r[7:0]] <= {time_r,event_data_i};
+            records[count_r[7:0]] <= {1'b0,samples_r[17:4],event_data_i};
         if (!armed_r)
             record_r <= records[index_r[7:0]];
     end
@@ -42,8 +40,7 @@ module phasor_slot_trace (
             invalid_r <= 1'b0;
             timeout_r <= 1'b0;
             count_r <= 9'd0;
-            time_r <= 15'd1;
-            phase_r <= 3'd0;
+            samples_r <= 18'd0;
             index_r <= 9'd0;
         end else begin
             if (reg_wr_i && wr_addr_i == 5'd8)
@@ -55,8 +52,7 @@ module phasor_slot_trace (
                 invalid_r <= !apple_reset_n_i;
                 timeout_r <= 1'b0;
                 count_r <= 9'd0;
-                time_r <= 15'd1;
-                phase_r <= 3'd0;
+                samples_r <= 18'd0;
             end else if (command_w && wr_data_i == 8'h5A) begin
                 armed_r <= 1'b0;
                 if (armed_r && !apple_reset_n_i)
@@ -71,15 +67,10 @@ module phasor_slot_trace (
                         if (&count_r[7:0]) armed_r <= 1'b0;
                     end
                     if (started_w && sample_tick_i) begin
-                        phase_r <= phase_r + 1'b1;
-                        if (&phase_r) begin
-                            // x^15+x^14+1: 32767 nonzero states; stop before
-                            // wrapping to seed so no ambiguous timestamps.
-                            if (time_r == 15'h4000) begin
-                                timeout_r <= 1'b1;
-                                armed_r <= 1'b0;
-                            end else time_r <= {time_r[13:0],time_r[14]^time_r[13]};
-                        end
+                        if (&samples_r) begin
+                            timeout_r <= 1'b1;
+                            armed_r <= 1'b0;
+                        end else samples_r <= samples_r + 1'b1;
                     end
                 end
             end
@@ -95,12 +86,9 @@ module phasor_slot_trace (
             5'd4: rd_data_o = {3'd0,started_w,timeout_r,invalid_r,full_w,armed_r};
             5'd5: rd_data_o = count_r[7:0];
             5'd6: rd_data_o = {7'd0,count_r[8]};
-            5'd7: rd_data_o = 8'h88; // LFSR timestamp, 8 PCM samples per step
+            5'd7: rd_data_o = 8'd16; // PCM samples per timestamp tick
             default: begin
-                // Privileged MCU exporter validates count before selecting
-                // each index. Avoid a 9-bit comparator on raw SPI reads.
-                // Empty, armed and high-index reads stay zero.
-                if (rd_addr_i[4:2] == 3'b100 && !armed_r && started_w && !index_r[8])
+                if (rd_addr_i[4:2] == 3'b100 && !armed_r && index_r < count_r)
                     rd_data_o = record_r[8*rd_addr_i[1:0]+:8];
                 else rd_data_o = 8'd0;
             end

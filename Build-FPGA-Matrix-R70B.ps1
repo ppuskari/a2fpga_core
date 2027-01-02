@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Standard','Left1','Native320','Native640','PhasorSlot')][string]$Profile='Standard',
+    [ValidateSet('Standard','Left1','Native320','Native640','PhasorSlot','PhasorSlotIIgs')][string]$Profile='Standard',
     [ValidateSet('All','P1R2','P1R1','P1R0','P0R2','P0R1','P0R0')][string]$Variant='All',
     [string]$GowinCli='C:\Gowin\Gowin_V1.9.11.03_Education_x64\IDE\bin\gw_sh.exe',
     [string]$OutputRoot='C:\AppleIIgsDev_02\BuildMatrices',
@@ -13,9 +13,10 @@ param(
     [switch]$PrepareOnly
 )
 $ErrorActionPreference='Stop'
-if($Profile -eq 'PhasorSlot' -and !$PSBoundParameters.ContainsKey('Stamp')){$Stamp=Get-Date -Format yyyyMMddHHmmss}
+$phasorProfile=$Profile -in @('PhasorSlot','PhasorSlotIIgs')
+if($phasorProfile -and !$PSBoundParameters.ContainsKey('Stamp')){$Stamp=Get-Date -Format yyyyMMddHHmmss}
 $source=$PSScriptRoot
-$branch=if($Profile -eq 'PhasorSlot'){'petar/m11-a3-slot4-export'}else{'petar/m13-integrated-r70b'}
+$branch=if($phasorProfile){'petar/m11-a3-slot4-export'}else{'petar/m13-integrated-r70b'}
 $board='boards/a2n20v2-Enhanced'
 $romRel="$board/hdl/piano_multisustain.mem"
 $base='a2n20v2_enhanced_fb'
@@ -57,7 +58,7 @@ $null=New-Item -ItemType Directory -Path $run
 $run=(Resolve-Path -LiteralPath $run).Path
 $width=switch($Profile){'Native320'{320} 'Native640'{640} default{0}}
 $delay=[int]($Profile -eq 'Left1')
-@{Commit=$sha;Profile=$Profile;Variant=$Variant;LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
+@{Commit=$sha;Profile=$Profile;Variant=$Variant;VidexExcluded=($Profile -eq 'PhasorSlotIIgs');LocalMegaII=[bool]$MegaII;Stamp=$Stamp;Gowin=$GowinCli;Piano=(Get-FileHash -LiteralPath $PianoRom).Hash} | ConvertTo-Json | Set-Content "$run/manifest.json"
 $jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
     $name="P$($p)R$($r)"
     if($Variant -ne 'All' -and $Variant -ne $name){continue}
@@ -74,10 +75,16 @@ $jobs=@(foreach($p in 1,0){foreach($r in 1,0,2){
         if(!$src.Contains($old)){throw "Missing R70B parameter $old"}
         $src=$src.Replace($old,"parameter $($pair[0]) = $($pair[1]),")
     }
-    if($Profile -eq 'PhasorSlot'){
+    if($phasorProfile){
         $old="parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b0,"
         if(!$src.Contains($old)){throw "Missing PhasorSlot parameter"}
         $src=$src.Replace($old,"parameter bit PHASOR_SLOT_TRACE_ENABLE = 1'b1,")
+    }
+    if($Profile -eq 'PhasorSlotIIgs'){
+        $old='parameter bit VIDEX_ENABLE = 1,'
+        if(!$src.Contains($old) -or !$src.Contains('`ifdef PHASOR_SLOT_IIGS_NO_VIDEX')){throw 'Missing IIgs-only Videx trim guard'}
+        $src=$src.Replace($old,'parameter bit VIDEX_ENABLE = 0,')
+        $src='`define PHASOR_SLOT_IIGS_NO_VIDEX'+[Environment]::NewLine+$src
     }
     [IO.File]::WriteAllText($top,$src)
     $work="$dir/$board"

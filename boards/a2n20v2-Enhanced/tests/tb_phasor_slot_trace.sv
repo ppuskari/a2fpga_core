@@ -42,7 +42,7 @@ module tb_phasor_slot_trace;
     logic [31:0] word0, word1;
     initial begin
         repeat (2) @(negedge clk); rst_n=1;
-        check(0,8'h50); check(1,8'h53); check(2,8'h54); check(3,8'h31); check(7,8'h88);
+        check(0,8'h50); check(1,8'h53); check(2,8'h54); check(3,8'h31); check(7,16);
         ev(17'h1CD00); check(5,0); // no unarmed data
         wr(4,8'hA8); check(4,1);
         repeat (20) @(negedge clk); // timestamp starts with first event
@@ -53,9 +53,10 @@ module tb_phasor_slot_trace;
         check(5,2); check(16,0); // no read while armed
         wr(4,8'h5A); check(4,16);
         record_at(0,word0); record_at(1,word1);
-        if(word0!==32'h0003CD00 || word1[16:0]!==17'h0110F ||
-            word1[31:17] != 16) $fatal(1,"record mismatch %h %h",word0,word1);
-        // A3.3 only MCU bounds-checks within the physical 256-word range.
+        if(word0!==32'h0001CD00 || word1[16:0]!==17'h0110F ||
+            word1[31:17] != 2) $fatal(1,"record mismatch %h %h",word0,word1);
+        record_at(2,word1);
+        if(word1!==0) $fatal(1,"read beyond count");
         wr(4,8'hA8); wr(4,8'h5A); check(5,0); record_at(0,word1);
         if(word1!==0) $fatal(1,"stale record");
         wr(4,8'hA8); ev(17'h1CD00);
@@ -69,13 +70,8 @@ module tb_phasor_slot_trace;
         if(word1[16:0]!==17'h010FF) $fatal(1,"last record wrong %h",word1);
         record_at(256,word1); if(word1!==0) $fatal(1,"high index alias");
         wr(4,8'hA8); ev(17'h1CD00);
-        sample_tick=1; repeat (262135) @(negedge clk); sample_tick=0;
-        check(4,8'h11); // last state before wrap
-        ev(17'h01042);
-        sample_tick=1; repeat (2) @(negedge clk); sample_tick=0;
+        sample_tick=1; repeat (262150) @(negedge clk); sample_tick=0;
         check(4,8'h18);
-        record_at(1,word1);
-        if(word1[31:17]!==15'h4000) $fatal(1,"last timestamp state wrong");
         $display("PASS PST1 recorder: arm/freeze, timestamps, invalid reset, bounds, full, timeout");
         $finish;
     end

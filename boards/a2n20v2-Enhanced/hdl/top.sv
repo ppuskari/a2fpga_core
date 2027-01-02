@@ -1270,7 +1270,12 @@ module top #(
         end
     end
 
+`ifdef PHASOR_SLOT_IIGS_NO_VIDEX
+    reg use_vgc_r;
+    wire use_videx_r = 1'b0;
+`else
     reg use_vgc_r, use_videx_r;
+`endif
     // R61: qualify a recurring legacy -> SHR -> legacy frame. The stride
     // only changes at vsync. Reuse the SSP divider for both launch strobes.
     // At ~53 clocks/slow cycle, sample NEWVIDEO at H12, then start text
@@ -1439,6 +1444,22 @@ module top #(
         .ssp_active_i(1'b0)
     );
 
+`ifdef PHASOR_SLOT_IIGS_NO_VIDEX
+    // IIgs-only Phasor profile: Videx is already inhibited by sw_gs in
+    // videx_card. Do not elaborate its bus responder, CRTC, ROMs, VRAM,
+    // or pixel generator. Native Apple II/IIgs text and SHR stay intact.
+    wire videx_mode_w = 1'b0;
+    assign videx_d_w = 8'd0;
+    assign videx_rd = 1'b0;
+    assign vgc_ps.pixel_clk_en = wide_ps.pixel_clk_en;
+    assign vgc_ps.hsync = wide_ps.hsync;
+    assign vgc_ps.vsync = wide_ps.vsync;
+    assign vgc_ps.scanline = wide_ps.scanline;
+    assign wide_ps.active = vgc_ps.active;
+    assign wide_ps.r = vgc_ps.r;
+    assign wide_ps.g = vgc_ps.g;
+    assign wide_ps.b = vgc_ps.b;
+`else
     // --- Videx VideoTerm 80-column (slot 3, Apple ][+) -> its own writer ---
     wire        videx_mode_w;
     wire [7:0]  videx_r10_w, videx_r11_w;
@@ -1512,6 +1533,7 @@ module top #(
     assign wide_ps.r = use_videx_r ? videx_ps.r : vgc_ps.r;
     assign wide_ps.g = use_videx_r ? videx_ps.g : vgc_ps.g;
     assign wide_ps.b = use_videx_r ? videx_ps.b : vgc_ps.b;
+`endif
 
     // Framebuffer source mux — apple or SHR, latched at the frame boundary.
     // Must go through the video_control_if override: when the MCU takeover
@@ -1526,7 +1548,9 @@ module top #(
             // except while the MCU console/menu owns the screen (it renders
             // into the APPLE plane). Same vsync edge videx_gen latches its
             // own mode on, so plane and content switch together.
+`ifndef PHASOR_SLOT_IIGS_NO_VIDEX
             use_videx_r <= videx_mode_w && !video_control_if.enable;
+`endif
         end
     end
 
