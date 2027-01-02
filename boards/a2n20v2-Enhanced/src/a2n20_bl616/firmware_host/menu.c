@@ -1534,7 +1534,7 @@ static bool mb_trace_header(uint8_t h[8])
 {
     fpga_spi_xfer_read(FPGA_SPACE_LOCAL,MB_TRACE_ADDR,h,8);
     return ((memcmp(h,"MBT1",4)==0 || memcmp(h,"MBT2",4)==0) && h[7]==2) ||
-           (memcmp(h,"PST1",4)==0 && (h[7]==2 || h[7]==16));
+           (memcmp(h,"PST1",4)==0 && (h[7]==2 || h[7]==16 || h[7]==0x88));
 }
 static void mb_trace_arm_mode(uint8_t cmd)
 {
@@ -1576,7 +1576,7 @@ static void mb_trace_export(int id)
     }
     unsigned count=(unsigned)h[5]|((unsigned)h[6]<<8);
     unsigned record_bytes=memcmp(h,"PST1",4)==0 ? 4u : 8u;
-    if (!count || count>(record_bytes==4u ? (h[7]==16 ? 256u : 512u) : 1024u)) {
+    if (!count || count>(record_bytes==4u ? (h[7]==2 ? 512u : 256u) : 1024u)) {
         set_status("NO VALID TRACE RECORDS"); screen_refresh(); return;
     }
     fs_req_t req={.op=FSOP_TRACE_OPEN};

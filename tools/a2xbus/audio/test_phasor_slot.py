@@ -8,6 +8,12 @@ from render import events, render
 
 
 def pack(rows, status=0x10, tick_code=2):
+    if tick_code == 0x88:
+        states = [1]
+        for _ in range(32766):
+            v = states[-1]
+            states.append(((v * 2) % 32768) + ((v >> 14 ^ v >> 13) & 1))
+        rows = [(states[t], dev, offset, value) for t, dev, offset, value in rows]
     words = [(tick << 17) | (dev << 16) | (offset << 8) | value
              for tick, dev, offset, value in rows]
     return b"PST1" + struct.pack("<BHB", status, len(words), tick_code) + struct.pack(f"<{len(words)}I", *words)
@@ -57,6 +63,15 @@ lean_decoded, lean_counts = decode(lean_data)
 assert lean_counts == counts
 assert [e[1:] for e in lean_decoded] == [e[1:] for e in decoded]
 assert lean_decoded[-1] == (435374, 3, 8, 0)
+lfsr_data = pack(rows, tick_code=0x88)
+lfsr_decoded, lfsr_counts = decode(lfsr_data)
+assert lfsr_counts == counts
+assert [e[1:] for e in lfsr_decoded] == [e[1:] for e in decoded]
+assert lfsr_decoded[-1] == (217687, 3, 8, 0)
+assert list(records(pack([(0,1,0xCD,0),(32766,0,0x10,28)],tick_code=0x88)))[-1][0] == 5943946
+bad(pack(rows + [rows[-1]] * 128, tick_code=0x88))
+bad(pack(rows + [(0,0,0x10,28)], tick_code=0x88)) # wrap/backward time
+bad(lfsr_data[:8] + struct.pack("<I", 0x1cd00) + lfsr_data[12:]) # zero state
 bad(pack(rows + [rows[-1]] * 128, tick_code=16))
 bad(pack(rows + [(16384,0,0x10,28)], tick_code=16))
 bad(pack(rows, tick_code=9))

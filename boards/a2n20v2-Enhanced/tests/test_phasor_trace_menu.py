@@ -73,6 +73,10 @@ static void run(const char *magic,unsigned len,unsigned count,unsigned tick_code
 int main(void){
     run("PST1",4,512,2);
     run("PST1",4,256,16);
+    run("PST1",4,256,0x88);
+    unsigned saved_pos=pos;
+    header[5]=1; header[6]=1; nrecords=0; // malformed 257-record header
+    mb_trace_export(0); assert(pos==saved_pos); // must not open/read storage
     run("MBT2",8,1024,2);
     run("PST1",4,17,2); // partial final 16-record batch
     puts("PASS MCU PST1/MBT2 arm compatibility, freeze, exact export width and length");

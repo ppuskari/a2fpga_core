@@ -38,11 +38,12 @@ Four full MBT2 captures replayed. MBTRACE00, 01 and 02(1) span 28.886 seconds, 0
 
 Vendor files are unmodified from https://github.com/shunkita/a2picoMb/tree/88060ec83ec09886e2a7a769d971124caa3c2a74/mb_core with license in vendor/LICENSE. See individual notices including Peter Sovietov (Ayumi), Robert Elmer (Casso), and a2picoMb. Trace format follows decode_mb_trace.py from the M10 A7R7 unified UI tree.
 
-## M11-A3.2 slot export experiment
+## M11-A3.3 slot export experiment
 
 The opt-in PhasorSlot profile introduces PST1 passive slot-4 bus capture.
-A3.2 uses 256 records and a timestamp unit of 16 samples at 44.1 kHz;
-the host also accepts the A3.1 512-record, 0.5 ms format.
+A3.3 uses 256 records and a 15-bit LFSR timestamp advanced every 8 samples
+at 44.1 kHz (header code 0x88); the host also accepts the A3.2 16-sample
+format and the A3.1 512-record, 0.5 ms format.
 It is not live Phasor hardware emulation. See
 [the build and capture procedure](../../../docs/M11-A3-SLOT4-EXPORT.md).
 PST1 requires `--chips 4` for render/replay; old MBT2 requires `--chips 2`.

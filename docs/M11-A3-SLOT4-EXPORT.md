@@ -1,4 +1,4 @@
-# M11-A3.2 — Slot 4 Phasor trace/export experiment
+# M11-A3.3 — Slot 4 Phasor trace/export experiment
 
 Base: M13 integrated R70B Standard P1R2, commit
 `60ecc0787f700d7a08b497c08f6fc52cf23ec09b`.
@@ -24,8 +24,15 @@ A3.1 failed placement on all six variants with PR0003 (40 LUT equivalents unplac
 A3.2 shrinks the recorder from 512 to 256 words, reuses the existing
 logic-domain 44.1 kHz PCM sample pulse, replaces the separate 15-bit
 clock divider and 15-bit timestamp with an 18-bit elapsed-sample counter,
-and derives full/started from the count. This is a resource optimization
-candidate; full Gowin utilization and timing remain unverified.
+and derives full/started from the count. All six A3.2 placements failed
+PR0003 with 18 LUT equivalents unplaced (22 fewer than A3.1).
+A3.3 replaces the binary timestamp adder with a 15-bit maximal-length
+LFSR and 3-bit sample phase counter, and moves per-record bounds checking
+from the raw FPGA read aperture into the MCU exporter. All normal exports
+remain count-bounded; privileged direct SPI reads of unused in-range
+addresses after a nonempty frozen capture may return stale RAM contents.
+This is a resource optimization candidate; actual A3.3 Gowin utilization
+and timing remain unverified.
 R70B had 45/46 BSRAM and 20,538/20,736 logic in an independent P1R2 build.
 A single block and remaining logic/routing are **not guaranteed** to fit
 or meet timing. Never use an artifact with setup/hold, TNS or Fmax failures.
@@ -37,7 +44,7 @@ The verified piano ROM is required; the matrix script searches the known
 prior workspaces. If it cannot find it, add `-PianoRom <verified path>`.
 Keep the release FPGA and previously working MCU binary backed up. The
 tracked release binaries in this experimental source tree are still R70B
-and are **not** A3.2 payloads.
+and are **not** A3.3 payloads.
 
 ```powershell
 Set-Location C:\AppleIIgsDev_02; git clone --single-branch --branch petar/m11-a3-slot4-export https://github.com/ppuskari/a2fpga_core.git a2fpga-m11-a3-slot4-export; if ($LASTEXITCODE -eq 0) { Set-Location a2fpga-m11-a3-slot4-export; git log -1 --oneline }
@@ -54,7 +61,7 @@ The script uses fresh isolated clones and copies each new
 timing.log, logic/BSRAM utilization and the fresh Gowin log. If no PASS,
 stop; do not program. Test the FPGA in SRAM only, not external flash.
 
-The A3.2 timestamp code requires a freshly compiled Stage2 from this same branch;
+The A3.3 timestamp code requires a freshly compiled Stage2 from this same branch;
 the usual lab endpoint is 192.168.7.74:
 
 ```powershell
@@ -137,14 +144,22 @@ not synthesized from this raw trace.
 
 Eight-byte header: ASCII PST1, status bits [0]=armed [1]=full [2]=invalid
 (Apple reset) [3]=time limit [4]=started, count LE16, timestamp code.
-A3.2 code 16 means 16 samples at 44.1 kHz per tick (~362.812 us);
-legacy A3.1 code 2 means two ticks/ms. The new MCU and host support both.
+A3.3 code 0x88 means a 15-bit LFSR state, seed 1 = time zero,
+updated every 8 samples at 44.1 kHz (~181.406 us). The polynomial
+x^15+x^14+1 uses left shift and feedback bit 14 XOR bit 13. The host
+inverts the complete 32767-state sequence and rejects zero, backward
+timestamps and a first state other than seed 1. A3.2 code 16 means
+16 samples per tick (~362.812 us); legacy A3.1 code 2 means two ticks/ms.
+The new MCU and host support all three.
 Records are little-endian 32-bit: bits [31:17] tick, [16] DEVSEL
 (or IOSEL write), [15:8] low address byte, [7:0] sampled data (ignored for
 DEVSEL). A8 arm, 5A freeze at +4; record index LE16 at +8/+9; four
-record bytes at +16..19 only when frozen. A3.2 count capped at 256 and
-time at 262144 audio samples (~5.944s) after the first event; legacy A3.1
-was capped at 512 records and 16.384s. The same storage exporter uses the signature to
+record bytes at +16..19 only when frozen. A3.3 count capped at 256 and
+time at 262136 audio samples (~5.944s) after the first event; it stops
+before the LFSR wraps. A3.2 is also capped at 256 and 262144 samples;
+legacy A3.1 was capped at 512 records and 16.384s. The A3.3 MCU validates
+count and reads only indexes 0..count-1; raw SPI reads outside count but
+inside the physical buffer are not bounds-checked by FPGA. The same storage exporter uses the signature to
 choose record width; old MBT2 retains 8-byte records.
 
 Host native decoding follows the select behavior of a2picoMb commit
@@ -168,7 +183,11 @@ electrical behavior until physical validation.
 * A3.2 Icarus recorder and existing PCM bridge regression passed, including
   timestamp units, bounded capture, timeout, reset, and observer ticks while
   PCM playback is disabled. Python decoder and mocked MCU tests passed for
-  both timestamp encodings. No actual A3.2 resource/timing claim yet.
+  both timestamp encodings. A3.2 placement failed as described above.
+* A3.3 Icarus recorder, Python decoder/render and C MCU mock tests passed.
+  Tests cover full LFSR period and decode, seed, last state, timeout,
+  monotonic decoded time, legacy codes and malformed header count.
+  No measured A3.3 placement or timing results yet.
 * MCU actual export/arm functions compiled against SPI/storage mocks and
   verified PST1/MBT2 exact bytes and batch widths.
 * Gowin P&R, BL616 SDK compile and physical IIgs test remain pending.
